@@ -1,0 +1,42 @@
+package com.free.page.model.dto;
+
+import io.swagger.v3.oas.annotations.media.Schema;
+import jakarta.validation.constraints.NotBlank;
+import lombok.Data;
+
+import java.util.List;
+import java.util.Map;
+
+@Data
+@Schema(description = "创建模块请求")
+public class ModuleCreateDTO {
+
+    @Schema(description = "模块编码", requiredMode = Schema.RequiredMode.REQUIRED, example = "user-center")
+    @NotBlank(message = "模块编码不能为空")
+    private String code;
+
+    @Schema(description = "模块名称", requiredMode = Schema.RequiredMode.REQUIRED, example = "用户中心")
+    @NotBlank(message = "模块名不能为空")
+    private String name;
+
+    @Schema(description = "模块描述")
+    private String description;
+
+    @Schema(description = "状态：1启用 0停用", example = "1")
+    private Integer status;
+
+    @Schema(description = "负责人")
+    private String leader;
+
+    @Schema(description = "图标")
+    private String icon;
+
+    @Schema(description = "环境配置")
+    private Map<String, Object> envs;
+
+    @Schema(description = "关联样式集ID列表")
+    private List<Long> styleSetIds;
+
+    @Schema(description = "默认字典作用域")
+    private Map<String, Object> defaultDictScopes;
+}

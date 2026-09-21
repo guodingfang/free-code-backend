@@ -1,0 +1,898 @@
+# Spring Cloud 后端服务设计文档
+
+> 2026-09-08 · 低代码页面搭建平台 · 服务端架构设计
+> 对应前端仓库 `free-code`（Vue3 + TS），本文档定义其正式后端服务（替代现有 Nitro mock server）。
+
+---
+
+## 1. 项目概述
+
+### 1.1 背景
+
+前端 `free-code` 是一个低代码页面搭建平台（Vue3 + Vite，pnpm + turborepo monorepo），包含：
+
+- `apps/editor` — 可视化拖拽编辑器（核心应用，设计时）
+- `apps/admin` — PC 管理端（用户·角色 RBAC / 页面管理 / 模板 / 看板 / 日志 / 设置）
+- `apps/renderer` — 渲染器 demo（运行时）
+- `apps/mock-server` — 当前数据来源：Nitro mock server（端口 4000，提供全部 `/api/*`）
+
+平台的前端页面由「编辑器产出 JSON 结构（PageSchema：elements 树 + elementsMap + 配置）」，渲染器运行时消费该结构渲染真实 Web 页面。**管理端 + 编辑器的资源管理（页面/模板/模块/组件/用户/权限）需要正式后端。**
+
+现状 `apps/mock-server` 为单进程 JSON 文件持久化 + 伪 JWT（base64 编码无签名），仅用于开发联调。本文档定义**基于 Java + Spring Cloud 的生产级后端**。
+
+### 1.2 系统边界
+
+```text
+┌────────────────────────────────────────────────────────────────┐
+│                         前端应用（Vue3）                          │
+│   apps/editor（编辑器）   apps/admin（管理端）   apps/renderer    │
+│                  apps/component-playground（演练场）              │
+└───────────────────────────────┬────────────────────────────────┘
+                                │ HTTP /api/*
+                                ▼
+                        ┌───────────────┐
+                        │  API Gateway   │  ← 路由 + 统一鉴权 + 限流
+                        └───────┬───────┘
+             ┌──────────────────┼──────────────────┐
+             ▼                  ▼                  ▼
+      ┌──────────────┐  ┌──────────────┐  ┌──────────────┐
+      │  page-service │  │ system-service│  │    (预留)     │
+      │ 页面/模板/模块 │  │ 用户/角色/权限 │  │ 组件/渲染服务   │
+      │ 数据源/组件    │  │ 菜单/日志/设置 │  │              │
+      └──────┬───────┘  └──────┬───────┘  └──────────────┘
+             │                 │
+      ┌──────┴───────┐  ┌──────┴───────┐
+      │   MongoDB    │  │    MySQL     │
+      │ PageSchema   │  │ 结构化数据     │
+      │ 组件大JSON   │  │  (主库)       │
+      └──────────────┘  └──────────────┘
+             ┌─────────── Redis（缓存/Token）──────────┐
+             │  Nacos（注册中心 + 配置中心）              │
+             └──────────────────────────────────────┘
+```
+
+### 1.3 设计目标
+
+| 目标          | 说明                                                          |
+| ----------- | ----------------------------------------------------------- |
+| **接口对齐**    | 全部 `/api/*` 路径、方法、请求/响应体与现有 mock 一致，前端仅需切换 baseURL 即可联调     |
+| **统一响应**    | `ApiResponse<T> = { code, data, message }`；code=0 成功，非 0 失败 |
+| **前后端契约稳定** | 字段命名与 `packages/types` 保持一致                                 |
+| **可拆分演进**   | 轻量拆分起步，后续可按领域继续拆独立服务                                        |
+| **生产可用**    | 认证（JWT+RBAC+@RequirePerm）、审计日志（@AuditLog）、统一软删除、版本快照、幂等播种                             |
+
+---
+
+## 2. 微服务架构设计
+
+### 2.1 服务拆分（轻量版）
+
+三个业务服务 + 基础设施，服务间**不直接依赖**（如需跨服务读数据，走 OpenFeign 或网关聚合），DB 独立。
+
+| 服务 | 模块名 | 职责 | 数据库 |
+| --- | --- | --- | --- |
+| `free-gateway` | 基础设施 | 统一入口、路由转发、JWT 鉴权过滤、限流、CORS | Redis |
+| `free-system` | 业务 | 认证登录、跨应用登录票据、用户、角色、菜单权限、审计日志、系统设置、看板统计 | MySQL + Redis |
+| `free-page` | 业务 | 页面 CRUD/发布/回滚/复制、模板、模块、数据源、字典、样式集、组件资产、组件配置、变量 | MySQL + MongoDB |
+| `free-common` | 公共库 | 统一响应/异常/实体基类/常量/工具，各服务依赖 | — |
+| `free-api`（可选） | 接口聚合 | OpenFeign 客户端接口定义（跨服务调用时使用） | — |
+
+> **拆分边界决策**：用户/角色/权限/日志/设置 与页面业务相对独立，且是**各应用共用**的基础域 → `free-system`；页面及其配置类资源（模板/模块/数据源/字典/组件/样式集）紧密耦合「页面 Schema 存储」→ `free-page`。未来若 renderer 需要独立扩缩容，可再从 `free-page` 拆出渲染/发布服务。
+
+### 2.2 技术选型
+
+| 类别      | 技术                             | 版本建议           | 说明                                                                                                                                       |
+| ------- | ------------------------------ | -------------- | ---------------------------------------------------------------------------------------------------------------------------------------- |
+| 语言/框架   | Java                           | 17（LTS）        | 与 Spring Boot 3 配套                                                                                                                       |
+| 基础框架    | Spring Boot                    | 3.2.x          |                                                                                                                                          |
+| 微服务     | Spring Cloud                   | 2023.0.x       |                                                                                                                                          |
+| 注册/配置中心 | Nacos                          | 2.3.x          | 注册中心 + 配置中心共用                                                                                                                            |
+| 网关      | Spring Cloud Gateway           | 随 Spring Cloud | WebFlux 响应式，非阻塞                                                                                                                          |
+| 负载均衡    | Spring Cloud LoadBalancer      | 随 Spring Cloud | 替代 Ribbon                                                                                                                                |
+| 声明式调用   | OpenFeign                      | 随 Spring Cloud | 预留跨服务调用                                                                                                                                  |
+| ORM     | MyBatis-Plus                   | 3.5.5+         | 分页插件、逻辑删除、字段自动填充                                                                                                                         |
+| 文档数据库   | Spring Data MongoDB            | 随 Boot         | 存储 PageSchema / 组件 content                                                                                                               |
+| 缓存      | Spring Data Redis              | 随 Boot         | Token 黑名单 / 权限缓存 / 字典缓存 / 页面热缓存                                                                                                          |
+| 安全      | Spring Security Crypto（BCrypt） | 随 Boot         | 网关验签 JWT + 黑名单过滤；下游服务从网关注入的请求头 `X-User-Id` / `X-Username` / `X-Token-Jti` 构建 UserContext，通过 `@RequirePerm` 注解做细粒度权限校验 |
+| JWT 库   | java-jwt (auth0)               | 4.4.x          | HS256 签发/验证                                                                                                                                  |
+| 参数校验    | spring-boot-starter-validation | 随 Boot         |                                                                                                                                          |
+| 接口文档    | Knife4j（springdoc）             | 4.4.x          | OpenAPI3 聚合各服务文档                                                                                                                         |
+| 分库工具    | dynamic-datasource（可选）         | —              | 读多写少时扩展读写分离                                                                                                                              |
+| 构建      | Maven                          | 3.9+           | 多模块父子工程                                                                                                                                  |
+| 部署      | Docker Compose（开发 + 生产暂用）      | —              | 暂不引入 K8s，生产亦以 Compose 编排，后续按需演进到 K8s                                                                                                     |
+
+**版本配套（Boot 3.2 ↔ Spring Cloud 2023.0.x）需保持一致**，建议统一用 BOM 管理。
+
+### 2.3 架构约定
+
+- **统一响应体**：每个接口返回 `ApiResponse<T>`（`free-common` 提供 `R.ok(data)` / `R.fail(code, msg)`）。前端 `HttpClient` 已按 `{ code, data, message }` 解析。
+- **统一异常**：`BusinessException`（业务码 + 文案），全局 `@RestControllerAdvice` 捕获转 `R.fail`。HTTP 状态码统一 200，业务成败看 `code`（与 mock 一致）。
+- **请求链路**：`Gateway AuthGlobalFilter（校验 JWT + 黑名单，注入 X-User-Id/X-Username/X-Token-Jti）→ 业务服务 UserContextInterceptor（构建 UserContext ThreadLocal）→ Controller → @RequirePerm 权限校验 → Service → Mapper/Repository`。
+- **服务间不共享表**；跨服务主键统一雪花 ID（MyBatis-Plus `ASSIGN_ID`）。
+- **审计**：写操作在 Service 层通过 AOP 注解 `@AuditLog(action, actionLabel, targetType, targetId)` 统一落 `sys_log` 表（对齐 mock `writeLog` 行为）。
+- **多环境**：配置走 Nacos（通过 `NACOS_NAMESPACE` 环境变量切换命名空间区分 dev/stg/prd），日志通过 `logback-spring.xml` 的 `<springProfile>` 区分格式；前端模块 env（dev/stg/prd）概念对应后端 profile。
+
+---
+
+## 3. 数据库设计
+
+### 3.1 存储策略总览
+
+| 数据类别                                                    | 存储                           | 原因                       |
+| ------------------------------------------------------- | ---------------------------- | ------------------------ |
+| 用户/角色/菜单/页面元数据/模板元数据/模块/数据源/组件元数据/字典/样式集/日志/设置          | MySQL                        | 关系、事务、分页查询、外键约束          |
+| PageSchema（elements + elementsMap + apis/events/config） | MongoDB `page_schemas`       | 大型嵌套 JSON，结构可演进，避免宽表/反范式 |
+| 组件 content（自定义组件子树）                                     | MongoDB `component_contents` | 同 PageSchema，大 JSON 文档   |
+| 页面 Schema 热读（渲染器）                                       | Redis                        | 缓存发布版 schema，降低 DB 压力    |
+| JWT 状态 / 权限码 / 字典项 / 一次性登录票据 / 刷新令牌与会话代际                                | Redis                        | 短生命周期 / 高频读取             |
+
+### 3.2 MySQL 表设计（主库）
+
+约定：`id` 为 BIGINT 雪花（前端仍用字符串透传）；`created_at/updated_at` DATETIME；**逻辑删除统一使用 `deleted` TINYINT（0/1）**，系统域与页面域均通过 MyBatis-Plus `@TableLogic` 全局配置生效。
+
+#### 3.2.1 用户域（free-system 库）
+
+**sys_user（用户）** — 对齐 `UserItem`
+
+| 列 | 类型 | 约束 | 说明 |
+| --- | --- | --- | --- |
+| id | BIGINT | PK | 雪花 |
+| username | VARCHAR(50) | UK, NOT NULL | 登录名 |
+| password | VARCHAR(100) | NOT NULL | BCrypt 哈希 |
+| nickname | VARCHAR(50) | NOT NULL | 昵称 |
+| status | TINYINT | DEFAULT 1 | 1 启用 / 0 停用 |
+| deleted | TINYINT | DEFAULT 0 | 逻辑删除 |
+| created_at / updated_at | DATETIME | NOT NULL | |
+
+**sys_role（角色）** — 对齐 `RoleItem`
+
+| 列 | 类型 | 约束 | 说明 |
+| --- | --- | --- | --- |
+| id | BIGINT | PK | 雪花 |
+| code | VARCHAR(50) | UK, NOT NULL | 角色编码（如 admin / user） |
+| name | VARCHAR(50) | NOT NULL | 角色名 |
+| description | VARCHAR(255) | | 描述 |
+| is_builtin | TINYINT | DEFAULT 0 | 内置角色不可删 |
+| created_at / updated_at | DATETIME | NOT NULL | |
+
+**sys_user_role（用户-角色关联）**
+
+| 列 | 类型 | 说明 |
+| --- | --- | --- |
+| user_id | BIGINT | 联合 UK(user_id, role_id) |
+| role_id | BIGINT | |
+
+**sys_menu（菜单/权限点）** — 对齐 `MenuItem` + 权限码来源
+
+| 列 | 类型 | 约束 | 说明 |
+| --- | --- | --- | --- |
+| id | BIGINT | PK | |
+| parent_id | BIGINT | DEFAULT 0 | 父菜单，0=根 |
+| code | VARCHAR(50) | UK, NOT NULL | 权限码（如 `pages`、`users`），admin 特殊码 `*` |
+| label | VARCHAR(50) | NOT NULL | 菜单名 |
+| icon | VARCHAR(100) | | 图标 |
+| path | VARCHAR(200) | | 前端路由 |
+| sort | INT | DEFAULT 0 | 排序 |
+| visible | TINYINT | DEFAULT 1 | 是否可见 |
+| type | TINYINT | DEFAULT 1 | 1 菜单 / 2 按钮/权限点（用于权限码管理） |
+| created_at / updated_at | DATETIME | | |
+
+**sys_role_menu（角色-菜单关联）** — 对齐 `RoleItem.menuCodes`
+
+| 列 | 类型 | 说明 |
+| --- | --- | --- |
+| role_id | BIGINT | 联合 UK(role_id, menu_id) |
+| menu_id | BIGINT | |
+
+> mock 中角色存 `menuCodes: string[]`，实际即角色拥有的菜单 code。admin 角色返回特殊 `*` 表示全量权限（后端判断 code=`*` 直接放行）。**存储模型用关联表，API 契约仍返回 code 数组以对齐前端。**
+
+**sys_log（审计日志）** — 对齐 `LogItem`
+
+| 列 | 类型 | 说明 |
+| --- | --- | --- |
+| id | BIGINT | PK |
+| operator | VARCHAR(50) | 操作人 |
+| action | VARCHAR(50) | 动作码（如 CREATE_USER） |
+| action_label | VARCHAR(100) | 动作中文 |
+| target_type | VARCHAR(50) | 目标类型（user/page/…） |
+| target_id | VARCHAR(64) | 目标 id |
+| detail | VARCHAR(500) | 详情 |
+| ip | VARCHAR(50) | 来源 IP |
+| created_at | DATETIME | |
+
+**sys_settings（系统设置，单行表）** — 对齐 `SystemSettings`
+
+| 列 | 类型 | 说明 |
+| --- | --- | --- |
+| id | TINYINT | PK，恒为 1 |
+| site_name | VARCHAR(100) | |
+| logo | VARCHAR(500) | |
+| footer | VARCHAR(500) | |
+| enable_register | TINYINT | |
+| enable_review | TINYINT | |
+| theme | VARCHAR(20) | |
+| language | VARCHAR(20) | |
+| icp | VARCHAR(100) | |
+| updated_at | DATETIME | |
+
+**stat_visit（访问统计）** — 支撑 dashboard 统计
+
+| 列 | 类型 | 说明 |
+| --- | --- | --- |
+| date | DATE | UK，按天 |
+| visits | INT | 访问量 |
+| updated_at | DATETIME | |
+
+#### 3.2.2 页面域（free-page 库）
+
+**pg_page（页面元数据）** — 对齐 `PageMeta`。大 Schema 不在本表。
+
+| 列 | 类型 | 约束 | 说明 |
+| --- | --- | --- | --- |
+| id | BIGINT | PK | |
+| name | VARCHAR(100) | NOT NULL | 页面名 |
+| description | VARCHAR(255) | | |
+| status | VARCHAR(20) | DEFAULT 'draft' | draft / published / offline |
+| version | INT | DEFAULT 0 | 发布递增 |
+| author | VARCHAR(50) | | 作者 |
+| preview_img | VARCHAR(500) | | 预览图 |
+| module_id | BIGINT | | 所属模块（可空） |
+| deleted | TINYINT | DEFAULT 0 | 逻辑删除（0正常 1已删） |
+| created_at / updated_at | DATETIME | NOT NULL | |
+
+**pg_page_version（页面版本快照）** — 对齐 `PageVersionRecord`
+
+| 列 | 类型 | 说明 |
+| --- | --- | --- |
+| id | BIGINT | PK |
+| page_id | BIGINT | UK(page_id, version) |
+| version | INT | |
+| operator | VARCHAR(50) | 发布人 |
+| remark | VARCHAR(255) | |
+| schema_ref | VARCHAR(100) | MongoDB schema 快照 _id（或直接冗余 schema 字段，见下） |
+| created_at | DATETIME | |
+
+> **版本快照两种方案**：
+> ① 引用式（推荐）：快照存 MongoDB `page_schema_versions`，pg_page_version 存 ref；页面 Schema 也在 Mongo，备份成本低、利于按版本恢复。
+> ② 冗余式：version 字段直接存整段 schema JSON（MySQL JSON 列）。实现简单但页多版本多时表膨胀。
+> 方案①下 `page_versions` 的 schema 用 Mongo collection `page_schema_versions { _id, pageId, version, schema, createdAt }`。
+
+**pg_template（模板）** — 对齐 `TemplateItem`
+
+| 列 | 类型 | 说明 |
+| --- | --- | --- |
+| id | BIGINT | PK |
+| name | VARCHAR(100) | NOT NULL |
+| description | VARCHAR(255) | |
+| preview_img | VARCHAR(500) | |
+| author | VARCHAR(50) | |
+| schema_ref | VARCHAR(100) | Mongo schema _id |
+| deleted | TINYINT | DEFAULT 0（逻辑删除） |
+| created_at / updated_at | DATETIME | |
+
+**pg_module（模块）** — 对齐 `ModuleItem`
+
+| 列 | 类型 | 说明 |
+| --- | --- | --- |
+| id | BIGINT | PK |
+| code | VARCHAR(50) | UK |
+| name | VARCHAR(100) | NOT NULL |
+| description | VARCHAR(255) | |
+| status | TINYINT | 1 启用 / 0 停用 |
+| leader | VARCHAR(50) | 负责人 |
+| icon | VARCHAR(100) | |
+| envs | JSON | 每环境配置（如 `{ "dev": {...interceptors...} }`）|
+| style_set_ids | JSON | 关联样式集 id 数组 |
+| default_dict_scopes | JSON | 默认字典作用域 |
+| deleted | TINYINT | DEFAULT 0（逻辑删除） |
+| created_at / updated_at | DATETIME | |
+
+> `envs / styleSetIds / defaultDictScopes` 是复杂结构，用 MySQL JSON 列（MySQL 5.7.8+ / 8.x）存整段，读取时序列化对象返回，保持 API 契约与 mock 完全一致。若后续要按 envs 内字段检索再考虑子表。
+
+**pg_data_source（数据源/接口定义）** — 对齐 `DataSource`
+
+| 列 | 类型 | 说明 |
+| --- | --- | --- |
+| id | BIGINT | PK |
+| code | VARCHAR(50) | |
+| name | VARCHAR(100) | NOT NULL |
+| module_id | BIGINT | 可空 |
+| status | TINYINT | 1 启用 / 0 停用 |
+| source_type | VARCHAR(20) | api / static / expression |
+| url | VARCHAR(500) | 仅 sourceType=api |
+| method | VARCHAR(10) | GET/POST… |
+| headers | JSON | |
+| params | JSON | |
+| body | JSON | |
+| result | JSON | 响应解析配置（code/data/msg 路径） |
+| mock_data | JSON | 兜底 mock |
+| interceptors | JSON | 本数据源 L3 拦截器（before/after 规则数组） |
+| config_field / … | JSON | 扩展配置 |
+| deleted | TINYINT | DEFAULT 0（逻辑删除） |
+| created_at / updated_at | DATETIME | |
+
+**pg_variable（模块变量）** — 对齐 `ModuleVariable`
+
+| 列 | 类型 | 说明 |
+| --- | --- | --- |
+| id | BIGINT | PK |
+| code | VARCHAR(50) | |
+| name | VARCHAR(100) | NOT NULL |
+| module_id | BIGINT | |
+| value_type | VARCHAR(20) | string/number/boolean/object/array |
+| value | JSON | 变量默认值 |
+| description | VARCHAR(255) | |
+| status | TINYINT | |
+| deleted | TINYINT | DEFAULT 0（逻辑删除） |
+| created_at / updated_at | DATETIME | |
+
+**pg_component（组件资产）** — 对齐 `ComponentAsset`
+
+| 列 | 类型 | 说明 |
+| --- | --- | --- |
+| id | BIGINT | PK |
+| code | VARCHAR(100) | |
+| name | VARCHAR(100) | NOT NULL |
+| module_id | BIGINT | |
+| description | VARCHAR(255) | |
+| status | TINYINT | |
+| visibility | VARCHAR(20) | public / private |
+| version | VARCHAR(20) | 版本号 |
+| author | VARCHAR(50) | |
+| content_ref | VARCHAR(100) | Mongo content _id（组件子树 JSON） |
+| deleted | TINYINT | DEFAULT 0（逻辑删除） |
+| created_at / updated_at | DATETIME | |
+
+**pg_component_config（组件注册表/组件配置项）** — 对齐 `ComponentConfigItem`
+
+| 列 | 类型 | 说明 |
+| --- | --- | --- |
+| id | BIGINT | PK |
+| type | VARCHAR(100) | UK，组件 type |
+| source | VARCHAR(20) | system / custom |
+| name | VARCHAR(100) | 展示名 |
+| group_name | VARCHAR(50) | 分组（Layouts/FormItems/…）|
+| sort | INT | |
+| disabled | TINYINT | |
+| child_types | JSON | 可含子组件 type 列表 |
+| default_config | JSON | 默认 config（可选，前端仍可内置） |
+| deleted | TINYINT | DEFAULT 0（逻辑删除） |
+| created_at / updated_at | DATETIME | |
+
+**pg_dict（字典）** — 对齐 `DictItem`
+
+| 列 | 类型 | 说明 |
+| --- | --- | --- |
+| id | BIGINT | PK |
+| dict_type | VARCHAR(50) | UK(dict_type, module_id 语义) |
+| dict_type_name | VARCHAR(100) | |
+| module_id | BIGINT | 可空（空=全局字典） |
+| items | JSON | `[{label, value}]` |
+| remark | VARCHAR(255) | |
+| deleted | TINYINT | DEFAULT 0（逻辑删除） |
+| created_at / updated_at | DATETIME | |
+
+**pg_style_set（样式集）** — 对齐 `StyleSet`
+
+| 列 | 类型 | 说明 |
+| --- | --- | --- |
+| id | BIGINT | PK |
+| code | VARCHAR(50) | UK |
+| name | VARCHAR(100) | NOT NULL |
+| description | VARCHAR(255) | |
+| status | TINYINT | |
+| tokens | JSON | 设计令牌 |
+| deleted | TINYINT | DEFAULT 0（逻辑删除） |
+| created_at / updated_at | DATETIME | |
+
+### 3.3 MongoDB Collection（free-page 库文档数据）
+
+**page_schemas** — 页面 Schema 主档
+
+```js
+{
+  _id: ObjectId,
+  pageId: String,        // 对应 pg_page.id
+  pageName: String,
+  moduleId: String,
+  config: { ... },       // 页面级配置（含 interceptors / request 等）
+  events: [ ... ],       // 页面事件
+  apis: { ... },         // 页面接口定义（每 key 为一个 ApiDefinition）
+  variables: [ ... ],    // 页面变量
+  elements: [ ... ],     // 组件树
+  elementsMap: { ... },  // 组件扁平 map
+  version: Number,       // 当前编辑版本
+  updatedAt: Date
+}
+```
+
+**page_schema_versions** — 发布版本快照
+
+```js
+{
+  _id: ObjectId,
+  pageId: String,
+  version: Number,       // 与 pg_page.version 对应
+  schema: { ... },       // 完整 PageSchema 快照（深拷贝）
+  operator: String,
+  remark: String,
+  createdAt: Date
+}
+```
+
+**templates**（或引用到 MySQL pg_template 的 schema_ref）— 模板 Schema：
+
+```js
+{
+  _id: ObjectId,
+  templateId: String,
+  schema: { ... }        // 完整 PageSchema
+}
+```
+
+**component_contents** — 自定义组件子树
+
+```js
+{
+  _id: ObjectId,
+  componentId: String,
+  content: { ... }       // 组件子树 JSON
+}
+```
+
+> **存取边界约定**：pg_page（MySQL）存**元数据与状态**（name/status/version/author），便于按名称/状态分页查询、列表展示；**完整可编辑 schema 只进 Mongo**。编辑器「打开页面」= MySQL 取元数据 + Mongo 取 schema 组装返回；「保存」= 更新 Mongo schema + 更新 MySQL updatedAt。
+
+### 3.4 Redis Key 设计
+
+| Key | 类型 | Value | 过期 | 说明 |
+| --- | --- | --- | --- | --- |
+| `auth:token:blacklist:{jti}` | String | 1 | 随 token 剩余时间 | 登出/改密后拉黑 |
+| `auth:refresh:{sha256(rt)}` | String(JSON) | `{"userId","username","jti","familyId","epoch","issuedAt","expireAt","status":"active\|rotated","successor"}` | 剩余**绝对**有效期（7d） | 刷新令牌（F-3）。值**只存 sha256**，不存明文；旋转 = `GETDEL` + `SET` 单脚本原子完成；`expireAt` **不随旋转重置** |
+| `auth:refresh:family:revoked:{familyId}` | String | 1 | 7d | 复用检测命中 → 吊销该 family（**不踢该用户其它会话**，见 F-3 §3.4） |
+| `auth:session:epoch:{userId}` | String(整数) | epoch | 长 | **仅**用于登出/改密的用户级广播：签发 refresh 时写入当前值，刷新时比对，不一致即拒 |
+| `auth:ticket:{ticket}` | String(JSON) | `{"userId","target","jti"}` | 60s | 跨应用一次性登录票据；兑换即删——`GETDEL` 原子取删（Redis ≥ 6.2，低版本用 Lua 保证原子），单次性是正确性命门 |
+| `sys:perm:{userId}` | String(JSON) | 逗号分隔权限码 | 2h | 用户权限缓存，`/api/auth/user` 时刷新 |
+| `sys:dict:{dictType}` | String(JSON) | 字典项数组 | 1h | 字典缓存 |
+| `page:schema:published:{pageId}` | String(JSON) | 发布版 Schema | 发布变更删 | 渲染器热读 |
+| `page:meta:{pageId}` | String(JSON) | PageMeta | 10min | 可选 |
+| `sys:settings` | String(JSON) | SystemSettings | 修改删 | 单行设置缓存 |
+
+---
+
+### 3.5 表关系说明
+
+本设计共 21 张表/集合，跨三个存储域，关系逻辑可归为四条主线。
+
+**主线一 · 用户域 RBAC 三角（free-system 库内）**
+
+- `sys_user` N:M `sys_role`（经 `sys_user_role`）；`sys_role` N:M `sys_menu`（经 `sys_role_menu`）。
+- `sys_menu.parent_id` 自引用成树（0=根）；权限码取 `menu.code`，admin=`*` 全量放行。
+- `sys_log.operator` / `sys_log.target_id` 仅字符串弱关联，删用户不清日志。
+- `sys_settings`（单行 id=1）、`stat_visit`（按天 UK）独立无关联。
+
+**主线二 · 页面域 module 聚合（free-page 库内）**
+
+- `pg_module` 为模块级聚合根：`pg_page` / `pg_data_source` / `pg_variable` / `pg_component` / `pg_dict` 均挂 `module_id`（可空=全局/未归属）；`pg_module.style_set_ids`（JSON 数组）内嵌引用 `pg_style_set`。
+- `pg_page_version.page_id` 1:N 关联 `pg_page`。
+- `pg_template` / `pg_component_config` / `pg_style_set` 为独立主数据，被页面 schema 经 type/code 字符串引用（非外键）。
+
+**主线三 · 页面 schema 分存与版本（MySQL ↔ MongoDB）**
+
+- `pg_page`(MySQL 元数据) ↔ `page_schemas`(Mongo 工作副本) 经 `pageId` 1:1。
+- `pg_page` ↔ `page_schema_versions`(Mongo 快照) 经 `pageId` 1:N；`pg_page_version`(MySQL) 经 `schema_ref` / `(page_id,version)` 与快照对齐。
+- `pg_template` ↔ `templates`、`pg_component` ↔ `component_contents` 分别经 `schema_ref` / `content_ref` 1:1。
+- 操作语义：编辑保存=覆写 `page_schemas` + 更新 `pg_page.updatedAt`（不记版本）；发布=`pg_page.version+1` + 深拷贝进 `page_schema_versions` + 写 `pg_page_version` + 清 Redis；回滚=从快照取回写 `page_schemas`；存模板=`pg_page→pg_template`（反向可由模板建页）。
+
+**主线四 · 跨库弱关联（system → page，无外键）**
+
+- `pg_page.author` = `sys_user.username`；`sys_log.operator` = `sys_user.username`。仅逻辑对应，不做级联。
+
+**逻辑删除落地**
+
+所有经 API `/delete` 的实体均落软删除标记：`deleted` TINYINT（0=正常，1=已删），系统域与页面域统一。MyBatis-Plus 全局配置 `logic-delete-field: deleted` 自动生效。`sys_user_role` / `sys_role_menu`（关联表）、`sys_log` / `sys_settings` / `stat_visit`（无独立删除接口，随主实体级联）不单列标记列。
+
+```mermaid
+erDiagram
+    SYS_USER ||--o{ SYS_USER_ROLE : "拥有"
+    SYS_ROLE ||--o{ SYS_USER_ROLE : "拥有"
+    SYS_ROLE ||--o{ SYS_ROLE_MENU : "拥有"
+    SYS_MENU ||--o{ SYS_ROLE_MENU : "拥有"
+    SYS_MENU ||--o{ SYS_MENU : "parent_id 树"
+    SYS_USER ||..o{ SYS_LOG : "operator(弱)"
+    SYS_USER ||..o{ PG_PAGE : "author(弱)"
+    PG_MODULE ||--o{ PG_PAGE : module_id
+    PG_MODULE ||--o{ PG_DATA_SOURCE : module_id
+    PG_MODULE ||--o{ PG_VARIABLE : module_id
+    PG_MODULE ||--o{ PG_COMPONENT : module_id
+    PG_MODULE ||--o{ PG_DICT : "module_id(空=全局)"
+    PG_MODULE }o--o{ PG_STYLE_SET : "style_set_ids(JSON)"
+    PG_PAGE ||--o{ PG_PAGE_VERSION : page_id
+    PG_PAGE ||--|| PAGE_SCHEMAS : "pageId 1:1"
+    PG_PAGE ||--o{ PAGE_SCHEMA_VERSIONS : pageId
+    PG_PAGE_VERSION ||--|| PAGE_SCHEMA_VERSIONS : "schema_ref"
+    PG_TEMPLATE ||--|| TEMPLATES : schema_ref
+    PG_COMPONENT ||--|| COMPONENT_CONTENTS : content_ref
+```
+
+---
+
+## 4. API 接口契约
+
+### 4.1 通用约定
+
+- **HTTP 方法约定**：本系统接口**仅使用 GET 与 POST 两种方法**，且**路由（path）上不携带任何参数**（路径变量一律改为 query / body）；语义映射为 **GET = 仅「按 ID 获取单条详情」**，**POST = 所有列表查询（参数放请求体）+ 所有写操作（新增 / 更新 / 删除 / 状态变更 / 动作）**。不使用 PUT / DELETE / PATCH。细化规则：① 列表接口统一以 `POST /api/xxx/list` 暴露，分页 / 筛选条件写在请求体（不挂 query）；② 按 ID 取详情用 `GET /api/xxx/detail`，目标 id 及其他条件走 **query params**（如 `GET /api/users/detail?id=1`、`GET /api/pages/detail?id=1` 打开工作副本）；③ 非列表、非按 ID 详情的单例 / 计算型读取（如 `auth/me`、`system` 设置读取、`dashboard` 统计与趋势）维持 GET 不变。理由：统一方法便于网关路由与前端封装；列表改用 POST + body 可承载复杂筛选、规避 URL 长度限制与 GET 缓存歧义。前端 `src/api/*` 函数签名不变，仅内部统一以 POST 发送写请求与列表请求（列表参数走 body）。④ 更新 / 删除 / 业务动作接口**均不带路径参数**：更新 `POST /api/xxx/update`、删除 `POST /api/xxx/delete`、动作 `POST /api/xxx/action`（如 `publish`/`offline`/`rollback`/`copy`/`template`/`module`/`reset-password`/`create-page`），id 与各参数一律写在**请求体**。
+- **删除约定**：**所有删除默认走软删除（逻辑删除）**，统一通过 `deleted` TINYINT（0=正常，1=已删）标记，系统域与页面域一致，MyBatis-Plus 全局配置自动生效；列表默认过滤已删除项（body 传 `deleted: 1` 查回收站）。不提供常规物理删除接口（仅运维 `force=true` 例外，谨慎启用）。
+- **Base Path**：全部接口挂 `/api`，前端各应用 baseURL 不变（默认 `/api`），由网关按**有序路由表**转发（精确路径优先、首匹配生效）：
+
+  | 优先级 | 断言路径（Predicate） | 目标服务 |
+  | --- | --- | --- |
+  | 1 | `/api/auth/**` | free-system |
+  | 2 | `/api/users/**` | free-system |
+  | 3 | `/api/roles/**` | free-system |
+  | 4 | `/api/menus/**` | free-system |
+  | 5 | `/api/logs` | free-system |
+  | 6 | `/api/system` | free-system |
+  | 7 | `/api/dashboard/**` | free-system |
+  | 8 | `/api/pages/**` | free-page |
+  | 9 | `/api/templates/**` | free-page |
+  | 10 | `/api/modules/**` | free-page |
+  | 11 | `/api/dataSources/**` | free-page |
+  | 12 | `/api/variables/**` | free-page |
+  | 13 | `/api/components/**` | free-page |
+  | 14 | `/api/component-configs/**` | free-page |
+  | 15 | `/api/dicts/**` | free-page |
+  | 16 | `/api/styleSets/**` | free-page |
+  | 17 | `/api/demo` | free-page（白名单，免鉴权） |
+
+  > ⚠️ 切勿写成 `/api/system/** → free-system` + `/api/** → free-page` 的兜底式路由——`/api/users`、`/api/roles` 等并不在 `/api/system/**` 下，会被错误兜底到 free-page。必须按上表逐路径显式声明，且精确路径排在兜底之前。
+- **统一响应**：`ApiResponse<T> = { code: number, data: T | null, message: string }`。`code=0` 成功；非 0 失败（业务码见 4.9）。
+- **认证头**：`Authorization: Bearer <JWT>`。白名单接口除外（清单见 §5.2）。
+- **分页**：请求 `page, pageSize`；列表响应 `{ list: [], total }` 或 `{ rows, total }`（users 已用 rows，保持现状）。
+- **字段命名**：与 `packages/types` 及 mock 返回完全一致（驼峰）。
+
+### 4.2 认证 Auth（free-system）
+
+| 方法/路径 | 说明 | 请求 | 响应 data |
+| --- | --- | --- | --- |
+| POST `/api/auth/login` | 登录 | `{ username, password }` | `{ token, expiresIn, refreshToken, user: { id, username, nickname, roleIds } }` |
+| POST `/api/auth/refresh` | 刷新令牌（F-3），**白名单免鉴权** | `{ refreshToken }` | `{ token, expiresIn, refreshToken }`（旋转后的一对新令牌，**不含 user**） |
+| POST `/api/auth/logout` | 登出（**白名单免鉴权**，F-3 起） | `{ refreshToken? }` | null |
+| GET `/api/auth/user` | 当前用户+权限 | - | `{ user, permissions: string[] }` |
+| POST `/api/auth/ticket` | 签发跨应用一次性票据，**需鉴权**（见 §5.3） | `{ target: 'editor' \| 'renderer' }` | `{ ticket, expiresIn: 60 }` |
+| POST `/api/auth/exchange` | 票据兑换 token，**白名单免鉴权**（见 §5.3） | `{ ticket }` | `{ token, expiresIn, refreshToken, user }`（刻意与 login 同形，**含 F-3 的两个新字段**） |
+
+> **`refresh` / `logout` 为什么必须免鉴权**：调用它们时 access token 往往**已经过期**（前者是必然，后者是用户点"退出登录"的常见时机）。要求 Bearer 有效等于"过期就再也刷不了、也退不出去"。
+>
+> **`logout` 的安全边界**（免鉴权 + 会改状态，必须按序）：① 凭 `refreshToken` 定位用户 → 提升 `auth:session:epoch:{userId}`；② 否则凭仍有效的 Bearer 定位用户 → 同样提升；③ **两者都无效 → 返回 1002 且不做任何状态变更**。少了第 ③ 条，任何人都能构造请求把任意用户踢下线（DoS 面）。
+>
+> **`refresh` 不写 `sys_log`**：每端每 15min 一条、三端约 300 条/天，会把审计表刷成噪音。这是对 §4.2 各变更接口记审计的**显式豁免**，其余接口照旧。
+
+### 4.3 用户 Users（free-system）
+
+| 方法/路径                                 | 说明     | 请求                                                   | 响应 data                   |
+| ------------------------------------- | ------ | ---------------------------------------------------- | ------------------------- |
+| POST `/api/users/list`                | 列表     | body: `page?, pageSize?, keyword?, status?, roleId?` | `{ rows: User[], total }` |
+| POST `/api/users`                     | 新建     | `{ username, nickname, password, roleIds, status }`  | User                      |
+| GET `/api/users/detail`            | 详情     | params: `id`                                                    | User（无 password）          |
+| POST `/api/users/update`              | 更新     | body: `{ id, ...Partial<User> }`                     | User                      |
+| POST `/api/users/delete`              | 删除（软删） | body: `{ id }`                                       | null                      |
+| POST `/api/users/reset-password` | 重置密码   | body: `{ id, newPassword }`                                    | null                      |
+
+> User 返回体剔除 password；密码仅存 BCrypt 哈希，永不回传。
+
+### 4.4 角色 Roles（free-system）
+
+| 方法/路径 | 说明 | 请求 | 响应 data |
+| --- | --- | --- | --- |
+| POST `/api/roles/list` | 列表 | body: `{ keyword? }` | Role[] |
+| POST `/api/roles` | 新建 | `{ code, name, description?, menuCodes }` | Role |
+| GET `/api/roles/detail` | 详情 | params: `id` | Role |
+| POST `/api/roles/update` | 更新 | body: `{ id, ...Partial<Role> }` | Role |
+| POST `/api/roles/delete` | 删除（软删） | body: `{ id }` | null（被引用则拒绝）|
+
+> `menuCodes` 存储为关联表，返回/接收 code 数组（对齐 mock）。
+
+### 4.5 菜单 Menus（free-system）
+
+| 方法/路径 | 说明 | 请求 | 响应 data |
+| --- | --- | --- | --- |
+| POST `/api/menus/list` | 菜单树 | body: `{}`(可带 `roleId?`) | Menu[] |
+| POST `/api/menus` | 新建 | `{ parentId?, code, label, icon?, path?, sort?, visible? }` | Menu |
+| GET `/api/menus/detail` | 详情 | params: `id` | Menu |
+| POST `/api/menus/update` | 更新 | body: `{ id, ...Partial<Menu> }` | Menu |
+| POST `/api/menus/delete` | 删除（软删） | body: `{ id }` | null |
+
+### 4.6 日志 / 系统设置 / 看板（free-system）
+
+| 方法/路径 | 说明 | 请求 | 响应 data |
+| --- | --- | --- | --- |
+| POST `/api/logs/list` | 日志分页 | body: `page?, pageSize?, keyword?, action?` | `{ list: Log[], total }` |
+| GET `/api/system` | 读设置 | - | SystemSettings |
+| POST `/api/system` | 写设置 | `Partial<SystemSettings>` | SystemSettings |
+| GET `/api/dashboard/stats` | 看板统计 | - | `{ pageCount, publishedCount, templateCount, userCount, todayVisits, totalVisits }` |
+| GET `/api/dashboard/trend` | 趋势 | query: `days?`(默认30) | `[{ date, visits }]` |
+| POST `/api/dashboard/visit` | 上报访问 | - | null |
+
+### 4.7 页面域 Pages（free-page）— 核心
+
+页面采用「元数据 + schema 分存」，编辑器各动作的请求/响应对齐 mock：
+
+| 方法/路径                           | 说明          | 响应 data / 说明                                                                                             |
+| ------------------------------- | ----------- | -------------------------------------------------------------------------------------------------------- |
+| POST `/api/pages/list`                | 列表          | body: `page?, pageSize?, keyword?, status?, deleted?`；返回 `{ list: PageMeta[], total }`；按 updatedAt 倒序 |
+| POST `/api/pages`               | 新建          | `{ name, description?, author }`；建 meta（draft, version=1）+ 空 schema → PageMeta                           |
+| GET `/api/pages/detail`       | 打开页面（取工作副本） | params: `id`；直接返回 **PageSchema**（含 elements/elementsMap/config/apis/events…）                                          |
+| POST `/api/pages/update`      | 保存工作副本      | body `{ id, schema: PageSchema, operator? }`；同步 meta.name=pageName、updatedAt → PageMeta；**不记版本**             |
+| POST `/api/pages/delete`   | 删除（软删）      | 置 deleted=1；body `{ id, force?: boolean }`；`force=true` 运维物理删除（禁连带 schema/版本清理，谨慎）→ null                                                  |
+| POST `/api/pages/publish`  | 发布          | body `{ id }`；状态→published、version+1、写版本快照、清 Redis → PageMeta                                                          |
+| POST `/api/pages/offline`  | 下线          | body `{ id }`；状态→offline → PageMeta                                                                                    |
+| POST `/api/pages/restore`  | 恢复          | body `{ id }`；置 deleted=0 → PageMeta                                                                                   |
+| POST `/api/pages/rollback` | 回滚          | body `{ id, version }`；从快照恢复 schema → schema                                                                      |
+| POST `/api/pages/copy`     | 复制          | body `{ id, name?, author }`；深拷贝+新 id → PageMeta                                                                  |
+| POST `/api/pages/template` | 存为模板        | body `{ id, name, description?, author }` → TemplateItem                                                          |
+| POST `/api/pages/module`   | 归属模块        | body `{ id, moduleId }` → PageMeta                                                                                |
+| POST `/api/pages/versions`  | 版本列表 | body: `{ id, page?, pageSize? }` | PageVersionRecord[]                                                                                      |
+
+> **GET 详情返回 PageSchema 直接作为工作副本**：Mongo `page_schemas` 存当前工作副本；MySQL pg_page 存 meta。GET 详情 = 取 Mongo 文档返回（即 mock 的 page_schemas 语义）；POST 保存 = 覆写 Mongo 文档 + 更新 pg_page 的 name/updatedAt。发布 = 复制工作副本到 `page_schema_versions` 并 version+1。
+
+### 4.8 其它页面域资源（free-page）
+
+> **编码约定**：所有 `@RequestBody` 参数均使用有意义的 DTO 类（`XxxCreateDTO` / `XxxUpdateDTO`），不使用 `Map<String, Object>`。`UpdateDTO extends CreateDTO`，仅增加 `@NotNull Long id` 字段。DTO 类带 `@Schema` 中文描述和 `@NotBlank`/`@NotNull` 校验注解。
+
+**模板 /api/templates**：列表(`POST /list`，`GenericListDTO` 含 page/pageSize/keyword/moduleId)、新建(`POST`，`TemplateCreateDTO` 含 name/author/schema)、详情(`GET /detail`，params 含 id，含 schema)、更新(`POST /update`，`TemplateUpdateDTO`)、删除(`POST /delete`，`IdDTO`)、`POST /create-page`（`TemplateCreatePageDTO` 含 id/name/author → PageMeta）。
+
+**模块 /api/modules**：列表(`POST /list`)、新建(`POST`，`ModuleCreateDTO`)、详情(`GET /detail`，params 含 id)、更新(`POST /update`，`ModuleUpdateDTO`)、删除(`POST /delete`，`IdDTO`)。字段含 `envs/styleSetIds/defaultDictScopes`。
+
+**数据源 /api/dataSources**：列表(`POST /list`，`GenericListDTO`)、新建(`POST`，`DataSourceCreateDTO` 含 code/name/moduleId/sourceType/url/method/headers/params/body/result/mockData/interceptors)、详情(`GET /detail`，params 含 id)、更新(`POST /update`，`DataSourceUpdateDTO`)、删除(`POST /delete`，`IdDTO`)。
+
+**变量 /api/variables**：列表(`POST /list`，`GenericListDTO`)、新建(`POST`，`VariableCreateDTO` 含 code/name/moduleId/valueType/value/description/status)、详情(`GET /detail`，params 含 id)、更新(`POST /update`，`VariableUpdateDTO`)、删除(`POST /delete`，`IdDTO`)。
+
+**组件资产 /api/components**：列表(`POST /list`，`GenericListDTO`)、新建(`POST`，`ComponentCreateDTO` 含 code/name/moduleId/content/description/status/visibility/version/author)、详情(`GET /detail`，params 含 id)、更新(`POST /update`，`ComponentUpdateDTO`)、删除(`POST /delete`，`IdDTO`)。content 大 JSON 存 Mongo。
+
+**组件配置 /api/component-configs**：列表(`POST /list`)、更新(`POST /update`，body 含 id)。存系统组件注册表项（type/source/name/groupName/sort/disabled/childTypes）。
+
+**字典 /api/dicts**：列表(`POST /list`，`GenericListDTO`)、新建(`POST`，`DictCreateDTO` 含 dictType/dictTypeName/moduleId/items/remark)、详情(`GET /detail`，params 含 id)、更新(`POST /update`，`DictUpdateDTO`)、删除(`POST /delete`，`IdDTO`)。
+
+**样式集 /api/styleSets**：列表(`POST /list`)、新建(`POST`，`StyleSetCreateDTO` 含 code/name/description/status/tokens)、详情(`POST /detail`，`IdDTO`)、更新(`POST /update`，`StyleSetUpdateDTO`)、删除(`POST /delete`，`IdDTO`)。
+
+**演示 /api/demo**：`GET` → 完整 PageSchema（编辑器默认 mock 页）。
+
+### 4.9 统一响应/业务码
+
+| code | 含义                  |
+| ---- | ------------------- |
+| 0    | 成功                  |
+| 1001 | 参数校验失败              |
+| 1002 | 未认证 / token 无效或过期   |
+| 1003 | 无权限                 |
+| 1100 | 资源不存在               |
+| 1101 | 资源已存在（如用户名重复）       |
+| 1102 | 存在关联引用（如删除被用户引用的角色） |
+| 1200 | 业务校验失败（message 带原因） |
+| 5000 | 服务端未知异常             |
+
+> **票据兑换失败**：`/api/auth/exchange` 失败一律返回 `1002`，且**只有同一句文案**（票据不存在 / 已用过 / 已过期不区分），避免被探测。不用 `1200`——该码的定义是「message 带原因」，与统一文案相悖。前端**不得**把该失败接入「会话失效 → 登出 / 跳登录」的分流：editor / renderer 兑换失败必须照常启动（见 `docs/F1票据登录态实施方案.md` §7）。
+
+> ⚠️ **`1002` 是双语义的（F-3 关键约束）**：同一个码在不同 URL 上要求前端做**相反**的事——
+>
+> | 出现位置 | 含义 | 前端必须 |
+> | --- | --- | --- |
+> | `/api/auth/exchange` | 兑换失败（票据不存在 / 已用过 / 已过期） | **绝不刷新**，照常启动（上一段） |
+> | 其他业务接口、`GET /api/auth/user` | access token 无效或过期 | **刷新令牌**，成功则重放原请求 |
+> | `/api/auth/refresh` 自身失败 | 刷新令牌也不可用了（不存在 / 已过期 / 已复用 / 已登出） | 清凭据，按未登录处理 |
+>
+> 因此前端的分流依据是**请求 URL 的排除名单**，不是 code 本身（`packages/utils/src/authRefresh.ts` 的 `REFRESH_EXCLUDED_URLS`）。**任何一端都不允许按 `code === 1002` 无条件触发刷新**——那会把 editor / renderer 的对外分享轨带坏。
+
+---
+
+## 5. 认证与授权
+
+### 5.1 认证流程（Spring Security Resource Server + JWT）
+
+```text
+用户登录
+  │  POST /api/auth/login  →  free-system 校验 BCrypt
+  ▼
+签发 JWT（payload: { sub=userId, username, jti }，HS256，有效期 15min）
+  │  同时签发 refresh token（不透明随机串，7d，入 Redis）
+  ▼
+前端存储 token + refreshToken，后续请求带 Authorization: Bearer <jwt>
+  │
+  ▼
+Gateway 全局过滤器：解析 JWT → 校验签名/有效期/黑名单 → 向请求头注入
+  X-User-Id / X-Username / X-Token-Jti → 放行到下游服务
+  │
+  ▼
+业务服务从请求头取用户上下文（无状态信任网关），必要时做权限点校验
+```
+
+- **签发**：登录成功用 auth0 `java-jwt` 生成 HS256 JWT，Redis 可选存 `jti`；同一会话的 refresh token 按 §3.4 存 Redis。
+- **校验**：Gateway 过滤器只做签名+有效期+黑名单校验，不查库（无状态）；权限码校验在下游服务按需用 `@RequirePerm("xxx")` 自定义注解（切面从 Redis 缓存读取权限码校验）。
+- **登出/改密**：① 把 `jti` 写入 Redis 黑名单（TTL=剩余有效期）；② **提升 `auth:session:epoch:{userId}`**，使该用户**全部** refresh token 立即失效（用户级广播）。
+- **续期（F-3）**：access token 过期 → `POST /api/auth/refresh` 换一对新令牌（旋转 + 复用检测 + 30s 宽限窗口）。**刷新不换 `jti`**，否则登出黑名单、票据的 jti 绑定、会话单独吊销三条同时被削弱。完整实现见 `docs/F3刷新令牌实施方案.md`。
+- **无需每次查库**：用户权限码缓存 `sys:perm:{userId}`，改角色/菜单时主动清缓存。
+
+> **有效期为什么是 15min（而不是原来的 2h）**：网关无状态、不查库，**看不到"用户已登出"**——登出后的残留可用窗口就等于 access token 的剩余寿命。缩到 15min 是把这个窗口压小的唯一手段（零窗口备选见 F-3 §2.3）。
+>
+> **代价必须写清楚**：刷新从"边缘路径"变成"常态"（每端每天约 96 次）。因此刷新请求的**单飞**（并发共享同一次刷新）与**旋转的原子性**不是优化项，而是这条决策的前提——不做单飞就会连打 refresh，触发复用检测把用户自己踢下线。
+
+> 跨应用登录态（一次性票据换 token）见 §5.3。
+
+### 5.2 RBAC 模型
+
+```text
+用户  N ── M  角色    角色  N ── M  菜单/权限点（menu.code = 权限码）
+         sys_user_role                sys_role_menu
+```
+
+- 权限码取 `menu.code`（如 `pages`、`users`、`settings`）；内置 admin 角色返回 code=`*`，网关/服务判断为全量放行。
+- **鉴权点划分**：
+  - 网关（`AuthGlobalFilter`）：仅认证（JWT 签名+有效期+黑名单校验），注入 `X-User-Id` / `X-Username` / `X-Token-Jti` 头（**先剥离入站同名 `X-*` 头再注入**，防客户端伪造身份或 jti），不做细粒度权限（避免网关膨胀）。
+  - 业务服务（`@RequirePerm` 切面）：从 Redis 缓存读取用户权限码校验。admin 角色权限码 `*` 全量放行。示例：`@RequirePerm("users")`、`@RequirePerm("pages")`。
+- **公开接口白名单**：`/api/auth/login`、`/api/auth/refresh`、`/api/auth/logout`、`/api/auth/exchange`、`/api/demo`、渲染器读取的发布页预览接口（按需）。`/api/auth/user` 与 `/api/auth/ticket` **不在**白名单（它们的语义就是"验一下当前凭证"）。
+
+### 5.3 跨应用登录态：一次性票据换 token
+
+admin / editor / renderer 是三个独立源（9539 / 9538 / 9540），登录态无法靠同源 `localStorage` 共享，而 token 又不能经 URL query 传递（会进 access log 与 `Referer`）。做法：**由一个已登录的应用签发一次性票据，另一个应用在启动时兑换成自己的 token**。
+
+```text
+admin 点「编辑」（同步开占位窗）
+  │  POST /api/auth/ticket { target: 'editor' }        ← 需鉴权
+  ▼
+SETEX auth:ticket:<t> 60s，值 { userId, target, jti }
+  │  占位窗口跳转 …/editor?pageId=x#ticket=<t>          ← 票据只进 fragment
+  ▼
+editor 启动时 POST /api/auth/exchange { ticket }       ← 白名单，免鉴权
+  │  服务端 GETDEL 原子取删（单次）→ 签发新 JWT
+  ▼
+{ token, expiresIn, refreshToken, user } → editor 写入自己的 localStorage → 抹掉 hash → 挂载应用
+```
+
+适用边界：**内部三个打开入口带票据**（admin→editor、admin→renderer、editor→renderer）；**对外分享链接不带**——票据 60s 且一次性，复制出去的链接必然失效。详见 `docs/F1票据登录态实施方案.md` §1.3。
+
+| 接口 | 鉴权 | 请求 | 响应 data |
+| --- | --- | --- | --- |
+| `POST /api/auth/ticket` | 需鉴权（Bearer） | `{ target: 'editor' \| 'renderer' }` | `{ ticket, expiresIn: 60 }` |
+| `POST /api/auth/exchange` | 白名单（免鉴权） | `{ ticket }` | `{ token, expiresIn, refreshToken, user }`（刻意与 login 同形，**含 F-3 的两个新字段**） |
+
+两者均为 POST + body、无路径参数，符合 §4.1 的方法约定。`ticket` **必须是 POST**：它会写 Redis 并产出一份一次性凭证，走 GET 会进缓存、日志与 `Referer`。
+
+**Redis**：`auth:ticket:{ticket}` → `{"userId","target","jti"}`，TTL 60s，兑换时 **`GETDEL` 原子取删**（Redis ≥ 6.2，低版本用 Lua）。**单次性是正确性命门**——非原子实现下，同一张票据并发兑换两次会换出两个有效 token。
+
+**签发**：兑换时**独立签发新 JWT**（同 `sub`、新 `jti`、HS256、有效期与 §5.1 一致，**F-3 之后为 15min**），使该会话可单独审计与吊销；不直接复制发起方的 token。
+
+> ⚠️ **兑换响应必须同批带上 `expiresIn` / `refreshToken`**（F-3 §3.1）：「与 login 同形」现在意味着四件套。漏掉 `refreshToken` 的后果不是"少个字段"，而是 editor 拿到的 token **没有续期能力且本地无 RT**——前端会按"存量用户"直接清凭据，15 分钟后静默掉线，比不做续期更难排查。
+
+**与 jti 黑名单衔接**：票据值里带发起会话的 `jti`；发起方登出 → 该 `jti` 入黑名单（§5.1 登出/改密）→ **未兑换的票据立即失效**。因此 `/api/auth/ticket` 必须拿到调用方的 `jti`——由网关注入 `X-Token-Jti`（§5.2）；该头缺失时**直接返回 `1002`，不得当作默认值**。（备选：不做 jti 绑定，只靠"一次性 + 60s TTL"兜底——窗口同样很小，属取舍而非对错。）
+
+**安全边界（必须明确）**：`target` **只用于审计与受众标记，不是访问控制**——`exchange` 是白名单接口，无从验证"调用方到底是哪个应用"，拿到票据的任何人都能兑换。真正的防线是三条叠加：**一次性**（原子取删）+ **60s TTL** + **只出现在 URL fragment**（不进日志与 `Referer`）。
+
+**审计**：签发记一条 `sys_log`（`userId` / `target`）；**票据明文一律不入日志**。
+
+> 与「组件调外部接口带什么凭证」是两件事：本节的票据解决的是**平台身份**（人是谁），后者见 `docs/组件数据源凭证传递方案.md`。
+
+---
+
+## 6. 部署架构
+
+### 6.1 工程结构（Maven 多模块）
+
+```text
+free-server/                    # 后端仓库（建议独立）
+├── pom.xml                     # 父 POM：Spring Boot 3.2 + Spring Cloud 2023.0 + 依赖版本管理
+├── free-common/                # 公共库：R/异常/实体基类/常量/工具/UserContext/鉴权注解
+│   └── src/main/java/com/free/common/
+│       ├── base/               # BaseEntity
+│       ├── config/             # JacksonConfig, WebMvcConfig
+│       ├── constant/           # ResultCode
+│       ├── controller/         # HealthController
+│       ├── core/               # R, PageResult
+│       ├── dto/                # IdDTO
+│       ├── exception/          # BusinessException, GlobalExceptionHandler
+│       └── security/           # UserContext, UserContextInterceptor, RequirePerm, RequirePermAspect
+├── free-system/                # 系统服务（用户/角色/菜单/日志/设置/看板）
+│   ├── free-system-api/        # 暴露给下游的 Feign 接口（可选）
+│   └── src/main/java/com/free/system/
+├── free-page/                  # 页面域服务
+│   ├── free-page-api/          # 可选
+│   └── src/main/java/com/free/page/
+├── free-gateway/               # 网关
+│   └── src/main/java/com/free/gateway/
+└── sql/                        # 初始化脚本（DDL + 种子数据，幂等）
+    ├── V1__init_system.sql
+    └── V1__init_page.sql
+```
+
+**每服务包分层**（以 free-page 为例）：
+
+```text
+com.free.page
+├── PageApplication.java        # @SpringBootApplication + @ComponentScan("com.free.page", "com.free.common")
+├── controller/       # REST 层，@Tag + @Operation（Knife4j 中文文档），返回 R<T>
+├── service/          # 业务层（+ impl）
+├── mapper/           # MyBatis-Plus Mapper（MySQL）
+├── repository/       # MongoDB Repository
+├── model/
+│   ├── entity/       # MySQL 实体（@TableName, @TableLogic）
+│   ├── document/     # Mongo 文档（@Document）
+│   ├── dto/          # 请求 DTO：CreateDTO + UpdateDTO（extends CreateDTO，仅加 @NotNull id）
+│   └── vo/           # 视图对象（@Schema 描述）
+├── config/           # 配置类
+└── aspect/           # @AuditLog 审计切面
+```
+
+### 6.2 开发环境（Docker Compose）
+
+```text
+docker-compose.yml
+├── mysql     (3306)   # 主库，初始化挂载 sql/ 脚本
+├── mongodb   (27017)  # 文档库
+├── redis     (6379)   # 缓存
+├── nacos     (8848)   # 注册中心+配置中心
+├── free-gateway (8080)  # 应用服务（依赖基础设施健康检查通过后启动）
+├── free-system   (8081)
+└── free-page     (8082)
+```
+
+启动方式：
+
+```bash
+# 仅启动基础设施（本地开发，IDE 启动应用）
+docker compose up -d mysql mongodb redis nacos
+
+# 全部启动（需先 mvn package）
+mvn clean package -DskipTests
+docker compose up -d --build
+```
+
+前端各 app 的 `VITE_BASE_URL` 指向网关 `http://localhost:8080` 即可无缝对接（原 mock 4000 端口作为可切换项保留）。
+
+**Nacos 配置导入**：
+
+- 命名空间：`1406c240-110c-4b5a-834b-91e9d1f18450`（开发环境）
+- 配置文件位于 `docs/nacos/`，通过 Nacos 控制台导入（详见 `docs/nacos/README.md`）
+- 各服务 `application.yml` 中 `NACOS_NAMESPACE` 环境变量指向该命名空间
+
+**健康检查**：所有服务暴露 `GET /health` 端点，Docker Compose 通过该端点判断服务就绪状态，确保启动顺序正确。
+
+**日志配置**：各服务通过 `logback-spring.xml` 区分环境——开发环境彩色控制台输出，生产/ Docker 环境 JSON 格式输出（便于 ELK/Loki 采集）。
+
+### 6.3 生产环境（Docker Compose 部署，暂不入 K8s）
+
+- Nacos 集群（注册中心 + 配置中心）+ MySQL 主从 + MongoDB 副本集 + Redis 哨兵/集群，均用 Compose 编排（单机/单节点起步，后续可换托管服务）。
+- 每服务以 Compose `service` 形式部署，网关通过宿主机端口或前置 Nginx 反向代理暴露 `api.free.example.com`。
+- **配置外置**：DB/Redis/Mongo 连接串、JWT 密钥、环境标识全部走 Nacos 配置中心或 `.env` / Compose 环境变量，不进镜像。通过 `NACOS_NAMESPACE` 环境变量区分 dev/stg/prd 命名空间。
+- **可观测**：日志走 filebeat → ELK/Loki（JSON 格式）；可选接入 Spring Boot Actuator + Micrometer → Prometheus + Grafana。
+- **扩缩容**：free-page（编辑器/渲染器核心）无状态，可多副本；free-system 同理。有状态组件仅 DB/缓存。后续规模增长再演进到 K8s。
+
+---
+
+## 7. 开发计划（里程碑）
+
+| 阶段                       | 范围                                                          | 验收                        | 状态 |
+| ------------------------ | ----------------------------------------------------------- | ------------------------- | --- |
+| **M1 基础设施**              | 父工程 + common + Nacos + gateway（路由/鉴权过滤器）+ Docker Compose 环境 | 网关能路由到空服务，登录接口打通          | ✅ |
+| **M2 system 服务**         | 登录/登出/user、用户、角色、菜单、日志、系统设置、看板                               | admin 端登录 + 用户/角色管理全通     | ✅ |
+| **M3 page 服务·资源域**       | 页面列表/新建/元数据、模板、模块、数据源、变量、组件、字典、样式集                          | admin/editor 资源管理全通       | ✅ |
+| **M4 page 服务·schema 核心** | Mongo schema 存取、发布/下线/回滚/复制、版本快照、预览缓存                       | editor 全流程（编辑→保存→发布）走真实后端 | ✅ |
+| **M5 打磨**                | 审计切面全量、权限点收口、接口文档 Knife4j、种子数据幂等                            | 全接口对齐 mock、可演示            | ✅ |
+| **M6 部署**                | Docker Compose 生产部署 + 可观测 + 日志配置                     | 生产可用                      | ✅ |
+| **M7 令牌续期（F-3）** | access token 缩短至 15min + refresh token（旋转/宽限/复用检测）+ 用户级登出广播 + 网关白名单两处 | 过期不再掉线、登出跨端生效；见 `docs/F3刷新令牌实施方案.md` | 🚧 前端与 mock 已落地，待后端实现 |
+
+---
+
+## 附录 A：与 mock 的差异 & 前端适配点
+
+| 项           | mock（现状）                           | 正式后端              | 前端影响                |
+| ----------- | ---------------------------------- | ----------------- | ------------------- |
+| Token       | `base64(username).expiresAt.jti` 伪 token（**已校验过期**，见 `apps/mock-server/utils/auth.ts`） | JWT（HS256）        | 无：仅透传 header        |
+| 刷新令牌（F-3）   | `.data/refresh.json` + 串行队列近似原子旋转                      | Redis + Lua/`GETDEL` 原子旋转 | 无：契约一致即可           |
+| 密码          | 明文比对                               | BCrypt            | 无                   |
+| 持久化         | JSON 文件（.data/）                    | MySQL/Mongo/Redis | 无                   |
+| 端口          | 4000                               | 网关 8080           | `VITE_BASE_URL` 切换  |
+| 跨库页面 schema | 单 JSON 文件表                         | pg_page + Mongo   | 编辑器 GET 详情返回体拼装保持一致 |
+| 审计          | 每变更接口手动 writeLog                   | `@AuditLog` AOP    | 无                   |
+| 分页字段        | users 用 rows、pages 用 list          | 对齐现状              | 无                   |
+
+> 落地原则：**接口路径、方法、请求/响应 JSON 结构与 mock 逐一对齐**，前端 `src/api/*` 函数体无需改签名即可切换真实后端（与 CLAUDE.md 约定一致）。
+

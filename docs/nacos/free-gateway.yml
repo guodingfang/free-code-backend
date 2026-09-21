@@ -1,0 +1,21 @@
+# free-gateway Nacos 配置
+# Data ID: free-gateway.yml
+# Group: DEFAULT_GROUP
+
+server:
+  port: 8080
+
+spring:
+  data:
+    redis:
+      host: ${REDIS_HOST:127.0.0.1}
+      port: ${REDIS_PORT:6379}
+
+jwt:
+  secret: ${JWT_SECRET:free-code-default-secret-key-2024}
+  expiration: 7200
+
+logging:
+  level:
+    com.free.gateway: INFO
+    org.springframework.cloud.gateway: INFO
