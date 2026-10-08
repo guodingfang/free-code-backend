@@ -1,18 +1,21 @@
 package com.free.page.service.impl;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+import com.baomidou.mybatisplus.core.metadata.IPage;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.free.common.constant.ResultCode;
 import com.free.common.core.PageResult;
 import com.free.common.exception.BusinessException;
 import com.free.page.mapper.PgPageMapper;
 import com.free.page.mapper.PgPageVersionMapper;
+import com.free.page.mapper.PgTemplateMapper;
 import com.free.page.model.document.PageSchemaDoc;
 import com.free.page.model.document.PageSchemaVersionDoc;
 import com.free.page.model.document.TemplateSchemaDoc;
 import com.free.page.model.dto.PageCreateDTO;
 import com.free.page.model.entity.PgPage;
 import com.free.page.model.entity.PgPageVersion;
+import com.free.page.model.entity.PgTemplate;
 import com.free.page.model.vo.PageMetaVO;
 import com.free.page.model.vo.PageVersionVO;
 import com.free.page.repository.PageSchemaRepository;
@@ -39,6 +42,7 @@ public class PageServiceImpl implements PageService {
 
     private final PgPageMapper pageMapper;
     private final PgPageVersionMapper pageVersionMapper;
+    private final PgTemplateMapper templateMapper;
     private final PageSchemaRepository schemaRepository;
     private final PageSchemaVersionRepository schemaVersionRepository;
     private final TemplateSchemaRepository templateSchemaRepository;
@@ -48,18 +52,21 @@ public class PageServiceImpl implements PageService {
     public PageResult<PageMetaVO> list(Integer page, Integer pageSize, String keyword, String status, Boolean deleted) {
         Page<PgPage> pageParam = new Page<>(page != null ? page : 1, pageSize != null ? pageSize : 10);
 
-        LambdaQueryWrapper<PgPage> wrapper = new LambdaQueryWrapper<PgPage>()
-                .like(StringUtils.hasText(keyword), PgPage::getName, keyword)
-                .eq(StringUtils.hasText(status), PgPage::getStatus, status)
-                .orderByDesc(PgPage::getUpdatedAt);
-
+        Page<PgPage> result;
         if (Boolean.TRUE.equals(deleted)) {
-            // 查回收站：deleted = 1
-            wrapper.eq(PgPage::getDeleted, 1);
+            // 回收站：PgPage 上的 @TableLogic 会让所有内建查询强制追加 deleted = 0，
+            // 用 wrapper 再拼 deleted = 1 只会得到恒空结果集，必须走自定义 SQL。
+            // 分页插件会就地填充传入的 pageParam（records + total）。
+            pageMapper.selectDeletedPage(pageParam, keyword, status);
+            result = pageParam;
+        } else {
+            LambdaQueryWrapper<PgPage> wrapper = new LambdaQueryWrapper<PgPage>()
+                    .like(StringUtils.hasText(keyword), PgPage::getName, keyword)
+                    .eq(StringUtils.hasText(status), PgPage::getStatus, status)
+                    .orderByDesc(PgPage::getUpdatedAt);
+            result = pageMapper.selectPage(pageParam, wrapper);
         }
-        // 默认 MyBatis-Plus @TableLogic 会过滤 deleted = 0
 
-        Page<PgPage> result = pageMapper.selectPage(pageParam, wrapper);
         List<PageMetaVO> voList = result.getRecords().stream().map(this::toMetaVO).collect(Collectors.toList());
         return PageResult.of(voList, result.getTotal());
     }
@@ -213,13 +220,23 @@ public class PageServiceImpl implements PageService {
 
     @Override
     public PageMetaVO restore(Long id) {
-        PgPage page = pageMapper.selectById(id);
+        // selectById 会被 @TableLogic 追加 deleted = 0，永远查不到回收站里的页面，
+        // 必须用自定义 SQL 定位
+        PgPage page = pageMapper.selectByIdIncludeDeleted(id);
         if (page == null) {
             throw new BusinessException(ResultCode.NOT_FOUND, "页面不存在");
         }
-        // 恢复：手动清 deleted
+        if (!Integer.valueOf(1).equals(page.getDeleted())) {
+            // 不在回收站里，幂等返回
+            return toMetaVO(page);
+        }
+        // updateById 同样带 deleted = 0 条件，对已删除行影响 0 行且不抛异常，
+        // 因此用自定义 UPDATE 并校验影响行数
+        int affected = pageMapper.restoreById(id);
+        if (affected == 0) {
+            throw new BusinessException(ResultCode.NOT_FOUND, "页面不存在或已被恢复");
+        }
         page.setDeleted(0);
-        pageMapper.updateById(page);
         return toMetaVO(page);
     }
 
@@ -306,17 +323,30 @@ public class PageServiceImpl implements PageService {
 
         PageSchemaDoc schema = schemaRepository.findByPageId(String.valueOf(id));
 
-        // 保存模板 schema 到 Mongo
+        // 先落 MySQL 模板元数据：模板列表(TemplateServiceImpl.list)读的是 pg_template，
+        // 只写 Mongo 的话模板永远不会出现在列表里，也就无法被 getById / createPage 使用
+        PgTemplate template = new PgTemplate();
+        template.setName(StringUtils.hasText(name) ? name : page.getName());
+        template.setDescription(description);
+        template.setAuthor(author);
+        templateMapper.insert(template);
+
+        // 再写 Mongo schema。templateId 必须指向模板 id，此前误写成页面 id，
+        // 导致 findByTemplateId 永远匹配不到
         TemplateSchemaDoc templateSchema = new TemplateSchemaDoc();
-        templateSchema.setTemplateId(String.valueOf(id));
+        templateSchema.setTemplateId(String.valueOf(template.getId()));
         templateSchema.setSchema(schema != null ? cloneSchema(schema) : new HashMap<>());
         templateSchemaRepository.save(templateSchema);
 
+        // 回填 Mongo 文档 id，删模板时依赖它清理
+        template.setSchemaRef(templateSchema.getId());
+        templateMapper.updateById(template);
+
         Map<String, Object> result = new HashMap<>();
-        result.put("templateId", templateSchema.getId());
-        result.put("name", name);
-        result.put("description", description);
-        result.put("author", author);
+        result.put("templateId", String.valueOf(template.getId()));
+        result.put("name", template.getName());
+        result.put("description", template.getDescription());
+        result.put("author", template.getAuthor());
         result.put("schemaRef", templateSchema.getId());
         return result;
     }

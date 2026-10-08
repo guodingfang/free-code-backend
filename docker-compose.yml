@@ -75,8 +75,10 @@ services:
       args:
         MODULE: free-system
     container_name: free-system
-    ports:
-      - "8081:8080"
+    # 仅暴露给 compose 内部网络，不发布到宿主机。
+    # 一旦发布（ports: 8081:8080），外部即可绕过网关直连本服务并伪造 X-User-Id 冒充任意用户。
+    expose:
+      - 8080
     environment:
       SPRING_APPLICATION_NAME: free-system
       SERVER_PORT: 8080
@@ -110,8 +112,9 @@ services:
       args:
         MODULE: free-page
     container_name: free-page
-    ports:
-      - "8082:8080"
+    # 仅暴露给 compose 内部网络，不发布到宿主机（同 free-system）
+    expose:
+      - 8080
     environment:
       SPRING_APPLICATION_NAME: free-page
       SERVER_PORT: 8080

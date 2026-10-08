@@ -77,18 +77,8 @@ public class DashboardServiceImpl implements DashboardService {
 
     @Override
     public void recordVisit() {
-        LocalDate today = LocalDate.now();
-        StatVisit visit = visitMapper.selectById(today);
-        if (visit == null) {
-            visit = new StatVisit();
-            visit.setDate(today);
-            visit.setVisits(1);
-            visit.setUpdatedAt(LocalDateTime.now());
-            visitMapper.insert(visit);
-        } else {
-            visit.setVisits(visit.getVisits() + 1);
-            visit.setUpdatedAt(LocalDateTime.now());
-            visitMapper.updateById(visit);
-        }
+        // 单条 upsert 完成"存在则加一"，数据库层原子；date 与 updatedAt 取同一时刻，避免两处时钟不一致
+        LocalDateTime now = LocalDateTime.now();
+        visitMapper.incrementVisit(now.toLocalDate(), now);
     }
 }
