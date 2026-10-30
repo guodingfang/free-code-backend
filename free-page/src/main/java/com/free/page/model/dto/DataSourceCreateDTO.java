@@ -2,9 +2,9 @@ package com.free.page.model.dto;
 
 import io.swagger.v3.oas.annotations.media.Schema;
 import jakarta.validation.constraints.NotBlank;
-import jakarta.validation.constraints.NotNull;
 import lombok.Data;
 
+import java.util.List;
 import java.util.Map;
 
 @Data
@@ -19,9 +19,8 @@ public class DataSourceCreateDTO {
     @Schema(description = "数据源名称", example = "获取用户信息")
     private String name;
 
-    @NotNull(message = "模块ID不能为空")
-    @Schema(description = "所属模块ID")
-    private Long moduleId;
+    @Schema(description = "所属模块ID列表（可空；空=不归属任何模块）")
+    private List<Long> moduleIds;
 
     @Schema(description = "状态 0-禁用 1-启用", example = "1")
     private Integer status;

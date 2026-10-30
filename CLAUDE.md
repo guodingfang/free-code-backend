@@ -8,7 +8,9 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 用于替代原先前端仓库里 `apps/mock-server` 的 Nitro mock（端口 4000）。
 
 前端产出「PageSchema JSON（elements 树 + elementsMap + 配置）」，本服务负责管理端 + 编辑器所需的
-资源管理 API（页面 / 模板 / 模块 / 组件 / 数据源 / 字典 / 用户 / 角色 / 菜单 / 日志 / 设置 / 看板）。
+资源管理 API（页面 / 模板 / 模块 / 组件 / 数据源 / 字典 / 用户 / 角色 / 菜单 / 日志 / 设置 / 看板），
+以及编辑器内的 AI 能力（`free-ai`，SSE 流式）：页面生成/修改 + 10 个结构化场景
+（接口 / 结构 / Mock / 契约 / 文案 / 动作 / 变量 / 字典 / 诊断 / 样式）。
 
 **核心契约目标：全部 `/api/*` 路径、方法、请求/响应体与 mock 保持一致，前端只改 baseURL 即可切换。**
 
@@ -19,7 +21,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 | 语言 | Java 17 |
 | 框架 | Spring Boot **3.2.6**（`spring-boot-starter-parent`） |
 | 微服务 | Spring Cloud 2023.0.2 + Spring Cloud Alibaba 2023.0.1.2（Nacos） |
-| 包根 | **`com.free.*`**（`com.free.common` / `com.free.system` / `com.free.page` / `com.free.gateway`） |
+| 包根 | **`com.free.*`**（`com.free.common` / `com.free.system` / `com.free.page` / `com.free.ai` / `com.free.gateway`） |
 | ORM | MyBatis-Plus 3.5.5（`mybatis-plus-spring-boot3-starter`） |
 | 文档库 | Spring Data MongoDB |
 | 缓存 | Spring Data Redis |
@@ -42,12 +44,16 @@ mvn clean package -DskipTests
 # 单模块构建
 mvn -pl free-page -am clean package
 
-# 本地运行单个服务（注意端口：gateway=8080 / system=8081 / page=8082）
+# 本地运行单个服务（注意端口：gateway=8080 / system=8081 / page=8082 / ai=8083）
 mvn -pl free-system spring-boot:run
 
-# 测试（当前仓库 src/test 下没有任何测试文件，这条命令目前是空跑）
+# free-ai 需要上游密钥（只在当前进程环境里设置，不要写进仓库/配置文件）
+DEEPSEEK_API_KEY=... mvn -pl free-ai spring-boot:run
+
+# 测试（free-ai 有 21 个单元测试；其余模块 src/test 目前为空）
 mvn test
-mvn test -Dtest=ClassName            # 单个测试类（前提是先补测试）
+mvn -pl free-ai test                   # 只跑 AI 模块（含 -am 可连带编译 common）
+mvn test -Dtest=ClassName            # 单个测试类
 mvn test -Dtest=ClassName#methodName # 单个测试方法
 ```
 
@@ -65,8 +71,8 @@ docker compose up -d --build
 `sql/` 目录挂载到 MySQL 的 `docker-entrypoint-initdb.d`，`V1__init_system.sql` / `V1__init_page.sql`
 建两个库 `free_system` / `free_page` 并播种数据（幂等）。
 
-**重要**：compose 里 free-system / free-page 只用 `expose` 而**不是** `ports` —— 它们只能被网关经
-compose 内部网络访问。这不是疏漏，见下方「安全边界」。
+**重要**：compose 里 free-system / free-page / free-ai 只用 `expose` 而**不是** `ports` —— 它们只能被
+网关经 compose 内部网络访问。这不是疏漏，见下方「安全边界」。
 
 ### 健康检查与配置
 
@@ -85,17 +91,25 @@ free-code (pom)
 │                  HealthController / IdDTO。被 free-system、free-page 依赖。
 ├── free-gateway   网关（WebFlux 响应式）：路由 + 统一 JWT 鉴权 + CORS。不依赖 free-common。
 ├── free-system    系统域（8081）：认证 / 用户 / 角色 / 菜单 / 日志 / 系统设置 / 看板。MySQL + Redis。
-└── free-page      页面域（8082）：页面 / 模板 / 模块 / 组件 / 组件配置 / 数据源 / 字典 / 样式集 / 变量。
-                   MySQL（元数据）+ MongoDB（Schema JSON）+ Redis。
+├── free-page      页面域（8082）：页面 / 模板 / 模块 / 组件 / 组件配置 / 数据源 / 字典 / 样式集 / 变量。
+│                   MySQL（元数据）+ MongoDB（Schema JSON）+ Redis。
+└── free-ai        AI 服务（8083）：12 个场景（页面生成/修改 + 10 个结构化）/ 会话历史。
+                   MongoDB（free_ai）+ Redis（配额）。无 MySQL / MyBatis / SQL；SSE 返回 JSON 结果。
 ```
 
-三个业务服务**互不调用、不共享表**（跨服务调用走 OpenFeign 是预留，目前没有 Feign 代码）。
+四个业务服务**不共享表**，常规业务互不调用。唯一例外：free-page 的 `GET /api/pages/bootstrap`
+编辑器聚合接口通过 Nacos + Spring Cloud LoadBalancer 只读调用 free-system `GET /api/system`
+读取系统设置（超时/失败降级为 `settings=null`）。其它跨服务调用仍走 OpenFeign（预留，目前无 Feign 代码）。
+free-ai 不调用任何业务服务——当前 PageSchema 由前端随请求上传。
 `free-system` / `free-page` 的启动类都带：
 
 ```java
 @ComponentScan(basePackages = {"com.free.<svc>", "com.free.common"})
 @MapperScan("com.free.<svc>.mapper")
 ```
+
+free-ai 没有 Mapper，只带 `@ComponentScan({"com.free.ai", "com.free.common"})` 与
+`@ConfigurationPropertiesScan("com.free.ai.config")`。
 
 `free-common` 里是 servlet 栈的 Bean（`WebMvcConfigurer`、`@RestControllerAdvice`），
 靠上面的 `@ComponentScan` 被业务服务装配；**网关是 WebFlux，绝不能依赖 free-common**。
@@ -124,7 +138,7 @@ com.free.page
      ├ 白名单直接放行
      └ 否则校验 Authorization: Bearer <JWT>（签名+有效期）→ 查 Redis 黑名单 auth:token:blacklist:{jti}
         → 剥离入站同名头后注入 X-User-Id / X-Username / X-Token-Jti
-  ② RouteConfig 有序路由表 → lb://free-system 或 lb://free-page
+  ② RouteConfig 有序路由表 → lb://free-system / lb://free-page / lb://free-ai
   ══ 内部网络 ══
   ③ UserContextInterceptor（MVC 拦截器，只对 /api/**）
      → 读 X-* 头 → UserContext（ThreadLocal），afterCompletion 清理
@@ -140,23 +154,68 @@ com.free.page
   `free-code-default-secret-key-2024`，compose 里用 `JWT_SECRET` 环境变量注入另一个默认值 —— 两处
   默认值不同，跨环境联调时不要混用。
 - free-system 令牌参数：access `expire-seconds: 900`，refresh `refresh-expire-seconds: 604800`。
+  **token 真实有效期的唯一来源是 free-system 的 `jwt.expire-seconds`**（默认 15 分钟）；
+  网关不配置有效期 —— 它只验签，`JWTVerifier` 会自动校验 `exp`。签发方是 `JwtService`，
+  网关侧同名的 `JwtUtil` 只做验签与解析。
   refresh 走「旋转 + 复用检测」（`auth:refresh:family:revoked:{familyId}`）与用户级登出广播
   （`auth:session:epoch:{userId}`），细节见 `AuthServiceImpl` 与设计文档 §5。
+- ⚠️ `jwt` 配置**在 `src/main/resources/application.yml` 和 `docs/nacos/*.yml` 各有一份**，
+  且 Nacos 会覆盖本地。两份都要改，否则本地对、线上错。
 
 ### 网关路由表（`RouteConfig`，顺序即优先级，精确路径在前）
 
 `/api/auth|users|roles|menus|logs|system|dashboard/**` → free-system；
 `/api/pages|templates|modules|dataSources|variables|components|component-configs|dicts|styleSets/**` → free-page；
+`/api/ai/**` → free-ai（必须过 JWT，路由级 `response-timeout` 放宽到 240s，支持长 SSE）；
 `/api/demo` → free-page（白名单）。
 
 ⚠️ **反向约束**：不要把路由写成 `/api/system/** → free-system` + `/api/** → free-page` 的兜底式。
 `/api/users`、`/api/roles` 等并不在 `/api/system/**` 下，会被错误兜底到 free-page。
 所有路由目前只有 `f.stripPrefix(0)`，**没有挂 `requestRateLimiter`，也无限流 / IP 黑名单**。
 
+### AI（free-ai）要点
+
+- 接口：`GET /api/ai/config`、`POST /api/ai/chat/stream`（SSE）、
+  `POST /api/ai/conversations/list|rename|delete`、`GET /api/ai/conversations/detail?id=`。
+- 场景：12 个已注册 —— 页面场景 `page_generate` / `page_modify`（要求 `context.pageSchema`），
+  结构化场景 `api_generate` / `structure_generate` / `mock_generate` / `contract_generate` /
+  `copy_generate` / `action_generate` / `variable_generate` / `dict_generate` / `page_diagnose` /
+  `style_generate`（不要求 `pageSchema`，结果直接放在 `done.result.schema`，`mock_generate` 可能是数组）。
+  页面场景继承 `BasePageScene`，结构化场景用 `BaseStructuredScene` + `StructuredSceneConfig` 注册
+  （`StructuredScene` Bean + prompt + `ai.scenes.*`）；新增场景 Controller 不变。
+  `ChatContextDTO` 用 `@JsonAnySetter` 保留未知 context 字段，新增结构化场景通常不用改 DTO。
+  `SceneRegistry` 启动时校验场景配置与 prompt 文件。前端清单里每个场景有多个候选 code，
+  当前只注册第一个；其余候选可按别名注册。
+- 结果解析：页面场景用 `ResultParser.parse`（PageSchema/信封/raw），结构化场景用
+  `ResultParser.parseStructured`（对象或数组、只在明确信封时解包 `schema`）。
+- 超时语义：总超时（`ai.provider.stream-timeout`，默认 180s）**发 SSE `error`**
+  （`code=1200`、`retryable=true`），不再发 `done`；只有上游正常结束但 `finish_reason=length`
+  才在 `done` 里给 `truncated=true`。
+- 输出节奏：正文 `delta` 先经 `DeltaPacer` 按 `ai.stream.*`（默认 3 字符/20ms ≈ 150 字符/秒）
+  重新切片再发送，`reasoning` 不限速；累计额外延迟超过 `max-extra-delay`（15s）或积压超过
+  `max-buffer-chars` 时全量下发剩余内容，避免拖慢整体耗时。节奏参数经 `/api/ai/config.stream` 暴露。
+- 上游：内网 OpenAI 兼容网关（默认 `http://192.168.9.188:13000/v1`），默认模型 `deepseek-flash`，
+  可切换 `deepseek-v4-pro` / `deepseek-v4-flash`（`ai.models.allowed` 白名单 + 场景 `model` 覆盖默认）。
+  `max_tokens` **包含 reasoning token**，太小会得到空 content + `finish_reason=length`；
+  页面场景要回吐整份 PageSchema，默认 `max-tokens: 65536`（结构化场景 8192/12288）。
+- 密钥只从 `DEEPSEEK_API_KEY`（环境变量/Nacos）注入；缺失时服务照常启动，`/api/ai/config`
+  返回 `enabled=false`，流接口返回业务错误。**不要提交密钥，也不要在日志里打印 prompt / Authorization。**
+- 默认限额：每人每天 200 次 / 200 万 tokens、单用户单流、单实例最多 50 条并发流；
+  Redis Lua 原子获取配额与锁，Redis 异常默认 fail-open（`ai.limits.fail-open`）。
+- AI 返回的 `result.schema` 是**不可信输入**（`validated=false`）：后端不校验业务结构/组件类型/id 归属，
+  前端应用或保存前必须自行校验（结构化场景要回查输入里的 id / 路径 / 词表）。
+- ⚠️ `ai.*` 配置在 `free-ai/src/main/resources/application.yml` 与 `docs/nacos/free-ai.yml`
+  各有一份，Nacos 会覆盖本地，**两处都要改**。新增场景后必须把 `docs/nacos/free-ai.yml`
+  导入 Nacos，否则 `SceneRegistry` 启动校验失败。
+
 ## API 约定（前端契约，改动即破坏联调）
 
 - **只用 GET 和 POST**，不用 PUT / DELETE / PATCH，且**路径上不携带任何参数**。
   - `POST /api/xxx/list` —— 所有列表查询，分页 / 筛选条件放**请求体**（如 `PageListDTO`）。
+    `POST /api/components/list` 额外支持 `status`（`draft`/`published`/`offline`/`deprecated`
+    或 `0`–`3`，映射见 `ComponentServiceImpl.resolveStatus`）与 `includeContent=1`
+    （从 Mongo 补 `content`，列表默认不返回）；`POST /api/dicts/list` 支持 `dictType`
+    （`code` 为同义别名，二者都传以 `dictType` 为准）。
   - `GET /api/xxx/detail?id=1` —— 按 ID 取单条详情，id 走 **query param**。
   - `POST /api/xxx/update` / `delete` / `<action>` —— 写操作与业务动作（`publish`/`offline`/`rollback`/
     `copy`/`template`/`module`/`reset-password` 等），id 与参数一律在**请求体**（如 `PageActionDTO`）。
@@ -172,6 +231,10 @@ com.free.page
   所以前端分流依据是**请求 URL 排除名单**，不是 code 本身。`/api/auth/exchange` 失败只返回同一句文案
   （票据不存在/已用过/已过期不区分），避免被探测。
 - 字段命名与前端 `packages/types`、mock 返回一致（驼峰）。分页响应 `{ list/rows, total }`。
+- ⚠️ **唯一例外：`POST /api/ai/chat/stream` 成功时返回 `text/event-stream`**（`SseEmitter`），
+  不是 `R`；流开始前的校验/配额/未配置错误仍是普通 JSON `R`。前端必须用 `fetch` + `ReadableStream`
+  （`EventSource` 不能 POST、不能带 Authorization），并按响应 `Content-Type` 分流。事件协议见
+  `docs/AI大模型服务设计文档.md` §3.4。
 
 ## 数据层约定
 
@@ -182,7 +245,10 @@ com.free.page
   必须走自定义 SQL（见 `PgPageMapper.selectDeletedPage` 的注释）。
 - **存储分工**：结构化元数据进 MySQL（`pg_page`、`sys_user`…）；页面 / 模板 / 组件的
   大 JSON Schema 进 MongoDB（`page_schemas`、`page_schema_versions`、`template_schemas`、
-  `component_contents`），Mongo 库名同为 `free_page`。
+  `component_contents`），Mongo 库名同为 `free_page`。**AI 会话另用 Mongo 库 `free_ai`**
+  （`ai_conversations` / `ai_messages`），不新增 MySQL 表，会话按网关注入的 userId 隔离。
+- **free-ai 不保存用户上传的输入 PageSchema**：只记 `pageId` / 输出 `schemaHash` / 字节数；
+  上游 `reasoning_content` 只存字符数，不存原文。
 - **Jackson**：`JacksonConfig` 只把包装类型 `Long` 序列化成字符串（防雪花 id 超 JS 安全整数精度丢失）。
   **不要注册 `Long.TYPE`** —— 那会把 `PageResult.total`、`LoginVO.expiresIn` 这类本应是数值的字段
   变成 JSON 字符串，前端算术运算会算错。
@@ -193,7 +259,9 @@ com.free.page
 `auth:token:blacklist:{jti}`、`auth:refresh:{sha256(rt)}`、`auth:refresh:family:revoked:{familyId}`、
 `auth:session:epoch:{userId}`、`auth:ticket:{ticket}`（60s，跨应用一次性登录票据，兑换即 GETDEL）、
 `sys:perm:{userId}`（逗号分隔权限码，2h）、`sys:dict:{dictType}`、
-`page:schema:published:{pageId}`（**规划中，代码里尚未实现**）、`sys:settings`。
+`page:schema:published:{pageId}`（**规划中，代码里尚未实现**）、`sys:settings`；
+AI：`ai:quota:req:{userId}:{yyyyMMdd}`、`ai:quota:tok:{userId}:{yyyyMMdd}`、
+`ai:lock:stream:{userId}`（单用户单流锁，300s）。
 
 ## 尚未接线的脚手架（别误以为已完成）
 
@@ -203,10 +271,12 @@ com.free.page
 - **`@AuditLog` 全仓零使用**。`AuditAspect`（SpEL 解析 targetId，落 `sys_log`）在 free-system 里就绪，
   但没有方法标注它，写操作目前不产生审计日志。`AuditAspect` 只存在于 free-system，free-page 无审计。
 - **渲染缓存 / 页面热缓存 / 网关限流均未实现**（见 `docs/并发安全与分布式锁设计文档.md` §3.5 埋坑清单）。
-- **并发控制尚未落地**：全仓无 Redisson、无 `tryLock`、无 `setIfAbsent`、无 `synchronized`。
+- **并发控制尚未落地（free-page）**：free-page 无 Redisson、无 `tryLock`、无 `setIfAbsent`。
   该文档的核心结论是：绝大多数「并发问题」**不该用分布式锁解**（该用单命令原子化 / 唯一索引 / 乐观锁），
   真正需要分布式锁的只有 2 项，且都在 free-page。`MybatisPlusConfig` 里**没有注册
   `OptimisticLockerInnerInterceptor`** —— 页面保存的乐观锁是待办。动手加锁前先读那份文档。
+  free-ai 的配额/单用户流锁是 Redis Lua（`SET NX PX` + compare-and-delete），只在 AI 范围内使用，
+  不影响上述结论。
 
 ## 安全边界（改动前务必确认）
 
@@ -215,11 +285,18 @@ com.free.page
   （只改 `CORS_ALLOWED_ORIGINS` 环境变量即可，不用改代码）。CORS 拒绝的表现是 **403 + 空 body + 无日志**，
   排障时别误判成业务 403。
 - `jwt.secret` 的默认值是刻意保留的开发期妥协，**上生产前必须通过环境变量收紧**。
+- `DEEPSEEK_API_KEY` 曾以明文出现在沟通记录中，**上生产前必须到上游网关轮换**；仓库里只允许
+  `${DEEPSEEK_API_KEY:}` 占位。`free-ai` 的 `base-url` host 必须在 `ai.provider.host-allowlist` 内，
+  防止配置被改成 SSRF 目标；`allow-insecure-base-url=true` 仅因内网 HTTP。
+- SSE 链路：`/api/ai/chat/stream` 最长 180s。网关只对该路由放宽响应超时；前置 Nginx/SLB 必须关闭
+  响应缓冲（`proxy_buffering off`）并放大读超时，否则前端会收到一次性整包。
 
 ## 设计文档
 
-`docs/` 下有三份权威文档，代码与文档冲突时以**代码**为准，但改动方向应以文档为参考：
+`docs/` 下有五份权威文档，代码与文档冲突时以**代码**为准，但改动方向应以文档为参考：
 
 - `SpringCloud后端服务设计文档.md` —— 架构、21 张表 / 集合、API 契约（§4）、认证（§5）、部署（§6）。
+- `AI大模型服务设计文档.md` —— free-ai 架构、API/SSE 协议、场景/prompt、Mongo/Redis、配额、安全、部署。
+- `AI前端对接文档.md` —— 给前端的接入文档：fetch/SSE 解析、类型、校验、会话、错误重试、常见坑。
 - `并发安全与分布式锁设计文档.md` —— 并发问题分类与「何时该/不该用分布式锁」，动手改并发前必读。
 - `Dubbo示例与选型说明.md` —— Dubbo 选型说明。

@@ -1,0 +1,42 @@
+# Prompt 资源清单。改 prompt 后重启服务；版本 hash 由内容计算，不在此维护。
+scenes:
+  page_generate:
+    system: prompts/page-generate/system.md
+    shared:
+      - prompts/common/output-envelope.md
+      - prompts/common/page-schema-guide.md
+  page_modify:
+    system: prompts/page-modify/system.md
+    shared:
+      - prompts/common/output-envelope.md
+      - prompts/common/page-schema-guide.md
+  api_generate:
+    system: prompts/scenes/api-generate/system.md
+    shared: [prompts/common/structured-output.md]
+  structure_generate:
+    system: prompts/scenes/structure-generate/system.md
+    shared: [prompts/common/structured-output.md]
+  mock_generate:
+    system: prompts/scenes/mock-generate/system.md
+    shared: [prompts/common/structured-output.md]
+  contract_generate:
+    system: prompts/scenes/contract-generate/system.md
+    shared: [prompts/common/structured-output.md]
+  copy_generate:
+    system: prompts/scenes/copy-generate/system.md
+    shared: [prompts/common/structured-output.md]
+  action_generate:
+    system: prompts/scenes/action-generate/system.md
+    shared: [prompts/common/structured-output.md]
+  variable_generate:
+    system: prompts/scenes/variable-generate/system.md
+    shared: [prompts/common/structured-output.md]
+  dict_generate:
+    system: prompts/scenes/dict-generate/system.md
+    shared: [prompts/common/structured-output.md]
+  page_diagnose:
+    system: prompts/scenes/page-diagnose/system.md
+    shared: [prompts/common/structured-output.md]
+  style_generate:
+    system: prompts/scenes/style-generate/system.md
+    shared: [prompts/common/structured-output.md]

@@ -2,6 +2,7 @@ package com.free.system.controller;
 
 import com.free.common.core.R;
 import com.free.common.dto.IdDTO;
+import com.free.common.validation.UpdateGroup;
 import com.free.system.model.dto.RoleCreateDTO;
 import com.free.system.model.dto.RoleListDTO;
 import com.free.system.model.dto.RoleUpdateDTO;
@@ -11,6 +12,7 @@ import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
+import org.springframework.validation.annotation.Validated;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
@@ -48,7 +50,7 @@ public class RoleController {
 
     @Operation(summary = "更新角色", description = "更新角色信息和菜单关联")
     @PostMapping("/update")
-    public R<RoleVO> update(@Valid @RequestBody RoleUpdateDTO dto) {
+    public R<RoleVO> update(@Validated(UpdateGroup.class) @RequestBody RoleUpdateDTO dto) {
         return R.ok(roleService.update(dto.getId(), dto));
     }
 

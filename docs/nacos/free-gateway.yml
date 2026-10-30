@@ -12,8 +12,9 @@ spring:
       port: ${REDIS_PORT:6379}
 
 jwt:
+  # 必须与 free-system.yml 的 jwt.secret 完全一致（网关验签、free-system 签发）
   secret: ${JWT_SECRET:free-code-default-secret-key-2024}
-  expiration: 7200
+  # 网关不需要配置 token 有效期：验签时 JWTVerifier 自行校验 exp
 
 logging:
   level:

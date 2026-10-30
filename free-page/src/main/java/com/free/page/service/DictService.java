@@ -3,17 +3,20 @@ package com.free.page.service;
 import com.free.common.core.PageResult;
 import com.free.page.model.dto.DictCreateDTO;
 import com.free.page.model.dto.DictUpdateDTO;
-import com.free.page.model.entity.PgDict;
+import com.free.page.model.vo.DictVO;
+
+import java.util.List;
 
 public interface DictService {
 
-    PageResult<PgDict> list(Integer page, Integer pageSize, String keyword, Long moduleId);
+    PageResult<DictVO> list(Integer page, Integer pageSize, String keyword, Long moduleId,
+                            List<Long> moduleIds, String dictType);
 
-    PgDict create(DictCreateDTO dto);
+    DictVO create(DictCreateDTO dto);
 
-    PgDict getById(Long id);
+    DictVO getById(Long id);
 
-    PgDict update(DictUpdateDTO dto);
+    DictVO update(DictUpdateDTO dto);
 
     void delete(Long id);
 }

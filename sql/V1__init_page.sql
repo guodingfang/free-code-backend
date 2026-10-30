@@ -63,6 +63,7 @@ CREATE TABLE IF NOT EXISTS `pg_module` (
     `envs` JSON DEFAULT NULL,
     `style_set_ids` JSON DEFAULT NULL,
     `default_dict_scopes` JSON DEFAULT NULL,
+    `interceptors` JSON DEFAULT NULL,
     `deleted` TINYINT DEFAULT 0,
     `created_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
     `updated_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
@@ -75,7 +76,6 @@ CREATE TABLE IF NOT EXISTS `pg_data_source` (
     `id` BIGINT NOT NULL,
     `code` VARCHAR(50) DEFAULT NULL,
     `name` VARCHAR(100) NOT NULL,
-    `module_id` BIGINT DEFAULT NULL,
     `status` TINYINT DEFAULT 1,
     `source_type` VARCHAR(20) DEFAULT NULL COMMENT 'api/static/expression',
     `url` VARCHAR(500) DEFAULT NULL,
@@ -97,7 +97,6 @@ CREATE TABLE IF NOT EXISTS `pg_variable` (
     `id` BIGINT NOT NULL,
     `code` VARCHAR(50) DEFAULT NULL,
     `name` VARCHAR(100) NOT NULL,
-    `module_id` BIGINT DEFAULT NULL,
     `value_type` VARCHAR(20) DEFAULT NULL COMMENT 'string/number/boolean/object/array',
     `value` JSON DEFAULT NULL,
     `description` VARCHAR(255) DEFAULT NULL,
@@ -149,7 +148,6 @@ CREATE TABLE IF NOT EXISTS `pg_dict` (
     `id` BIGINT NOT NULL,
     `dict_type` VARCHAR(50) NOT NULL,
     `dict_type_name` VARCHAR(100) DEFAULT NULL,
-    `module_id` BIGINT DEFAULT NULL,
     `items` JSON DEFAULT NULL,
     `remark` VARCHAR(255) DEFAULT NULL,
     `deleted` TINYINT DEFAULT 0,
@@ -157,6 +155,30 @@ CREATE TABLE IF NOT EXISTS `pg_dict` (
     `updated_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
     PRIMARY KEY (`id`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='字典表';
+
+-- 模块-变量关联表（N:M）
+CREATE TABLE IF NOT EXISTS `pg_module_variable` (
+    `module_id` BIGINT NOT NULL,
+    `variable_id` BIGINT NOT NULL,
+    PRIMARY KEY (`module_id`, `variable_id`),
+    KEY `idx_pg_module_variable_variable` (`variable_id`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='模块-变量关联表';
+
+-- 模块-数据源关联表（N:M）
+CREATE TABLE IF NOT EXISTS `pg_module_data_source` (
+    `module_id` BIGINT NOT NULL,
+    `data_source_id` BIGINT NOT NULL,
+    PRIMARY KEY (`module_id`, `data_source_id`),
+    KEY `idx_pg_module_data_source_data_source` (`data_source_id`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='模块-数据源关联表';
+
+-- 模块-字典关联表（N:M）
+CREATE TABLE IF NOT EXISTS `pg_module_dict` (
+    `module_id` BIGINT NOT NULL,
+    `dict_id` BIGINT NOT NULL,
+    PRIMARY KEY (`module_id`, `dict_id`),
+    KEY `idx_pg_module_dict_dict` (`dict_id`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='模块-字典关联表';
 
 -- 样式集表
 CREATE TABLE IF NOT EXISTS `pg_style_set` (

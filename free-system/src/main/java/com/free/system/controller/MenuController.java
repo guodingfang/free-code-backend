@@ -2,6 +2,7 @@ package com.free.system.controller;
 
 import com.free.common.core.R;
 import com.free.common.dto.IdDTO;
+import com.free.common.validation.UpdateGroup;
 import com.free.system.model.dto.MenuCreateDTO;
 import com.free.system.model.dto.MenuListDTO;
 import com.free.system.model.dto.MenuUpdateDTO;
@@ -11,6 +12,7 @@ import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
+import org.springframework.validation.annotation.Validated;
 import org.springframework.web.bind.annotation.*;
 
 import java.util.List;
@@ -43,7 +45,7 @@ public class MenuController {
 
     @Operation(summary = "更新菜单", description = "更新菜单信息")
     @PostMapping("/update")
-    public R<MenuVO> update(@Valid @RequestBody MenuUpdateDTO dto) {
+    public R<MenuVO> update(@Validated(UpdateGroup.class) @RequestBody MenuUpdateDTO dto) {
         return R.ok(menuService.update(dto.getId(), dto));
     }
 

@@ -17,7 +17,6 @@ public class PgDataSource extends BaseEntity {
 
     private String code;
     private String name;
-    private Long moduleId;
     private Integer status;
     private String sourceType;
     private String url;

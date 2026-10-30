@@ -1,0 +1,700 @@
+package com.free.ai.service;
+
+import com.fasterxml.jackson.databind.JsonNode;
+import com.free.ai.client.ChatChunk;
+import com.free.ai.client.ChatProvider;
+import com.free.ai.client.ChatRequest;
+import com.free.ai.client.MappedError;
+import com.free.ai.client.UpstreamErrorMapper;
+import com.free.ai.config.AiProperties;
+import com.free.ai.model.document.AiConversationDoc;
+import com.free.ai.model.document.AiMessageDoc;
+import com.free.ai.model.dto.ChatStreamDTO;
+import com.free.ai.model.vo.AiConfigVO;
+import com.free.ai.prompt.HistoryBuilder;
+import com.free.ai.scene.AiSceneHandler;
+import com.free.ai.scene.SceneRegistry;
+import com.free.ai.support.AiJson;
+import com.free.common.constant.ResultCode;
+import com.free.common.exception.BusinessException;
+import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
+import org.bson.types.ObjectId;
+import org.springframework.stereotype.Service;
+import org.springframework.util.StringUtils;
+import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
+import reactor.core.Disposable;
+import reactor.core.publisher.Flux;
+import reactor.core.scheduler.Schedulers;
+
+import java.time.Duration;
+import java.time.Instant;
+import java.time.LocalDateTime;
+import java.time.ZoneId;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.ScheduledFuture;
+import java.util.concurrent.Semaphore;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
+
+@Slf4j
+@Service
+@RequiredArgsConstructor
+public class AiChatService {
+
+    private final AiProperties properties;
+    private final SceneRegistry sceneRegistry;
+    private final HistoryBuilder historyBuilder;
+    private final ChatProvider chatProvider;
+    private final ConversationService conversationService;
+    private final QuotaService quotaService;
+    private final ResultParser resultParser;
+    private final AiJson aiJson;
+    private final UpstreamErrorMapper errorMapper;
+    private final ScheduledExecutorService aiHeartbeatScheduler;
+    private final Semaphore aiStreamSemaphore;
+
+    public AiConfigVO config() {
+        boolean enabled = isConfigured();
+        String reason = null;
+        if (!properties.isEnabled()) {
+            reason = "AI 功能已禁用";
+        } else if (!StringUtils.hasText(properties.getProvider().getApiKey())) {
+            reason = "未配置 DEEPSEEK_API_KEY";
+        }
+
+        List<AiConfigVO.Scene> scenes = new ArrayList<>();
+        for (AiSceneHandler handler : sceneRegistry.all()) {
+            AiProperties.SceneOptions options = optionsFor(handler);
+            scenes.add(AiConfigVO.Scene.builder()
+                    .code(handler.code())
+                    .name(handler.displayName())
+                    .model(modelOf(options))
+                    .jsonMode(options.isJsonMode())
+                    .build());
+        }
+
+        Duration streamTimeout = streamTimeout();
+        AiProperties.Stream streamOptions = properties.getStream();
+        return AiConfigVO.builder()
+                .enabled(enabled)
+                .reason(reason)
+                .provider(properties.getProvider().getName())
+                .defaultModel(properties.getModels().getDefaultModel())
+                .models(properties.getModels().getAllowed())
+                .scenes(scenes)
+                .stream(AiConfigVO.Stream.builder()
+                        .heartbeatSeconds(properties.getLimits().getHeartbeatSeconds())
+                        .timeoutSeconds(streamTimeout.toSeconds())
+                        .throttleEnabled(streamOptions.isThrottleEnabled())
+                        .chunkChars(streamOptions.getChunkChars())
+                        .intervalMs(durationToMillis(streamOptions.getInterval()))
+                        .maxExtraDelayMs(durationToMillis(streamOptions.getMaxExtraDelay()))
+                        .build())
+                .limits(AiConfigVO.Limits.builder()
+                        .maxInputChars(properties.getLimits().getMaxInputChars())
+                        .maxContextBytes(properties.getLimits().getMaxContextBytes())
+                        .dailyRequests(properties.getLimits().getDailyRequests())
+                        .dailyTokens(properties.getLimits().getDailyTokens())
+                        .build())
+                .build();
+    }
+
+    public SseEmitter stream(ChatStreamDTO dto, Long userId) {
+        ensureConfigured();
+
+        AiSceneHandler scene = sceneRegistry.get(dto.getScene());
+        AiProperties.SceneOptions options = optionsFor(scene);
+        String requestedModel = modelOf(options);
+        String promptVersion = scene.promptVersion();
+        ContextInfo contextInfo = validateContext(dto, scene);
+        String pageId = resolvePageId(dto);
+
+        // 会话归属/场景校验放在配额之前，避免为非法请求占用用户额度
+        AiConversationDoc conversation = null;
+        if (StringUtils.hasText(dto.getConversationId())) {
+            conversation = conversationService.getOwned(dto.getConversationId(), userId);
+            if (!scene.code().equals(conversation.getScene())) {
+                throw new BusinessException(ResultCode.BUSINESS_ERROR, "会话场景与请求场景不一致");
+            }
+        }
+
+        if (!aiStreamSemaphore.tryAcquire()) {
+            throw new BusinessException(ResultCode.BUSINESS_ERROR, "AI 服务繁忙，请稍后再试");
+        }
+
+        QuotaService.QuotaTicket ticket = null;
+        AiConversationDoc conversationRef = conversation;
+        AiMessageDoc userMessage;
+        List<com.free.ai.client.ChatMessage> messages;
+        try {
+            ticket = quotaService.acquire(userId);
+            if (conversationRef == null) {
+                conversationRef = conversationService.create(userId, scene.code(), pageId, dto.getMessage());
+            } else if (StringUtils.hasText(pageId) && !pageId.equals(conversationRef.getPageId())) {
+                conversationService.updatePageId(conversationRef.getId(), userId, pageId);
+            }
+
+            List<AiMessageDoc> historyDocs = conversationService.recentMessages(
+                    conversationRef.getId(), userId, properties.getLimits().getMaxHistoryMessages());
+            List<com.free.ai.client.ChatMessage> history = historyBuilder.build(
+                    historyDocs,
+                    properties.getLimits().getMaxHistoryMessages(),
+                    properties.getLimits().getMaxHistoryChars());
+            messages = scene.buildMessages(dto, history);
+
+            userMessage = buildUserMessage(conversationRef, dto, scene, userId, requestedModel, promptVersion);
+            conversationService.saveMessage(userMessage);
+        } catch (RuntimeException e) {
+            if (ticket != null) {
+                quotaService.release(ticket);
+            }
+            aiStreamSemaphore.release();
+            throw e;
+        }
+
+        long timeoutMs = Math.max(30_000L, streamTimeout().toMillis());
+        SseEmitter emitter;
+        try {
+            emitter = new SseEmitter(timeoutMs);
+        } catch (RuntimeException e) {
+            quotaService.release(ticket);
+            aiStreamSemaphore.release();
+            throw e;
+        }
+
+        SseEventWriter writer = new SseEventWriter(emitter, aiJson);
+        StreamState state = new StreamState();
+        state.userId = userId;
+        state.conversationId = conversationRef.getId();
+        state.userMessageId = userMessage.getId();
+        state.assistantMessageId = new ObjectId().toHexString();
+        state.sceneCode = scene.code();
+        state.pageId = pageId != null ? pageId : conversationRef.getPageId();
+        state.selectedElementId = dto.getContext().getSelectedElementId();
+        state.scene = scene;
+        state.options = options;
+        state.requestedModel = requestedModel;
+        state.promptVersion = promptVersion;
+        state.contextBytes = contextInfo.contextBytes();
+        state.inputSchemaBytes = contextInfo.schemaBytes();
+        state.writer = writer;
+        state.ticket = ticket;
+        state.startedAt = System.currentTimeMillis();
+        AiProperties.Stream streamOptions = properties.getStream();
+        state.deltaPacer = streamOptions.isThrottleEnabled()
+                ? new DeltaPacer(streamOptions.getChunkChars(), streamOptions.getInterval(),
+                        streamOptions.getMaxExtraDelay(), streamOptions.getMaxBufferChars(),
+                        writer::delta, writer::isClosed)
+                : null;
+
+        registerCallbacks(emitter, state);
+        if (!writer.event("meta", metaPayload(state))) {
+            abort(state);
+            return emitter;
+        }
+
+        startHeartbeat(state);
+
+        if (state.finalized.get()) {
+            return emitter;
+        }
+
+        ChatRequest request = ChatRequest.builder()
+                .model(requestedModel)
+                .messages(messages)
+                .temperature(options.getTemperature())
+                .maxTokens(options.getMaxTokens())
+                .jsonMode(options.isJsonMode())
+                .build();
+
+        Flux<ChatChunk> flux;
+        try {
+            flux = chatProvider.stream(request);
+        } catch (Exception e) {
+            finalizeError(state, e);
+            return emitter;
+        }
+
+        try {
+            Disposable disposable = flux
+                    .timeout(idleTimeout())
+                    .doOnComplete(() -> state.upstreamCompleted = true)
+                    .take(streamTimeout())
+                    .publishOn(Schedulers.boundedElastic())
+                    .subscribe(
+                            chunk -> onChunk(state, chunk),
+                            error -> finalizeError(state, error),
+                            () -> finalizeSuccess(state));
+            state.disposable = disposable;
+        } catch (Exception e) {
+            finalizeError(state, e);
+        }
+        return emitter;
+    }
+
+    private void onChunk(StreamState state, ChatChunk chunk) {
+        if (state.finalized.get() || chunk == null || chunk.isDone()) {
+            return;
+        }
+        if (StringUtils.hasText(chunk.getReasoningContent())) {
+            state.reasoning.append(chunk.getReasoningContent());
+            if (!state.writer.reasoning(chunk.getReasoningContent())) {
+                abort(state);
+                return;
+            }
+        }
+        if (StringUtils.hasText(chunk.getContent())) {
+            state.content.append(chunk.getContent());
+            boolean sent = state.deltaPacer != null
+                    ? state.deltaPacer.accept(chunk.getContent())
+                    : state.writer.delta(chunk.getContent());
+            if (!sent) {
+                abort(state);
+                return;
+            }
+        }
+        if (StringUtils.hasText(chunk.getFinishReason())) {
+            state.finishReason = chunk.getFinishReason();
+        }
+        if (chunk.getUsage() != null) {
+            state.usage = chunk.getUsage();
+        }
+        if (StringUtils.hasText(chunk.getUpstreamModel())) {
+            state.upstreamModel = chunk.getUpstreamModel();
+        }
+    }
+
+    private void finalizeSuccess(StreamState state) {
+        if (!state.finalized.compareAndSet(false, true)) {
+            return;
+        }
+        cancelHeartbeat(state);
+
+        String content = state.content.toString();
+        String reasoning = state.reasoning.toString();
+        UsageNumbers usage = usageNumbers(state, content, reasoning);
+
+        // take(streamTimeout()) 正常完成时上游其实还没结束：按前端契约发 error（retryable=true），
+        // 不再用 done + truncated 表示总超时。
+        if (!state.upstreamCompleted) {
+            state.finishReason = "timeout";
+            String message = "AI 生成超时（超过 " + streamTimeout().toSeconds() + " 秒），请重试";
+            persistTerminal(state, "failed", 1200, message, true, usage);
+            sendError(state, 1200, message, true, StringUtils.hasText(content));
+            state.writer.complete();
+            release(state, usage.totalTokens);
+            disposeUpstream(state);
+            log.warn("AI 流总超时 conversationId={}, scene={}, partialChars={}, tokens={}",
+                    state.conversationId, state.sceneCode, content.length(), usage.totalTokens);
+            return;
+        }
+
+        boolean truncated = "length".equals(state.finishReason);
+        if (!StringUtils.hasText(content)) {
+            String message = truncated
+                    ? "模型输出达到长度上限（max_tokens=" + state.options.getMaxTokens()
+                    + "），未能返回可用内容；请缩小需求范围，或调大该场景的 max-tokens 后重试"
+                    : "模型未返回内容，请稍后重试";
+            persistTerminal(state, "failed", 1200, message, truncated, usage);
+            sendError(state, 1200, message, true, false);
+            state.writer.complete();
+            release(state, usage.totalTokens);
+            log.warn("AI 流无内容 conversationId={}, scene={}, finishReason={}",
+                    state.conversationId, state.sceneCode, state.finishReason);
+            return;
+        }
+
+        ParsedResult parsed;
+        try {
+            parsed = state.scene.parse(content, properties.getLimits().getMaxSchemaBytes());
+        } catch (Exception e) {
+            parsed = ParsedResult.raw(content, "解析模型输出失败");
+        }
+        if (parsed.getWarnings() == null) {
+            parsed.setWarnings(new ArrayList<>());
+        }
+        if (parsed.getSchemaBytes() > properties.getLimits().getMaxSchemaBytes()) {
+            truncated = true;
+            parsed.getWarnings().add("生成结果超过 " + properties.getLimits().getMaxSchemaBytes() + " 字节上限，应用前请确认完整性");
+        }
+        if (truncated) {
+            parsed.getWarnings().add("模型输出达到长度上限（max_tokens=" + state.options.getMaxTokens()
+                    + "），结果可能不完整；请缩小修改范围，或调大该场景的 max-tokens 后重试");
+        }
+
+        LocalDateTime now = LocalDateTime.now();
+        AiMessageDoc assistant = buildAssistantDoc(
+                state, "final", content, parsed, usage, truncated, null, null, now);
+        boolean saved = saveAssistant(assistant);
+        if (!saved) {
+            parsed.getWarnings().add("会话记录保存失败，刷新后可能看不到本次结果");
+        }
+
+        long durationMs = System.currentTimeMillis() - state.startedAt;
+        boolean sent = state.writer.event("done", donePayload(state, content, parsed, usage, truncated, durationMs));
+        state.writer.complete();
+        release(state, usage.totalTokens);
+
+        if (sent) {
+            log.info("AI 流完成 conversationId={}, scene={}, model={}, tokens={}, durationMs={}, resultType={}, saved={}",
+                    state.conversationId, state.sceneCode, state.requestedModel,
+                    usage.totalTokens, durationMs, parsed.getType(), saved);
+        } else {
+            log.info("AI 流完成但客户端已断开 conversationId={}, scene={}, tokens={}, saved={}",
+                    state.conversationId, state.sceneCode, usage.totalTokens, saved);
+        }
+    }
+
+    private void finalizeError(StreamState state, Throwable throwable) {
+        if (!state.finalized.compareAndSet(false, true)) {
+            return;
+        }
+        cancelHeartbeat(state);
+        disposeUpstream(state);
+
+        String content = state.content.toString();
+        String reasoning = state.reasoning.toString();
+        UsageNumbers usage = usageNumbers(state, content, reasoning);
+        MappedError mapped = errorMapper.map(throwable);
+
+        persistTerminal(state, "failed", mapped.code(), mapped.message(),
+                "length".equals(state.finishReason), usage);
+        boolean partial = StringUtils.hasText(content);
+        sendError(state, mapped.code(), mapped.message(), mapped.retryable(), partial);
+        state.writer.complete();
+        release(state, usage.totalTokens);
+
+        log.warn("AI 流失败 conversationId={}, scene={}, code={}, error={}: {}",
+                state.conversationId, state.sceneCode, mapped.code(),
+                throwable.getClass().getSimpleName(), throwable.getMessage());
+    }
+
+    /**
+     * 客户端断开 / emitter 超时：不发送 done/error，保存已收到的 partial content。
+     */
+    private void abort(StreamState state) {
+        if (!state.finalized.compareAndSet(false, true)) {
+            return;
+        }
+        cancelHeartbeat(state);
+        disposeUpstream(state);
+
+        String content = state.content.toString();
+        String reasoning = state.reasoning.toString();
+        UsageNumbers usage = usageNumbers(state, content, reasoning);
+        persistTerminal(state, "cancelled", null, null,
+                "length".equals(state.finishReason), usage);
+        state.writer.complete();
+        release(state, usage.totalTokens);
+
+        log.info("AI 流被中断 conversationId={}, scene={}, partialChars={}, tokens={}",
+                state.conversationId, state.sceneCode, content.length(), usage.totalTokens);
+    }
+
+    private void persistTerminal(StreamState state, String status, Integer errorCode,
+                                 String errorMessage, boolean truncated, UsageNumbers usage) {
+        AiMessageDoc assistant = buildAssistantDoc(
+                state, status, state.content.toString(), null, usage, truncated,
+                errorCode, errorMessage, LocalDateTime.now());
+        saveAssistant(assistant);
+    }
+
+    private boolean saveAssistant(AiMessageDoc assistant) {
+        try {
+            conversationService.saveMessage(assistant);
+            return true;
+        } catch (Exception e) {
+            log.warn("保存 AI assistant 消息失败 conversationId={}: {}",
+                    assistant.getConversationId(), e.getMessage());
+            return false;
+        }
+    }
+
+    private AiMessageDoc buildAssistantDoc(StreamState state, String status, String content,
+                                           ParsedResult parsed, UsageNumbers usage, boolean truncated,
+                                           Integer errorCode, String errorMessage, LocalDateTime completedAt) {
+        AiMessageDoc doc = new AiMessageDoc();
+        doc.setId(state.assistantMessageId);
+        doc.setConversationId(state.conversationId);
+        doc.setUserId(String.valueOf(state.userId));
+        doc.setRole("assistant");
+        doc.setScene(state.sceneCode);
+        doc.setContent(content);
+        doc.setExplanation(parsed == null ? null : parsed.getExplanation());
+        doc.setStatus(status);
+        doc.setModel(state.requestedModel);
+        doc.setUpstreamModel(state.upstreamModel);
+        doc.setPromptVersion(state.promptVersion);
+        doc.setFinishReason(state.finishReason);
+        doc.setPromptTokens(usage.promptTokens);
+        doc.setCompletionTokens(usage.completionTokens);
+        doc.setTotalTokens(usage.totalTokens);
+        doc.setUsageEstimated(usage.estimated);
+        doc.setSchemaHash(parsed == null ? null : parsed.getSchemaHash());
+        doc.setResultSchemaBytes(parsed == null ? 0 : parsed.getSchemaBytes());
+        doc.setResultType(parsed == null ? null : parsed.getType());
+        doc.setTruncated(truncated);
+        doc.setReasoningChars(state.reasoning.length());
+        doc.setErrorCode(errorCode);
+        doc.setErrorMessage(errorMessage);
+        doc.setCreatedAt(LocalDateTime.ofInstant(
+                Instant.ofEpochMilli(state.startedAt), ZoneId.systemDefault()));
+        doc.setCompletedAt(completedAt);
+        return doc;
+    }
+
+    private AiMessageDoc buildUserMessage(AiConversationDoc conversation, ChatStreamDTO dto,
+                                          AiSceneHandler scene, Long userId,
+                                          String requestedModel, String promptVersion) {
+        AiMessageDoc message = new AiMessageDoc();
+        message.setId(new ObjectId().toHexString());
+        message.setConversationId(conversation.getId());
+        message.setUserId(String.valueOf(userId));
+        message.setRole("user");
+        message.setScene(scene.code());
+        message.setContent(dto.getMessage());
+        message.setStatus("final");
+        message.setModel(requestedModel);
+        message.setPromptVersion(promptVersion);
+        message.setCreatedAt(LocalDateTime.now());
+        return message;
+    }
+
+    private Map<String, Object> metaPayload(StreamState state) {
+        Map<String, Object> meta = new LinkedHashMap<>();
+        meta.put("conversationId", state.conversationId);
+        meta.put("userMessageId", state.userMessageId);
+        meta.put("assistantMessageId", state.assistantMessageId);
+        meta.put("scene", state.sceneCode);
+        meta.put("model", state.requestedModel);
+        meta.put("promptVersion", state.promptVersion);
+        meta.put("startedAt", Instant.ofEpochMilli(state.startedAt).toString());
+        meta.put("resultTrusted", false);
+        return meta;
+    }
+
+    private Map<String, Object> donePayload(StreamState state, String content, ParsedResult parsed,
+                                            UsageNumbers usage, boolean truncated, long durationMs) {
+        Map<String, Object> done = new LinkedHashMap<>();
+        done.put("conversationId", state.conversationId);
+        done.put("messageId", state.assistantMessageId);
+        done.put("finishReason", state.finishReason != null ? state.finishReason : "stop");
+        done.put("content", content);
+        done.put("result", parsed.toJson(aiJson));
+        done.put("usage", usagePayload(usage));
+        done.put("durationMs", durationMs);
+        done.put("truncated", truncated);
+        done.put("reasoningChars", state.reasoning.length());
+        done.put("model", state.requestedModel);
+        done.put("upstreamModel", state.upstreamModel);
+        return done;
+    }
+
+    private void sendError(StreamState state, int code, String message, boolean retryable, boolean partial) {
+        Map<String, Object> error = new LinkedHashMap<>();
+        error.put("code", code);
+        error.put("message", message);
+        error.put("retryable", retryable);
+        error.put("conversationId", state.conversationId);
+        error.put("assistantMessageId", state.assistantMessageId);
+        error.put("partial", partial);
+        state.writer.event("error", error);
+    }
+
+    private Map<String, Object> usagePayload(UsageNumbers usage) {
+        Map<String, Object> map = new LinkedHashMap<>();
+        map.put("promptTokens", usage.promptTokens);
+        map.put("completionTokens", usage.completionTokens);
+        map.put("totalTokens", usage.totalTokens);
+        map.put("estimated", usage.estimated);
+        return map;
+    }
+
+    private UsageNumbers usageNumbers(StreamState state, String content, String reasoning) {
+        ChatChunk.Usage usage = state.usage;
+        int prompt = usage != null && usage.getPromptTokens() != null ? usage.getPromptTokens() : 0;
+        int completion = usage != null && usage.getCompletionTokens() != null ? usage.getCompletionTokens() : 0;
+        boolean estimated = usage == null || usage.getTotalTokens() == null;
+        int total;
+        if (usage != null && usage.getTotalTokens() != null) {
+            total = usage.getTotalTokens();
+        } else if (prompt + completion > 0) {
+            total = prompt + completion;
+        } else {
+            int chars = (content == null ? 0 : content.length()) + (reasoning == null ? 0 : reasoning.length());
+            total = chars <= 0 ? 0 : Math.max(1, (chars + 1) / 2);
+        }
+        if (total < prompt + completion) {
+            total = prompt + completion;
+        }
+        return new UsageNumbers(prompt, completion, total, estimated);
+    }
+
+    private void release(StreamState state, int totalTokens) {
+        if (!state.released.compareAndSet(false, true)) {
+            return;
+        }
+        quotaService.addTokens(state.ticket, totalTokens);
+        quotaService.release(state.ticket);
+        aiStreamSemaphore.release();
+    }
+
+    private void startHeartbeat(StreamState state) {
+        int seconds = Math.max(5, properties.getLimits().getHeartbeatSeconds());
+        try {
+            state.heartbeat = aiHeartbeatScheduler.scheduleAtFixedRate(() -> {
+                if (state.finalized.get()) {
+                    ScheduledFuture<?> heartbeat = state.heartbeat;
+                    if (heartbeat != null) {
+                        heartbeat.cancel(false);
+                    }
+                    return;
+                }
+                if (!state.writer.ping() && !state.finalized.get()) {
+                    abort(state);
+                }
+            }, seconds, seconds, TimeUnit.SECONDS);
+        } catch (Exception e) {
+            log.warn("AI 心跳调度启动失败，流继续执行: {}", e.getMessage());
+        }
+    }
+
+    private void cancelHeartbeat(StreamState state) {
+        ScheduledFuture<?> heartbeat = state.heartbeat;
+        if (heartbeat != null) {
+            heartbeat.cancel(false);
+        }
+    }
+
+    private void disposeUpstream(StreamState state) {
+        Disposable disposable = state.disposable;
+        if (disposable != null && !disposable.isDisposed()) {
+            try {
+                disposable.dispose();
+            } catch (Exception ignored) {
+                // ignore
+            }
+        }
+    }
+
+    private void registerCallbacks(SseEmitter emitter, StreamState state) {
+        emitter.onCompletion(() -> abort(state));
+        emitter.onError(throwable -> abort(state));
+        emitter.onTimeout(() -> abort(state));
+    }
+
+    private ContextInfo validateContext(ChatStreamDTO dto, AiSceneHandler scene) {
+        JsonNode schema = dto.getContext().getPageSchema();
+        if (scene.requiresPageSchema() && (schema == null || schema.isNull() || !schema.isObject())) {
+            throw new BusinessException(ResultCode.PARAM_ERROR, "context.pageSchema 必须是 JSON 对象");
+        }
+        int maxInputChars = properties.getLimits().getMaxInputChars();
+        if (maxInputChars > 0 && dto.getMessage().length() > maxInputChars) {
+            throw new BusinessException(ResultCode.PARAM_ERROR, "message 超过长度上限");
+        }
+        byte[] contextBytes = aiJson.writeBytes(dto.getContext());
+        if (contextBytes.length > properties.getLimits().getMaxContextBytes()) {
+            throw new BusinessException(ResultCode.PARAM_ERROR,
+                    "上下文超过 " + properties.getLimits().getMaxContextBytes() + " 字节上限");
+        }
+        int schemaBytes = schema != null && schema.isObject() ? aiJson.writeBytes(schema).length : 0;
+        return new ContextInfo(contextBytes.length, schemaBytes);
+    }
+
+    private String resolvePageId(ChatStreamDTO dto) {
+        if (StringUtils.hasText(dto.getPageId())) {
+            return dto.getPageId().trim();
+        }
+        JsonNode schema = dto.getContext().getPageSchema();
+        if (schema == null || !schema.isObject()) {
+            return null;
+        }
+        JsonNode pageId = schema.get("pageId");
+        if (pageId == null || pageId.isNull()) {
+            return null;
+        }
+        return pageId.isTextual() || pageId.isNumber() ? pageId.asText() : null;
+    }
+
+    private void ensureConfigured() {
+        if (!properties.isEnabled()) {
+            throw new BusinessException(ResultCode.BUSINESS_ERROR, "AI 功能已禁用");
+        }
+        if (!StringUtils.hasText(properties.getProvider().getApiKey())) {
+            throw new BusinessException(ResultCode.BUSINESS_ERROR, "AI 服务未配置密钥");
+        }
+    }
+
+    private boolean isConfigured() {
+        return properties.isEnabled() && StringUtils.hasText(properties.getProvider().getApiKey());
+    }
+
+    private AiProperties.SceneOptions optionsFor(AiSceneHandler scene) {
+        AiProperties.SceneOptions options = properties.getScenes().get(scene.code());
+        if (options == null) {
+            throw new BusinessException(ResultCode.SYSTEM_ERROR, "AI 场景未配置: " + scene.code());
+        }
+        return options;
+    }
+
+    private String modelOf(AiProperties.SceneOptions options) {
+        return StringUtils.hasText(options.getModel())
+                ? options.getModel() : properties.getModels().getDefaultModel();
+    }
+
+    private Duration streamTimeout() {
+        Duration value = properties.getProvider().getStreamTimeout();
+        return value != null ? value : Duration.ofMinutes(3);
+    }
+
+    private Duration idleTimeout() {
+        Duration value = properties.getProvider().getIdleTimeout();
+        return value != null ? value : Duration.ofSeconds(60);
+    }
+
+    private long durationToMillis(Duration value) {
+        return value != null ? value.toMillis() : 0L;
+    }
+
+    private record ContextInfo(int contextBytes, int schemaBytes) {
+    }
+
+    private record UsageNumbers(int promptTokens, int completionTokens, int totalTokens, boolean estimated) {
+    }
+
+    private static class StreamState {
+        private Long userId;
+        private String conversationId;
+        private String userMessageId;
+        private String assistantMessageId;
+        private String sceneCode;
+        private String pageId;
+        private String selectedElementId;
+        private AiSceneHandler scene;
+        private AiProperties.SceneOptions options;
+        private String requestedModel;
+        private String promptVersion;
+        private int contextBytes;
+        private int inputSchemaBytes;
+        private SseEventWriter writer;
+        private DeltaPacer deltaPacer;
+        private QuotaService.QuotaTicket ticket;
+        private long startedAt;
+
+        private final AtomicBoolean finalized = new AtomicBoolean(false);
+        private final AtomicBoolean released = new AtomicBoolean(false);
+        private final StringBuilder content = new StringBuilder();
+        private final StringBuilder reasoning = new StringBuilder();
+        private volatile String finishReason;
+        private volatile String upstreamModel;
+        private volatile boolean upstreamCompleted;
+        private volatile ChatChunk.Usage usage;
+        private volatile Disposable disposable;
+        private volatile ScheduledFuture<?> heartbeat;
+    }
+}

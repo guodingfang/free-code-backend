@@ -18,7 +18,6 @@ public class PgDict extends BaseEntity {
 
     private String dictType;
     private String dictTypeName;
-    private Long moduleId;
 
     @TableField(typeHandler = JacksonTypeHandler.class)
     private List<Map<String, String>> items;

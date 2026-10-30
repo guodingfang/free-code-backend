@@ -8,6 +8,7 @@ import com.free.common.core.PageResult;
 import com.free.common.exception.BusinessException;
 import com.free.page.mapper.PgPageMapper;
 import com.free.page.mapper.PgPageVersionMapper;
+import com.free.page.mapper.PgModuleMapper;
 import com.free.page.mapper.PgTemplateMapper;
 import com.free.page.model.document.PageSchemaDoc;
 import com.free.page.model.document.PageSchemaVersionDoc;
@@ -15,6 +16,7 @@ import com.free.page.model.document.TemplateSchemaDoc;
 import com.free.page.model.dto.PageCreateDTO;
 import com.free.page.model.entity.PgPage;
 import com.free.page.model.entity.PgPageVersion;
+import com.free.page.model.entity.PgModule;
 import com.free.page.model.entity.PgTemplate;
 import com.free.page.model.vo.PageMetaVO;
 import com.free.page.model.vo.PageVersionVO;
@@ -34,6 +36,8 @@ import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
+import java.util.Set;
 import java.util.stream.Collectors;
 
 @Service
@@ -42,6 +46,7 @@ public class PageServiceImpl implements PageService {
 
     private final PgPageMapper pageMapper;
     private final PgPageVersionMapper pageVersionMapper;
+    private final PgModuleMapper moduleMapper;
     private final PgTemplateMapper templateMapper;
     private final PageSchemaRepository schemaRepository;
     private final PageSchemaVersionRepository schemaVersionRepository;
@@ -67,7 +72,15 @@ public class PageServiceImpl implements PageService {
             result = pageMapper.selectPage(pageParam, wrapper);
         }
 
-        List<PageMetaVO> voList = result.getRecords().stream().map(this::toMetaVO).collect(Collectors.toList());
+        // 批量查模块名，避免逐行查询（N+1）
+        Map<Long, String> moduleNames = loadModuleNames(result.getRecords());
+        List<PageMetaVO> voList = result.getRecords().stream()
+                .map(pageEntity -> {
+                    PageMetaVO metaVO = toMetaVO(pageEntity);
+                    metaVO.setModuleName(moduleNames.get(pageEntity.getModuleId()));
+                    return metaVO;
+                })
+                .collect(Collectors.toList());
         return PageResult.of(voList, result.getTotal());
     }
 
@@ -109,17 +122,28 @@ public class PageServiceImpl implements PageService {
         if (schema == null) {
             throw new BusinessException(ResultCode.NOT_FOUND, "页面 Schema 不存在");
         }
+        // moduleId 以 MySQL 元数据为准：setModule 只更新 pg_page，schema 里的可能是历史值
+        Long moduleId = page.getModuleId();
+        if (moduleId == null && StringUtils.hasText(schema.getModuleId())) {
+            try {
+                moduleId = Long.parseLong(schema.getModuleId());
+            } catch (NumberFormatException ignored) {
+                // schema 中的历史脏数据，忽略
+            }
+        }
+
         // 返回完整 schema 作为 Map
         Map<String, Object> result = new HashMap<>();
         result.put("pageId", schema.getPageId());
         result.put("pageName", schema.getPageName());
-        result.put("moduleId", schema.getModuleId());
+        result.put("moduleId", moduleId != null ? String.valueOf(moduleId) : null);
         result.put("config", schema.getConfig());
         result.put("events", schema.getEvents());
         result.put("apis", schema.getApis());
         result.put("variables", schema.getVariables());
         result.put("elements", schema.getElements());
         result.put("elementsMap", schema.getElementsMap());
+        result.put("dicts", schema.getDicts());
         result.put("version", schema.getVersion());
         return result;
     }
@@ -144,6 +168,7 @@ public class PageServiceImpl implements PageService {
         if (schemaData.containsKey("variables")) schema.setVariables((List<Map<String, Object>>) schemaData.get("variables"));
         if (schemaData.containsKey("elements")) schema.setElements((List<Map<String, Object>>) schemaData.get("elements"));
         if (schemaData.containsKey("elementsMap")) schema.setElementsMap((Map<String, Object>) schemaData.get("elementsMap"));
+        if (schemaData.containsKey("dicts")) schema.setDicts(schemaData.get("dicts"));
         if (schemaData.containsKey("pageName")) schema.setPageName((String) schemaData.get("pageName"));
         schema.setUpdatedAt(LocalDateTime.now());
         schemaRepository.save(schema);
@@ -268,6 +293,7 @@ public class PageServiceImpl implements PageService {
         schema.setVariables((List<Map<String, Object>>) snapshot.getOrDefault("variables", new ArrayList<>()));
         schema.setElements((List<Map<String, Object>>) snapshot.getOrDefault("elements", new ArrayList<>()));
         schema.setElementsMap((Map<String, Object>) snapshot.getOrDefault("elementsMap", new HashMap<>()));
+        schema.setDicts(snapshot.get("dicts"));
         schema.setUpdatedAt(LocalDateTime.now());
         schemaRepository.save(schema);
 
@@ -305,6 +331,7 @@ public class PageServiceImpl implements PageService {
             newSchema.setVariables(cloneList(sourceSchema.getVariables()));
             newSchema.setElements(cloneList(sourceSchema.getElements()));
             newSchema.setElementsMap(cloneMap(sourceSchema.getElementsMap()));
+            newSchema.setDicts(sourceSchema.getDicts());
             newSchema.setVersion(1);
             newSchema.setUpdatedAt(LocalDateTime.now());
             schemaRepository.save(newSchema);
@@ -396,6 +423,24 @@ public class PageServiceImpl implements PageService {
                 .build();
     }
 
+    /**
+     * 批量查询页面所属模块名称。
+     */
+    private Map<Long, String> loadModuleNames(List<PgPage> pages) {
+        Set<Long> moduleIds = pages.stream()
+                .map(PgPage::getModuleId)
+                .filter(Objects::nonNull)
+                .collect(Collectors.toSet());
+        if (moduleIds.isEmpty()) {
+            return new HashMap<>();
+        }
+        Map<Long, String> names = new HashMap<>();
+        for (PgModule module : moduleMapper.selectBatchIds(moduleIds)) {
+            names.put(module.getId(), module.getName());
+        }
+        return names;
+    }
+
     @SuppressWarnings("unchecked")
     private Map<String, Object> cloneSchema(PageSchemaDoc schema) {
         Map<String, Object> clone = new HashMap<>();
@@ -405,6 +450,7 @@ public class PageServiceImpl implements PageService {
         clone.put("variables", cloneList(schema.getVariables()));
         clone.put("elements", cloneList(schema.getElements()));
         clone.put("elementsMap", cloneMap(schema.getElementsMap()));
+        clone.put("dicts", schema.getDicts());
         return clone;
     }
 

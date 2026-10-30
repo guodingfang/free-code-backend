@@ -24,6 +24,7 @@ public class ModuleVO {
     private Map<String, Object> envs;
     private List<Long> styleSetIds;
     private Map<String, Object> defaultDictScopes;
+    private Object interceptors;
     private LocalDateTime createdAt;
     private LocalDateTime updatedAt;
 }

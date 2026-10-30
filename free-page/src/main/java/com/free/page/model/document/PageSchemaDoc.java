@@ -26,6 +26,8 @@ public class PageSchemaDoc {
     private List<Map<String, Object>> variables;
     private List<Map<String, Object>> elements;
     private Map<String, Object> elementsMap;
+    /** 页面字典；结构由前端 PageSchema 定义，按提交的原始 JSON 存取 */
+    private Object dicts;
     private Integer version;
     private LocalDateTime updatedAt;
 }

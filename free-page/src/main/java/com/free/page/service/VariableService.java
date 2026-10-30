@@ -3,17 +3,19 @@ package com.free.page.service;
 import com.free.common.core.PageResult;
 import com.free.page.model.dto.VariableCreateDTO;
 import com.free.page.model.dto.VariableUpdateDTO;
-import com.free.page.model.entity.PgVariable;
+import com.free.page.model.vo.VariableVO;
+
+import java.util.List;
 
 public interface VariableService {
 
-    PageResult<PgVariable> list(Integer page, Integer pageSize, String keyword, Long moduleId);
+    PageResult<VariableVO> list(Integer page, Integer pageSize, String keyword, Long moduleId, List<Long> moduleIds);
 
-    PgVariable create(VariableCreateDTO dto);
+    VariableVO create(VariableCreateDTO dto);
 
-    PgVariable getById(Long id);
+    VariableVO getById(Long id);
 
-    PgVariable update(VariableUpdateDTO dto);
+    VariableVO update(VariableUpdateDTO dto);
 
     void delete(Long id);
 }

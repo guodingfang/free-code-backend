@@ -13,8 +13,10 @@ import com.free.page.model.dto.PageRollbackDTO;
 import com.free.page.model.dto.PageTemplateDTO;
 import com.free.page.model.dto.PageUpdateDTO;
 import com.free.page.model.dto.PageVersionsDTO;
+import com.free.page.model.vo.PageBootstrapVO;
 import com.free.page.model.vo.PageMetaVO;
 import com.free.page.model.vo.PageVersionVO;
+import com.free.page.service.PageBootstrapService;
 import com.free.page.service.PageService;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
@@ -37,6 +39,7 @@ import java.util.Map;
 public class PageController {
 
     private final PageService pageService;
+    private final PageBootstrapService pageBootstrapService;
 
     @Operation(summary = "页面列表", description = "分页查询页面列表，支持按名称/状态筛选")
     @PostMapping("/list")
@@ -54,6 +57,13 @@ public class PageController {
     @GetMapping("/detail")
     public R<Map<String, Object>> getSchema(@RequestParam Long id) {
         return R.ok(pageService.getSchema(id));
+    }
+
+    @Operation(summary = "编辑器启动聚合数据",
+            description = "一次返回页面、归属模块、样式集、组件配置和系统设置；非页面资源失败时降级，不阻塞首屏")
+    @GetMapping("/bootstrap")
+    public R<PageBootstrapVO> bootstrap(@RequestParam Long id) {
+        return R.ok(pageBootstrapService.bootstrap(id));
     }
 
     @Operation(summary = "保存页面", description = "保存编辑器工作副本到 MongoDB，不产生版本快照")

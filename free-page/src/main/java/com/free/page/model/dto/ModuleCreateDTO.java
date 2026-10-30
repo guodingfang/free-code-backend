@@ -39,4 +39,7 @@ public class ModuleCreateDTO {
 
     @Schema(description = "默认字典作用域")
     private Map<String, Object> defaultDictScopes;
+
+    @Schema(description = "拦截器配置")
+    private Object interceptors;
 }

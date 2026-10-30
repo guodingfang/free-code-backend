@@ -23,6 +23,7 @@
         <module>free-gateway</module>
         <module>free-system</module>
         <module>free-page</module>
+        <module>free-ai</module>
     </modules>
 
     <properties>

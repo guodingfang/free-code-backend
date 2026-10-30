@@ -32,6 +32,9 @@ public class PgModule extends BaseEntity {
     @TableField(typeHandler = JacksonTypeHandler.class)
     private Map<String, Object> defaultDictScopes;
 
+    @TableField(typeHandler = JacksonTypeHandler.class)
+    private Object interceptors;
+
     @TableLogic
     private Integer deleted;
 }

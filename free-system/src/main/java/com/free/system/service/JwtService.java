@@ -2,7 +2,6 @@ package com.free.system.service;
 
 import com.auth0.jwt.JWT;
 import com.auth0.jwt.algorithms.Algorithm;
-import com.auth0.jwt.exceptions.JWTVerificationException;
 import com.auth0.jwt.interfaces.DecodedJWT;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.data.redis.core.StringRedisTemplate;
@@ -137,15 +136,6 @@ public class JwtService {
      */
     public long getExpireSeconds() {
         return expireSeconds;
-    }
-
-    /**
-     * 验证 JWT 并返回解码后的 JWT 对象
-     */
-    public DecodedJWT verifyToken(String token) {
-        return JWT.require(Algorithm.HMAC256(secret))
-                .build()
-                .verify(token);
     }
 
     /**

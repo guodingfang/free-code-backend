@@ -6,7 +6,8 @@ import com.free.page.model.entity.PgComponent;
 
 public interface ComponentService {
 
-    PageResult<PgComponent> list(Integer page, Integer pageSize, String keyword, Long moduleId);
+    PageResult<PgComponent> list(Integer page, Integer pageSize, String keyword, Long moduleId,
+                                 String status, Integer includeContent);
 
     PgComponent create(ComponentCreateDTO dto);
 

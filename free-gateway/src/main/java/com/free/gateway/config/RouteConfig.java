@@ -5,6 +5,8 @@ import org.springframework.cloud.gateway.route.builder.RouteLocatorBuilder;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 
+import java.util.Map;
+
 /**
  * 网关路由配置
  * 对齐设计文档 4.1 路由表（有序，精确路径优先）
@@ -120,6 +122,16 @@ public class RouteConfig {
                         .path("/api/demo", "/api/demo/**")
                         .filters(f -> f.stripPrefix(0))
                         .uri("lb://free-page"))
+
+                // ===== free-ai 路由 =====
+
+                // 18. /api/ai/** → free-ai（必须过 JWT，不加入白名单）
+                //     SSE 单条连接可能持续几分钟，路由级超时只放宽 AI，不影响其它服务。
+                .route("ai", r -> r
+                        .path("/api/ai/**")
+                        .filters(f -> f.stripPrefix(0))
+                        .metadata(Map.of("response-timeout", 240_000))
+                        .uri("lb://free-ai"))
 
                 .build();
     }

@@ -4,6 +4,7 @@ import com.free.common.core.PageResult;
 import com.free.common.core.R;
 import com.free.common.dto.IdDTO;
 import com.free.common.security.UserContext;
+import com.free.common.validation.UpdateGroup;
 import com.free.page.model.dto.GenericListDTO;
 import com.free.page.model.dto.TemplateCreateDTO;
 import com.free.page.model.dto.TemplateCreatePageDTO;
@@ -15,6 +16,7 @@ import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
+import org.springframework.validation.annotation.Validated;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
@@ -50,7 +52,7 @@ public class TemplateController {
 
     @Operation(summary = "更新模板", description = "更新模板信息和 schema")
     @PostMapping("/update")
-    public R<TemplateVO> update(@Valid @RequestBody TemplateUpdateDTO dto) {
+    public R<TemplateVO> update(@Validated(UpdateGroup.class) @RequestBody TemplateUpdateDTO dto) {
         return R.ok(templateService.update(dto.getId(), dto));
     }
 

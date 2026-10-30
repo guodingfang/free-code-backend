@@ -5,60 +5,201 @@ import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.free.common.constant.ResultCode;
 import com.free.common.core.PageResult;
 import com.free.common.exception.BusinessException;
+import com.free.page.mapper.PgModuleMapper;
+import com.free.page.mapper.PgModuleVariableMapper;
 import com.free.page.mapper.PgVariableMapper;
 import com.free.page.model.dto.VariableCreateDTO;
 import com.free.page.model.dto.VariableUpdateDTO;
+import com.free.page.model.entity.PgModule;
+import com.free.page.model.entity.PgModuleVariable;
 import com.free.page.model.entity.PgVariable;
+import com.free.page.model.vo.VariableVO;
 import com.free.page.service.VariableService;
 import lombok.RequiredArgsConstructor;
 import org.springframework.beans.BeanUtils;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Objects;
+import java.util.Set;
+import java.util.stream.Collectors;
 
 @Service
 @RequiredArgsConstructor
 public class VariableServiceImpl implements VariableService {
 
     private final PgVariableMapper mapper;
+    private final PgModuleVariableMapper relationMapper;
+    private final PgModuleMapper moduleMapper;
 
     @Override
-    public PageResult<PgVariable> list(Integer page, Integer pageSize, String keyword, Long moduleId) {
+    public PageResult<VariableVO> list(Integer page, Integer pageSize, String keyword, Long moduleId, List<Long> moduleIds) {
         Page<PgVariable> pageParam = new Page<>(page != null ? page : 1, pageSize != null ? pageSize : 10);
         LambdaQueryWrapper<PgVariable> wrapper = new LambdaQueryWrapper<PgVariable>()
                 .like(keyword != null && !keyword.isEmpty(), PgVariable::getName, keyword)
-                .eq(moduleId != null, PgVariable::getModuleId, moduleId)
                 .orderByDesc(PgVariable::getUpdatedAt);
+
+        Set<Long> filterIds = resolveResourceIdFilter(moduleId, moduleIds);
+        if (filterIds != null && filterIds.isEmpty()) {
+            return PageResult.of(List.of(), 0);
+        }
+        if (filterIds != null) {
+            wrapper.in(PgVariable::getId, filterIds);
+        }
+
         Page<PgVariable> result = mapper.selectPage(pageParam, wrapper);
-        return PageResult.of(result.getRecords(), result.getTotal());
+        Map<Long, List<Long>> moduleIdsByResource = loadModuleIdMap(
+                result.getRecords().stream().map(PgVariable::getId).toList());
+        List<VariableVO> voList = result.getRecords().stream()
+                .map(e -> toVO(e, moduleIdsByResource.getOrDefault(e.getId(), List.of())))
+                .collect(Collectors.toList());
+        return PageResult.of(voList, result.getTotal());
     }
 
     @Override
-    public PgVariable create(VariableCreateDTO dto) {
+    @Transactional
+    public VariableVO create(VariableCreateDTO dto) {
         PgVariable entity = new PgVariable();
         BeanUtils.copyProperties(dto, entity);
         mapper.insert(entity);
-        return entity;
+
+        List<Long> moduleIds = normalizeModuleIds(dto.getModuleIds());
+        insertRelations(entity.getId(), moduleIds);
+        return toVO(entity, moduleIds);
     }
 
     @Override
-    public PgVariable getById(Long id) {
+    public VariableVO getById(Long id) {
         PgVariable entity = mapper.selectById(id);
         if (entity == null) throw new BusinessException(ResultCode.NOT_FOUND, "变量不存在");
-        return entity;
+        List<Long> moduleIds = loadModuleIdMap(List.of(id)).getOrDefault(id, List.of());
+        return toVO(entity, moduleIds);
     }
 
     @Override
-    public PgVariable update(VariableUpdateDTO dto) {
+    @Transactional
+    public VariableVO update(VariableUpdateDTO dto) {
         PgVariable entity = mapper.selectById(dto.getId());
         if (entity == null) throw new BusinessException(ResultCode.NOT_FOUND, "变量不存在");
-        BeanUtils.copyProperties(dto, entity);
+        // 部分更新：只覆盖请求体中显式传入的字段
+        if (dto.getCode() != null) entity.setCode(dto.getCode());
+        if (dto.getName() != null) entity.setName(dto.getName());
+        if (dto.getValueType() != null) entity.setValueType(dto.getValueType());
+        if (dto.getValue() != null) entity.setValue(dto.getValue());
+        if (dto.getDescription() != null) entity.setDescription(dto.getDescription());
+        if (dto.getStatus() != null) entity.setStatus(dto.getStatus());
         mapper.updateById(entity);
-        return entity;
+
+        List<Long> moduleIds;
+        if (dto.getModuleIds() != null) {
+            moduleIds = normalizeModuleIds(dto.getModuleIds());
+            relationMapper.delete(new LambdaQueryWrapper<PgModuleVariable>()
+                    .eq(PgModuleVariable::getVariableId, entity.getId()));
+            insertRelations(entity.getId(), moduleIds);
+        } else {
+            moduleIds = loadModuleIdMap(List.of(entity.getId())).getOrDefault(entity.getId(), List.of());
+        }
+        return toVO(entity, moduleIds);
     }
 
     @Override
+    @Transactional
     public void delete(Long id) {
         PgVariable entity = mapper.selectById(id);
         if (entity == null) throw new BusinessException(ResultCode.NOT_FOUND, "变量不存在");
+        relationMapper.delete(new LambdaQueryWrapper<PgModuleVariable>()
+                .eq(PgModuleVariable::getVariableId, id));
         mapper.deleteById(id);
+    }
+
+    /**
+     * 解析模块筛选条件：null 表示不筛选；空集合表示无匹配结果。
+     * 同时传 moduleId 与 moduleIds 时取交集。
+     */
+    private Set<Long> resolveResourceIdFilter(Long moduleId, List<Long> moduleIds) {
+        Set<Long> result = null;
+        if (moduleId != null) {
+            result = relationMapper.selectList(new LambdaQueryWrapper<PgModuleVariable>()
+                            .eq(PgModuleVariable::getModuleId, moduleId))
+                    .stream().map(PgModuleVariable::getVariableId).collect(Collectors.toSet());
+            if (result.isEmpty()) return result;
+        }
+        if (moduleIds != null && !moduleIds.isEmpty()) {
+            Set<Long> multi = relationMapper.selectList(new LambdaQueryWrapper<PgModuleVariable>()
+                            .in(PgModuleVariable::getModuleId, moduleIds))
+                    .stream().map(PgModuleVariable::getVariableId).collect(Collectors.toSet());
+            if (multi.isEmpty()) return multi;
+            if (result == null) {
+                result = multi;
+            } else {
+                result.retainAll(multi);
+            }
+        }
+        return result;
+    }
+
+    private Map<Long, List<Long>> loadModuleIdMap(List<Long> resourceIds) {
+        if (resourceIds == null || resourceIds.isEmpty()) return Map.of();
+
+        List<PgModuleVariable> relations = relationMapper.selectList(
+                new LambdaQueryWrapper<PgModuleVariable>()
+                        .in(PgModuleVariable::getVariableId, resourceIds)
+                        .orderByAsc(PgModuleVariable::getModuleId));
+        if (relations.isEmpty()) return Map.of();
+
+        // selectBatchIds 会自动过滤逻辑删除的模块
+        Set<Long> liveModuleIds = moduleMapper.selectBatchIds(
+                        relations.stream().map(PgModuleVariable::getModuleId).collect(Collectors.toSet()))
+                .stream().map(PgModule::getId).collect(Collectors.toSet());
+
+        Map<Long, List<Long>> result = new HashMap<>();
+        for (PgModuleVariable relation : relations) {
+            if (!liveModuleIds.contains(relation.getModuleId())) continue;
+            result.computeIfAbsent(relation.getVariableId(), k -> new ArrayList<>())
+                    .add(relation.getModuleId());
+        }
+        return result;
+    }
+
+    private List<Long> normalizeModuleIds(List<Long> moduleIds) {
+        if (moduleIds == null || moduleIds.isEmpty()) return List.of();
+        List<Long> distinct = moduleIds.stream().filter(Objects::nonNull).distinct().toList();
+        if (distinct.isEmpty()) return List.of();
+
+        Set<Long> live = moduleMapper.selectBatchIds(distinct).stream()
+                .map(PgModule::getId).collect(Collectors.toSet());
+        List<Long> missing = distinct.stream().filter(id -> !live.contains(id)).toList();
+        if (!missing.isEmpty()) {
+            throw new BusinessException(ResultCode.NOT_FOUND, "模块不存在: " + missing);
+        }
+        return distinct;
+    }
+
+    private void insertRelations(Long resourceId, List<Long> moduleIds) {
+        for (Long moduleId : moduleIds) {
+            PgModuleVariable relation = new PgModuleVariable();
+            relation.setModuleId(moduleId);
+            relation.setVariableId(resourceId);
+            relationMapper.insert(relation);
+        }
+    }
+
+    private VariableVO toVO(PgVariable entity, List<Long> moduleIds) {
+        return VariableVO.builder()
+                .id(String.valueOf(entity.getId()))
+                .code(entity.getCode())
+                .name(entity.getName())
+                .moduleIds(moduleIds != null ? moduleIds : List.of())
+                .valueType(entity.getValueType())
+                .value(entity.getValue())
+                .description(entity.getDescription())
+                .status(entity.getStatus())
+                .createdAt(entity.getCreatedAt())
+                .updatedAt(entity.getUpdatedAt())
+                .build();
     }
 }

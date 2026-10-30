@@ -2,8 +2,9 @@ package com.free.page.model.dto;
 
 import io.swagger.v3.oas.annotations.media.Schema;
 import jakarta.validation.constraints.NotBlank;
-import jakarta.validation.constraints.NotNull;
 import lombok.Data;
+
+import java.util.List;
 
 @Data
 @Schema(description = "创建变量参数")
@@ -17,9 +18,8 @@ public class VariableCreateDTO {
     @Schema(description = "变量名称", example = "API基础地址")
     private String name;
 
-    @NotNull(message = "模块ID不能为空")
-    @Schema(description = "所属模块ID")
-    private Long moduleId;
+    @Schema(description = "所属模块ID列表（可空；空=不归属任何模块）")
+    private List<Long> moduleIds;
 
     @Schema(description = "值类型", example = "string")
     private String valueType;

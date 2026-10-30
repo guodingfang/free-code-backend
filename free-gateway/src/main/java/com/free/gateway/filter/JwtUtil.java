@@ -9,27 +9,31 @@ import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Component;
 
-import java.util.Date;
-
 /**
- * JWT 工具类
+ * JWT 工具类（网关侧：只做验签与解析，不签发）
  * 使用 auth0 java-jwt
+ * <p>
+ * 不配置有效期：{@code verifier.verify()} 默认就会校验 {@code exp} / {@code nbf}，
+ * 过期 token 直接抛 {@link JWTVerificationException}。签发与有效期归 free-system 的
+ * {@code JwtService}（{@code jwt.expire-seconds}）管。
  */
 @Slf4j
 @Component
 public class JwtUtil {
 
+    /**
+     * 必须与 free-system 的 {@code jwt.secret} 完全一致（本服务验签、free-system 签发）。
+     * 两边各自从 Nacos 的 free-gateway.yml / free-system.yml 读取，
+     * 只改一边会导致所有请求统一返回 1002，且日志里只有 "Signature resulted invalid"。
+     */
     @Value("${jwt.secret:free-code-default-secret-key-2024}")
     private String secret;
-
-    @Value("${jwt.expiration:7200}")
-    private long expirationSeconds;
 
     /**
      * 解析并校验 JWT
      *
      * @return DecodedJWT 校验通过返回解码后的 JWT
-     * @throws JWTVerificationException 校验失败
+     * @throws JWTVerificationException 校验失败（签名不符 / 已过期 / 尚未生效）
      */
     public DecodedJWT verify(String token) throws JWTVerificationException {
         Algorithm algorithm = Algorithm.HMAC256(secret);
@@ -56,16 +60,5 @@ public class JwtUtil {
      */
     public String getJti(DecodedJWT jwt) {
         return jwt.getId();
-    }
-
-    /**
-     * 获取剩余有效时间（秒）
-     */
-    public long getRemainingSeconds(DecodedJWT jwt) {
-        Date expiresAt = jwt.getExpiresAt();
-        if (expiresAt == null) {
-            return expirationSeconds;
-        }
-        return Math.max(0, (expiresAt.getTime() - System.currentTimeMillis()) / 1000);
     }
 }

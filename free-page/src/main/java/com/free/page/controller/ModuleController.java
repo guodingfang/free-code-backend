@@ -2,6 +2,7 @@ package com.free.page.controller;
 
 import com.free.common.core.R;
 import com.free.common.dto.IdDTO;
+import com.free.common.validation.UpdateGroup;
 import com.free.page.model.dto.ModuleCreateDTO;
 import com.free.page.model.dto.ModuleUpdateDTO;
 import com.free.page.model.vo.ModuleVO;
@@ -10,6 +11,7 @@ import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
+import org.springframework.validation.annotation.Validated;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
@@ -47,7 +49,7 @@ public class ModuleController {
 
     @Operation(summary = "更新模块", description = "更新模块信息")
     @PostMapping("/update")
-    public R<ModuleVO> update(@Valid @RequestBody ModuleUpdateDTO dto) {
+    public R<ModuleVO> update(@Validated(UpdateGroup.class) @RequestBody ModuleUpdateDTO dto) {
         return R.ok(moduleService.update(dto.getId(), dto));
     }
 

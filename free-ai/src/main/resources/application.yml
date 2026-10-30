@@ -1,0 +1,126 @@
+server:
+  port: ${SERVER_PORT:8083}
+
+spring:
+  # free-ai 是 Servlet MVC 服务：SseEmitter 负责流式输出，WebClient 只作为上游客户端
+  main:
+    web-application-type: servlet
+  application:
+    name: free-ai
+  mvc:
+    async:
+      request-timeout: 300000
+  cloud:
+    nacos:
+      discovery:
+        server-addr: ${NACOS_ADDR:127.0.0.1:8848}
+        namespace: ${NACOS_NAMESPACE:1406c240-110c-4b5a-834b-91e9d1f18450}
+      config:
+        server-addr: ${NACOS_ADDR:127.0.0.1:8848}
+        namespace: ${NACOS_NAMESPACE:1406c240-110c-4b5a-834b-91e9d1f18450}
+        file-extension: yml
+  data:
+    mongodb:
+      uri: mongodb://${MONGO_HOST:127.0.0.1}:${MONGO_PORT:27017}/free_ai
+      auto-index-creation: false
+    redis:
+      host: ${REDIS_HOST:127.0.0.1}
+      port: ${REDIS_PORT:6379}
+
+ai:
+  enabled: ${AI_ENABLED:true}
+  provider:
+    name: new-api
+    base-url: ${AI_BASE_URL:http://192.168.9.188:13000/v1}
+    chat-path: /chat/completions
+    # 密钥只从环境变量 / Nacos 注入，禁止写进仓库
+    api-key: ${DEEPSEEK_API_KEY:}
+    connect-timeout: 5s
+    response-timeout: 60s
+    stream-timeout: 180s
+    idle-timeout: 60s
+    max-in-memory-size: 1048576
+    # 内网网关是 HTTP，生产环境应改用 HTTPS 并关闭此项
+    allow-insecure-base-url: true
+    host-allowlist: [192.168.9.188]
+  models:
+    default-model: deepseek-flash
+    allowed: [deepseek-flash, deepseek-v4-pro, deepseek-v4-flash]
+  # 前端逐字呈现的节奏：约 chunk-chars/interval 字符每秒。
+  # 只重组 delta 事件，不影响 done.result；超出预算后自动全量下发。
+  stream:
+    throttle-enabled: true
+    chunk-chars: 3
+    interval: 20ms
+    max-extra-delay: 15s
+    max-buffer-chars: 4096
+  scenes:
+    page_generate:
+      # max_tokens 包含 reasoning token；完整 PageSchema 体积大，需留足余量
+      max-tokens: 65536
+      temperature: 0.2
+      json-mode: true
+    page_modify:
+      # 修改场景要回吐整份 PageSchema，输出上限过低会截断成非法 JSON
+      max-tokens: 65536
+      temperature: 0.2
+      json-mode: true
+    # 10 个轻量结构化场景：code 取前端清单中的第一个候选值
+    api_generate:
+      max-tokens: 12288
+      temperature: 0.2
+      json-mode: true
+    structure_generate:
+      max-tokens: 8192
+      temperature: 0.2
+      json-mode: true
+    mock_generate:
+      max-tokens: 8192
+      temperature: 0.5
+      json-mode: true
+    contract_generate:
+      max-tokens: 8192
+      temperature: 0.2
+      json-mode: true
+    copy_generate:
+      max-tokens: 8192
+      temperature: 0.3
+      json-mode: true
+    action_generate:
+      max-tokens: 8192
+      temperature: 0.2
+      json-mode: true
+    variable_generate:
+      max-tokens: 8192
+      temperature: 0.2
+      json-mode: true
+    dict_generate:
+      max-tokens: 8192
+      temperature: 0.3
+      json-mode: true
+    page_diagnose:
+      max-tokens: 12288
+      temperature: 0.2
+      json-mode: true
+    style_generate:
+      max-tokens: 8192
+      temperature: 0.3
+      json-mode: true
+  limits:
+    max-input-chars: 60000
+    max-context-bytes: 131072
+    max-schema-bytes: 262144
+    max-history-messages: 8
+    max-history-chars: 12000
+    daily-requests: 200
+    daily-tokens: 2000000
+    stream-lock-ttl: 300s
+    max-concurrent-streams: 50
+    fail-open: true
+    heartbeat-seconds: 15
+  mongo:
+    ensure-indexes: true
+
+logging:
+  level:
+    com.free.ai: DEBUG

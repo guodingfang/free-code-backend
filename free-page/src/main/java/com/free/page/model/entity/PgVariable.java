@@ -15,7 +15,6 @@ public class PgVariable extends BaseEntity {
 
     private String code;
     private String name;
-    private Long moduleId;
     private String valueType;
 
     @TableField(typeHandler = JacksonTypeHandler.class)

@@ -3,6 +3,7 @@ package com.free.system.controller;
 import com.free.common.core.PageResult;
 import com.free.common.core.R;
 import com.free.common.dto.IdDTO;
+import com.free.common.validation.UpdateGroup;
 import com.free.system.model.dto.ResetPwdDTO;
 import com.free.system.model.dto.UserCreateDTO;
 import com.free.system.model.dto.UserListDTO;
@@ -13,6 +14,7 @@ import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
+import org.springframework.validation.annotation.Validated;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
@@ -48,7 +50,7 @@ public class UserController {
 
     @Operation(summary = "更新用户", description = "更新用户信息和角色关联")
     @PostMapping("/update")
-    public R<UserVO> update(@Valid @RequestBody UserUpdateDTO dto) {
+    public R<UserVO> update(@Validated(UpdateGroup.class) @RequestBody UserUpdateDTO dto) {
         return R.ok(userService.update(dto.getId(), dto));
     }
 

@@ -19,9 +19,12 @@ spring:
       port: ${REDIS_PORT:6379}
 
 # JWT 配置
+# jwt.secret 必须与 free-system 完全一致（本服务验签、free-system 签发）。两边各从 Nacos 的
+# 同名 data-id 读取，只改一边会导致所有请求统一 1002，且日志只有 "Signature resulted invalid"。
+# access token 有效期归 free-system 的 jwt.expire-seconds 管，网关无需配置：
+# 验签时 JWTVerifier 会自行校验 exp，过期即拒。
 jwt:
   secret: ${JWT_SECRET:free-code-default-secret-key-2024}
-  expiration: 7200
 
 # CORS 允许的来源（逗号分隔）。
 # "*" = 放行所有来源，开发阶段用这个：Vite dev proxy 会透传前端的 Origin 头，

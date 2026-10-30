@@ -35,8 +35,11 @@ mybatis-plus:
     map-underscore-to-camel-case: true
 
 jwt:
+  # 必须与 free-gateway 的 jwt.secret 完全一致（网关验签、本服务签发）
   secret: ${JWT_SECRET:free-code-default-secret-key-2024}
+  # access token 有效期（秒）—— token 真实有效期的唯一来源，默认 15min
   expire-seconds: 900
+  # refresh token 有效期（秒），默认 7 天
   refresh-expire-seconds: 604800
 
 logging:

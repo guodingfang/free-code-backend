@@ -6,6 +6,7 @@
 |---|---|---|---|
 | `free-system.yml` | free-system.yml | DEFAULT_GROUP | 系统服务配置 |
 | `free-page.yml` | free-page.yml | DEFAULT_GROUP | 页面服务配置 |
+| `free-ai.yml` | free-ai.yml | DEFAULT_GROUP | AI 服务配置（密钥走环境变量） |
 | `free-gateway.yml` | free-gateway.yml | DEFAULT_GROUP | 网关服务配置 |
 
 ## 导入方式
@@ -33,6 +34,11 @@ curl -X POST "http://localhost:8848/nacos/v1/cs/configs" \
   -d "dataId=free-page.yml&group=DEFAULT_GROUP&type=yaml" \
   --data-urlencode "content@docs/nacos/free-page.yml"
 
+# free-ai
+curl -X POST "http://localhost:8848/nacos/v1/cs/configs" \
+  -d "dataId=free-ai.yml&group=DEFAULT_GROUP&type=yaml" \
+  --data-urlencode "content@docs/nacos/free-ai.yml"
+
 # free-gateway
 curl -X POST "http://localhost:8848/nacos/v1/cs/configs" \
   -d "dataId=free-gateway.yml&group=DEFAULT_GROUP&type=yaml" \
@@ -56,9 +62,22 @@ curl -X POST "http://localhost:8848/nacos/v1/cs/configs" \
 | `REDIS_PORT` | Redis 端口 | 6379 |
 | `JWT_SECRET` | JWT 签名密钥 | free-code-default-secret-key-2024 |
 | `NACOS_ADDR` | Nacos 地址 | 127.0.0.1:8848 |
+| `DEEPSEEK_API_KEY` | AI 网关密钥（free-ai） | 空；缺失时 AI 接口返回 1200 |
+| `AI_BASE_URL` | OpenAI 兼容网关地址（free-ai） | http://192.168.9.188:13000/v1 |
+| `AI_ENABLED` | AI 总开关（free-ai） | true |
 
 ## 注意事项
 
-- Docker Compose 部署时，环境变量已在 `docker-compose.yml` 中配置好
+- Docker Compose 部署时，环境变量已在 `docker-compose.yml` 中配置好；本地可在仓库根目录复制
+  `.env.example` 为 `.env` 填值，compose 会自动读取（`.env` 已被 `.gitignore` 忽略）
+- 本地 `mvn -pl free-ai spring-boot:run` / IDEA 运行需先让进程拿到 `DEEPSEEK_API_KEY`：
+  `set -a; . ./.env; set +a`，或设为系统用户环境变量（IDEA 需重启才能读到）
 - 修改 Nacos 配置后，服务会自动热更新（部分配置如数据源需要重启）
 - JWT_SECRET 在 free-system 和 free-gateway 中必须一致
+- `free-ai.yml` 与 `free-ai/src/main/resources/application.yml` 各有一份 AI 配置，Nacos 会覆盖本地；
+  改 prompt 外的配置时两处都要同步，否则本地对、线上错
+- **新增/升级 AI 场景后必须重新导入 `free-ai.yml`**：`SceneRegistry` 启动时会校验每个已注册场景
+  都存在 `ai.scenes.<code>` 配置，缺失会导致 free-ai 启动失败。临时本地验证可加
+  `--spring.cloud.nacos.config.enabled=false`
+- 真实 `DEEPSEEK_API_KEY` 只放环境变量 / 启动配置，禁止提交到仓库或写进 Nacos 配置文件
+- free-ai 的 `host-allowlist` 必须包含 `AI_BASE_URL` 的 host，否则启动失败（防 SSRF）

@@ -67,17 +67,18 @@
 
 ### 2.1 服务拆分（轻量版）
 
-三个业务服务 + 基础设施，服务间**不直接依赖**（如需跨服务读数据，走 OpenFeign 或网关聚合），DB 独立。
+四个业务服务 + 基础设施，DB 独立且**不共享表**。常规业务互不调用；唯一例外是 free-page 的编辑器 bootstrap 聚合读接口，通过 Nacos + Spring Cloud LoadBalancer 只读调用 free-system `GET /api/system` 获取系统设置（超时降级为 `null`，不阻塞首屏）。其它跨服务读仍走 OpenFeign 或网关聚合。free-ai 不调用 free-page：编辑器每次请求把当前（含未保存修改的）PageSchema 一起上传，AI 只返回候选 schema，保存仍走 free-page。
 
 | 服务 | 模块名 | 职责 | 数据库 |
 | --- | --- | --- | --- |
 | `free-gateway` | 基础设施 | 统一入口、路由转发、JWT 鉴权过滤、限流、CORS | Redis |
 | `free-system` | 业务 | 认证登录、跨应用登录票据、用户、角色、菜单权限、审计日志、系统设置、看板统计 | MySQL + Redis |
 | `free-page` | 业务 | 页面 CRUD/发布/回滚/复制、模板、模块、数据源、字典、样式集、组件资产、组件配置、变量 | MySQL + MongoDB |
+| `free-ai` | 业务 | 编辑器 AI：页面生成/修改 + 10 个结构化场景、SSE 流式输出、会话历史、日配额/并发控制 | MongoDB + Redis |
 | `free-common` | 公共库 | 统一响应/异常/实体基类/常量/工具，各服务依赖 | — |
 | `free-api`（可选） | 接口聚合 | OpenFeign 客户端接口定义（跨服务调用时使用） | — |
 
-> **拆分边界决策**：用户/角色/权限/日志/设置 与页面业务相对独立，且是**各应用共用**的基础域 → `free-system`；页面及其配置类资源（模板/模块/数据源/字典/组件/样式集）紧密耦合「页面 Schema 存储」→ `free-page`。未来若 renderer 需要独立扩缩容，可再从 `free-page` 拆出渲染/发布服务。
+> **拆分边界决策**：用户/角色/权限/日志/设置 与页面业务相对独立，且是**各应用共用**的基础域 → `free-system`；页面及其配置类资源（模板/模块/数据源/字典/组件/样式集）紧密耦合「页面 Schema 存储」→ `free-page`。未来若 renderer 需要独立扩缩容，可再从 `free-page` 拆出渲染/发布服务。AI 调用是长连接、有独立密钥与成本配额，和页面事务无关 → 独立 `free-ai`，避免上游模型慢/超时拖垮页面服务。
 
 ### 2.2 技术选型
 
@@ -89,11 +90,12 @@
 | 注册/配置中心 | Nacos                          | 2.3.x          | 注册中心 + 配置中心共用                                                                                                                            |
 | 网关      | Spring Cloud Gateway           | 随 Spring Cloud | WebFlux 响应式，非阻塞                                                                                                                          |
 | 负载均衡    | Spring Cloud LoadBalancer      | 随 Spring Cloud | 替代 Ribbon                                                                                                                                |
-| 声明式调用   | OpenFeign                      | 随 Spring Cloud | 预留跨服务调用                                                                                                                                  |
+| 声明式调用   | OpenFeign                      | 随 Spring Cloud | 预留；当前 free-page bootstrap 使用 Spring Cloud LoadBalancer + RestTemplate 调用 free-system                                  |
 | ORM     | MyBatis-Plus                   | 3.5.5+         | 分页插件、逻辑删除、字段自动填充                                                                                                                         |
 | 文档数据库   | Spring Data MongoDB            | 随 Boot         | 存储 PageSchema / 组件 content                                                                                                               |
 | 缓存      | Spring Data Redis              | 随 Boot         | Token 黑名单 / 权限缓存 / 字典缓存 / 页面热缓存                                                                                                          |
 | 安全      | Spring Security Crypto（BCrypt） | 随 Boot         | 网关验签 JWT + 黑名单过滤；下游服务从网关注入的请求头 `X-User-Id` / `X-Username` / `X-Token-Jti` 构建 UserContext，通过 `@RequirePerm` 注解做细粒度权限校验 |
+| AI 上游调用 | WebClient（reactor-netty）        | 随 Boot         | free-ai 调 OpenAI 兼容网关；服务本身仍是 Servlet MVC，用 `SseEmitter` 输出 SSE，不引入 Spring AI / 官方 SDK |
 | JWT 库   | java-jwt (auth0)               | 4.4.x          | HS256 签发/验证                                                                                                                                  |
 | 参数校验    | spring-boot-starter-validation | 随 Boot         |                                                                                                                                          |
 | 接口文档    | Knife4j（springdoc）             | 4.4.x          | OpenAPI3 聚合各服务文档                                                                                                                         |
@@ -124,6 +126,8 @@
 | PageSchema（elements + elementsMap + apis/events/config） | MongoDB `page_schemas`       | 大型嵌套 JSON，结构可演进，避免宽表/反范式 |
 | 组件 content（自定义组件子树）                                     | MongoDB `component_contents` | 同 PageSchema，大 JSON 文档   |
 | 页面 Schema 热读（渲染器）                                       | Redis                        | 缓存发布版 schema，降低 DB 压力    |
+| AI 会话 / 消息（free-ai）                                    | MongoDB `free_ai` 库          | 会话历史、模型输出、用量；独立库，不与页面库混用 |
+| AI 日配额 / 单用户流锁                                        | Redis                        | 跨实例计数与互斥，TTL 自动清理       |
 | JWT 状态 / 权限码 / 字典项 / 一次性登录票据 / 刷新令牌与会话代际                                | Redis                        | 短生命周期 / 高频读取             |
 
 ### 3.2 MySQL 表设计（主库）
@@ -284,10 +288,11 @@
 | envs | JSON | 每环境配置（如 `{ "dev": {...interceptors...} }`）|
 | style_set_ids | JSON | 关联样式集 id 数组 |
 | default_dict_scopes | JSON | 默认字典作用域 |
+| interceptors | JSON | 模块级拦截器配置（数组，结构同数据源 L3 拦截器）|
 | deleted | TINYINT | DEFAULT 0（逻辑删除） |
 | created_at / updated_at | DATETIME | |
 
-> `envs / styleSetIds / defaultDictScopes` 是复杂结构，用 MySQL JSON 列（MySQL 5.7.8+ / 8.x）存整段，读取时序列化对象返回，保持 API 契约与 mock 完全一致。若后续要按 envs 内字段检索再考虑子表。
+> `envs / styleSetIds / defaultDictScopes / interceptors` 是复杂结构，用 MySQL JSON 列（MySQL 5.7.8+ / 8.x）存整段，读取时序列化对象返回，保持 API 契约与 mock 完全一致。若后续要按 envs 内字段检索再考虑子表。
 
 **pg_data_source（数据源/接口定义）** — 对齐 `DataSource`
 
@@ -296,7 +301,6 @@
 | id | BIGINT | PK |
 | code | VARCHAR(50) | |
 | name | VARCHAR(100) | NOT NULL |
-| module_id | BIGINT | 可空 |
 | status | TINYINT | 1 启用 / 0 停用 |
 | source_type | VARCHAR(20) | api / static / expression |
 | url | VARCHAR(500) | 仅 sourceType=api |
@@ -318,7 +322,6 @@
 | id | BIGINT | PK |
 | code | VARCHAR(50) | |
 | name | VARCHAR(100) | NOT NULL |
-| module_id | BIGINT | |
 | value_type | VARCHAR(20) | string/number/boolean/object/array |
 | value | JSON | 变量默认值 |
 | description | VARCHAR(255) | |
@@ -364,13 +367,20 @@
 | 列 | 类型 | 说明 |
 | --- | --- | --- |
 | id | BIGINT | PK |
-| dict_type | VARCHAR(50) | UK(dict_type, module_id 语义) |
+| dict_type | VARCHAR(50) | |
 | dict_type_name | VARCHAR(100) | |
-| module_id | BIGINT | 可空（空=全局字典） |
 | items | JSON | `[{label, value}]` |
 | remark | VARCHAR(255) | |
 | deleted | TINYINT | DEFAULT 0（逻辑删除） |
 | created_at / updated_at | DATETIME | |
+
+**模块关联表（N:M，物理删除）** — `pg_module_variable` / `pg_module_data_source` / `pg_module_dict`
+
+| 列 | 类型 | 说明 |
+| --- | --- | --- |
+| module_id | BIGINT | 复合主键之一 |
+| variable_id / data_source_id / dict_id | BIGINT | 复合主键之一，分别指向对应资源 |
+| — | — | 复合主键 `(module_id, 资源_id)`；资源 id 单列普通索引 |
 
 **pg_style_set（样式集）** — 对齐 `StyleSet`
 
@@ -401,6 +411,7 @@
   variables: [ ... ],    // 页面变量
   elements: [ ... ],     // 组件树
   elementsMap: { ... },  // 组件扁平 map
+  dicts: { ... },        // 页面字典（结构由前端定义，后端原样存取）
   version: Number,       // 当前编辑版本
   updatedAt: Date
 }
@@ -440,6 +451,49 @@
 }
 ```
 
+**free-ai（独立库 `free_ai`）**
+
+`ai_conversations` — 会话：
+
+```js
+{
+  _id: String,           // ObjectId hex 字符串
+  userId: String,
+  title: String,         // 首条消息前 30 字，可改名
+  scene: String,         // page_generate / page_modify
+  pageId: String,
+  lastMessagePreview: String,
+  messageCount: Number,
+  promptTokens: Number, completionTokens: Number, totalTokens: Number,
+  deleted: Number,       // 0/1，软删；消息保留
+  deletedAt: Date,
+  createdAt: Date, updatedAt: Date, lastMessageAt: Date
+}
+```
+
+`ai_messages` — 消息：
+
+```js
+{
+  _id: String,
+  conversationId: String, userId: String,
+  role: String,          // user / assistant
+  scene: String,
+  content: String,       // user 原文；assistant 模型输出（页面场景是 JSON 文本）
+  explanation: String,   // assistant 对修改的说明
+  status: String,        // final / failed / cancelled
+  model: String, upstreamModel: String, promptVersion: String, finishReason: String,
+  promptTokens: Number, completionTokens: Number, totalTokens: Number,
+  usageEstimated: Boolean,
+  schemaHash: String, resultSchemaBytes: Number, resultType: String, // full / raw
+  truncated: Boolean, reasoningChars: Number,
+  errorCode: Number, errorMessage: String,
+  createdAt: Date, completedAt: Date
+}
+```
+
+> free-ai 不保存输入 PageSchema，只保存 pageId 与输出；输入 schema 的完整内容在请求里，避免重复存大 JSON。`reasoning_content` 不落库，只记字符数；需要回放时再单独加集合/开关。索引由 `AiMongoIndexInitializer` 显式创建：会话 `{userId,deleted,lastMessageAt}`、`{userId,pageId,lastMessageAt}`，消息 `{conversationId,createdAt}`。
+
 > **存取边界约定**：pg_page（MySQL）存**元数据与状态**（name/status/version/author），便于按名称/状态分页查询、列表展示；**完整可编辑 schema 只进 Mongo**。编辑器「打开页面」= MySQL 取元数据 + Mongo 取 schema 组装返回；「保存」= 更新 Mongo schema + 更新 MySQL updatedAt。
 
 ### 3.4 Redis Key 设计
@@ -455,6 +509,9 @@
 | `sys:dict:{dictType}` | String(JSON) | 字典项数组 | 1h | 字典缓存 |
 | `page:schema:published:{pageId}` | String(JSON) | 发布版 Schema | 发布变更删 | 渲染器热读 |
 | `page:meta:{pageId}` | String(JSON) | PageMeta | 10min | 可选 |
+| `ai:quota:req:{userId}:{yyyyMMdd}` | String(整数) | 当日请求数 | 次日 +2h | 每次流开始 `INCR`，Lua 原子检查 |
+| `ai:quota:tok:{userId}:{yyyyMMdd}` | String(整数) | 当日 token 数（含 reasoning） | 次日 +2h | 流结束时 `INCRBY`，优先用上游 usage |
+| `ai:lock:stream:{userId}` | String(UUID) | 流锁 token | 300s | 单用户单并发流；compare-and-delete 释放，避免过期后误删新锁 |
 | `sys:settings` | String(JSON) | SystemSettings | 修改删 | 单行设置缓存 |
 
 ---
@@ -472,7 +529,7 @@
 
 **主线二 · 页面域 module 聚合（free-page 库内）**
 
-- `pg_module` 为模块级聚合根：`pg_page` / `pg_data_source` / `pg_variable` / `pg_component` / `pg_dict` 均挂 `module_id`（可空=全局/未归属）；`pg_module.style_set_ids`（JSON 数组）内嵌引用 `pg_style_set`。
+- `pg_module` 为模块级聚合根：`pg_page` / `pg_component` 挂 `module_id`（多对一，可空=全局/未归属）；`pg_data_source` / `pg_variable` / `pg_dict` 通过 `pg_module_data_source` / `pg_module_variable` / `pg_module_dict` 与模块多对多（关联表物理删除）；`pg_module.style_set_ids`（JSON 数组）内嵌引用 `pg_style_set`。
 - `pg_page_version.page_id` 1:N 关联 `pg_page`。
 - `pg_template` / `pg_component_config` / `pg_style_set` 为独立主数据，被页面 schema 经 type/code 字符串引用（非外键）。
 
@@ -501,10 +558,10 @@ erDiagram
     SYS_USER ||..o{ SYS_LOG : "operator(弱)"
     SYS_USER ||..o{ PG_PAGE : "author(弱)"
     PG_MODULE ||--o{ PG_PAGE : module_id
-    PG_MODULE ||--o{ PG_DATA_SOURCE : module_id
-    PG_MODULE ||--o{ PG_VARIABLE : module_id
+    PG_MODULE }o--o{ PG_DATA_SOURCE : "pg_module_data_source"
+    PG_MODULE }o--o{ PG_VARIABLE : "pg_module_variable"
     PG_MODULE ||--o{ PG_COMPONENT : module_id
-    PG_MODULE ||--o{ PG_DICT : "module_id(空=全局)"
+    PG_MODULE }o--o{ PG_DICT : "pg_module_dict"
     PG_MODULE }o--o{ PG_STYLE_SET : "style_set_ids(JSON)"
     PG_PAGE ||--o{ PG_PAGE_VERSION : page_id
     PG_PAGE ||--|| PAGE_SCHEMAS : "pageId 1:1"
@@ -543,6 +600,7 @@ erDiagram
   | 15 | `/api/dicts/**` | free-page |
   | 16 | `/api/styleSets/**` | free-page |
   | 17 | `/api/demo` | free-page（白名单，免鉴权） |
+  | 18 | `/api/ai/**` | free-ai（必须过 JWT，路由级超时放宽到 240s） |
 
   > ⚠️ 切勿写成 `/api/system/** → free-system` + `/api/** → free-page` 的兜底式路由——`/api/users`、`/api/roles` 等并不在 `/api/system/**` 下，会被错误兜底到 free-page。必须按上表逐路径显式声明，且精确路径排在兜底之前。
 - **统一响应**：`ApiResponse<T> = { code: number, data: T | null, message: string }`。`code=0` 成功；非 0 失败（业务码见 4.9）。
@@ -622,6 +680,7 @@ erDiagram
 | POST `/api/pages/list`                | 列表          | body: `page?, pageSize?, keyword?, status?, deleted?`；返回 `{ list: PageMeta[], total }`；按 updatedAt 倒序 |
 | POST `/api/pages`               | 新建          | `{ name, description?, author }`；建 meta（draft, version=1）+ 空 schema → PageMeta                           |
 | GET `/api/pages/detail`       | 打开页面（取工作副本） | params: `id`；直接返回 **PageSchema**（含 elements/elementsMap/config/apis/events…）                                          |
+| GET `/api/pages/bootstrap`    | 编辑器启动聚合 | params: `id`；返回 `{ page, module, styleSets, componentConfigs, settings }`。`page` 与 `/detail` 完全一致；page 取不到则整体失败，其余子资源失败分别降级为 `null/[]/[]/null` |
 | POST `/api/pages/update`      | 保存工作副本      | body `{ id, schema: PageSchema, operator? }`；同步 meta.name=pageName、updatedAt → PageMeta；**不记版本**             |
 | POST `/api/pages/delete`   | 删除（软删）      | 置 deleted=1；body `{ id, force?: boolean }`；`force=true` 运维物理删除（禁连带 schema/版本清理，谨慎）→ null                                                  |
 | POST `/api/pages/publish`  | 发布          | body `{ id }`；状态→published、version+1、写版本快照、清 Redis → PageMeta                                                          |
@@ -634,6 +693,8 @@ erDiagram
 | POST `/api/pages/versions`  | 版本列表 | body: `{ id, page?, pageSize? }` | PageVersionRecord[]                                                                                      |
 
 > **GET 详情返回 PageSchema 直接作为工作副本**：Mongo `page_schemas` 存当前工作副本；MySQL pg_page 存 meta。GET 详情 = 取 Mongo 文档返回（即 mock 的 page_schemas 语义）；POST 保存 = 覆写 Mongo 文档 + 更新 pg_page 的 name/updatedAt。发布 = 复制工作副本到 `page_schema_versions` 并 version+1。
+>
+> **bootstrap 聚合**：`page` 直接复用 `/detail` 的扁平原样，不再包一层 `schema`；`module` 按 `page.moduleId` 查询；`styleSets` 按 `module.styleSetIds` 的顺序批量取回（不去重、不排序、跳过不存在项）；`componentConfigs` 全量返回；`settings` 由 free-page 内部调用 free-system `GET /api/system`，任何子资源异常只降级对应字段，不让整个接口失败。
 
 ### 4.8 其它页面域资源（free-page）
 
@@ -643,19 +704,36 @@ erDiagram
 
 **模块 /api/modules**：列表(`POST /list`)、新建(`POST`，`ModuleCreateDTO`)、详情(`GET /detail`，params 含 id)、更新(`POST /update`，`ModuleUpdateDTO`)、删除(`POST /delete`，`IdDTO`)。字段含 `envs/styleSetIds/defaultDictScopes`。
 
-**数据源 /api/dataSources**：列表(`POST /list`，`GenericListDTO`)、新建(`POST`，`DataSourceCreateDTO` 含 code/name/moduleId/sourceType/url/method/headers/params/body/result/mockData/interceptors)、详情(`GET /detail`，params 含 id)、更新(`POST /update`，`DataSourceUpdateDTO`)、删除(`POST /delete`，`IdDTO`)。
+**数据源 /api/dataSources**：列表(`POST /list`，`GenericListDTO` 含 page/pageSize/keyword/moduleId/moduleIds)、新建(`POST`，`DataSourceCreateDTO` 含 code/name/moduleIds/sourceType/url/method/headers/params/body/result/mockData/interceptors)、详情(`GET /detail`，params 含 id)、更新(`POST /update`，`DataSourceUpdateDTO`)、删除(`POST /delete`，`IdDTO`)。
 
-**变量 /api/variables**：列表(`POST /list`，`GenericListDTO`)、新建(`POST`，`VariableCreateDTO` 含 code/name/moduleId/valueType/value/description/status)、详情(`GET /detail`，params 含 id)、更新(`POST /update`，`VariableUpdateDTO`)、删除(`POST /delete`，`IdDTO`)。
+**变量 /api/variables**：列表(`POST /list`，`GenericListDTO` 含 page/pageSize/keyword/moduleId/moduleIds)、新建(`POST`，`VariableCreateDTO` 含 code/name/moduleIds/valueType/value/description/status)、详情(`GET /detail`，params 含 id)、更新(`POST /update`，`VariableUpdateDTO`)、删除(`POST /delete`，`IdDTO`)。
 
-**组件资产 /api/components**：列表(`POST /list`，`GenericListDTO`)、新建(`POST`，`ComponentCreateDTO` 含 code/name/moduleId/content/description/status/visibility/version/author)、详情(`GET /detail`，params 含 id)、更新(`POST /update`，`ComponentUpdateDTO`)、删除(`POST /delete`，`IdDTO`)。content 大 JSON 存 Mongo。
+**组件资产 /api/components**：列表(`POST /list`，`ComponentListDTO` 含 page/pageSize/keyword/moduleId/status/includeContent)、新建(`POST`，`ComponentCreateDTO` 含 code/name/moduleId/content/description/status/visibility/version/author)、详情(`GET /detail`，params 含 id)、更新(`POST /update`，`ComponentUpdateDTO`)、删除(`POST /delete`，`IdDTO`)。content 大 JSON 存 Mongo。
+列表 `status` 接受 `draft`/`published`/`offline`/`deprecated` 或 `0`–`3`（映射 0 草稿/1 已发布/2 已下线/3 已废弃，其它值 1001）；`includeContent=1` 时才从 Mongo 批量补 `content`，详情始终返回。
 
 **组件配置 /api/component-configs**：列表(`POST /list`)、更新(`POST /update`，body 含 id)。存系统组件注册表项（type/source/name/groupName/sort/disabled/childTypes）。
 
-**字典 /api/dicts**：列表(`POST /list`，`GenericListDTO`)、新建(`POST`，`DictCreateDTO` 含 dictType/dictTypeName/moduleId/items/remark)、详情(`GET /detail`，params 含 id)、更新(`POST /update`，`DictUpdateDTO`)、删除(`POST /delete`，`IdDTO`)。
+**字典 /api/dicts**：列表(`POST /list`，`DictListDTO` 含 page/pageSize/keyword/moduleId/moduleIds/dictType/code)、新建(`POST`，`DictCreateDTO` 含 dictType/dictTypeName/moduleIds/items/remark)、详情(`GET /detail`，params 含 id)、更新(`POST /update`，`DictUpdateDTO`)、删除(`POST /delete`，`IdDTO`)。
+列表 `dictType` 精确匹配；`code` 为同义别名，二者都传时以 `dictType` 为准。
 
 **样式集 /api/styleSets**：列表(`POST /list`)、新建(`POST`，`StyleSetCreateDTO` 含 code/name/description/status/tokens)、详情(`POST /detail`，`IdDTO`)、更新(`POST /update`，`StyleSetUpdateDTO`)、删除(`POST /delete`，`IdDTO`)。
 
 **演示 /api/demo**：`GET` → 完整 PageSchema（编辑器默认 mock 页）。
+
+### 4.8.1 AI（free-ai）
+
+所有接口从网关注入的 `X-User-Id` 取用户，禁止信任请求体里的 userId；会话只能被所属用户读写。
+
+| 方法/路径 | 说明 |
+| --- | --- |
+| `GET /api/ai/config` | 探测是否启用、可用模型、12 个场景、流参数、限额；不返回密钥 |
+| `POST /api/ai/chat/stream` | SSE；请求体 `{conversationId?, scene, message, pageId?, context}`。页面场景要求 `context.pageSchema`，10 个结构化场景不要求 |
+| `POST /api/ai/conversations/list` | 当前用户会话分页 `{page,pageSize,scene?,pageId?}` → `PageResult<ConversationVO>` |
+| `GET /api/ai/conversations/detail?id=` | 会话 + 最近 200 条消息（`hasMore`） |
+| `POST /api/ai/conversations/rename` | `{id,title}`，标题最长 100 字 |
+| `POST /api/ai/conversations/delete` | `{id}`，软删会话 |
+
+SSE 事件：`meta` →（`reasoning` / `delta`）* → `ping`（每 15s）→ `done` 或 `error`。流开始前的校验/归属/配额/未配置错误返回普通 JSON `R`；发出 `meta` 后的上游错误与**总超时**用 SSE `error`（超时 `retryable=true`），不再发 `done`。`done.result` 为 `{type:"full", schema, explanation, warnings, parseOk, validated:false}`：页面场景 `schema` 是 PageSchema，结构化场景是场景对象（`mock_generate` 可为数组）。**后端不校验业务结构，前端应用前必须校验**。细节见 `docs/AI大模型服务设计文档.md`。
 
 ### 4.9 统一响应/业务码
 
@@ -796,12 +874,25 @@ free-server/                    # 后端仓库（建议独立）
 ├── free-page/                  # 页面域服务
 │   ├── free-page-api/          # 可选
 │   └── src/main/java/com/free/page/
+├── free-ai/                    # AI 服务（12 个场景，SSE，Mongo 会话）
+│   └── src/main/java/com/free/ai/
+│       ├── controller/         # /api/ai/config、/chat/stream、/conversations/*
+│       ├── client/             # OpenAI 兼容 WebClient（不引 Spring AI）
+│       ├── scene/              # 页面场景 + 结构化场景注册（12 个）
+│       ├── prompt/             # prompt 加载 + 历史窗口
+│       ├── service/            # SSE 生命周期、配额、会话、结果解析
+│       ├── repository/         # Mongo Repository
+│       ├── model/              # document / dto / vo
+│       └── config/             # AiProperties / WebClient / 索引初始化
 ├── free-gateway/               # 网关
 │   └── src/main/java/com/free/gateway/
 └── sql/                        # 初始化脚本（DDL + 种子数据，幂等）
     ├── V1__init_system.sql
     └── V1__init_page.sql
 ```
+
+free-ai **没有 MySQL/MyBatis**，也不建 SQL：会话与消息只进 Mongo 的 `free_ai` 库，配额与流锁在 Redis。
+它不直接读写页面数据——当前 PageSchema 由前端随请求上传，AI 返回的候选 schema 由前端校验后走 free-page 保存。
 
 **每服务包分层**（以 free-page 为例）：
 
@@ -831,7 +922,8 @@ docker-compose.yml
 ├── nacos     (8848)   # 注册中心+配置中心
 ├── free-gateway (8080)  # 应用服务（依赖基础设施健康检查通过后启动）
 ├── free-system   (8081)
-└── free-page     (8082)
+├── free-page     (8082)
+└── free-ai       (8083)  # 业务服务一律 expose，不发布端口
 ```
 
 启动方式：
@@ -863,7 +955,9 @@ docker compose up -d --build
 - 每服务以 Compose `service` 形式部署，网关通过宿主机端口或前置 Nginx 反向代理暴露 `api.free.example.com`。
 - **配置外置**：DB/Redis/Mongo 连接串、JWT 密钥、环境标识全部走 Nacos 配置中心或 `.env` / Compose 环境变量，不进镜像。通过 `NACOS_NAMESPACE` 环境变量区分 dev/stg/prd 命名空间。
 - **可观测**：日志走 filebeat → ELK/Loki（JSON 格式）；可选接入 Spring Boot Actuator + Micrometer → Prometheus + Grafana。
-- **扩缩容**：free-page（编辑器/渲染器核心）无状态，可多副本；free-system 同理。有状态组件仅 DB/缓存。后续规模增长再演进到 K8s。
+- **扩缩容**：free-page（编辑器/渲染器核心）无状态，可多副本；free-system 同理。有状态组件仅 DB/缓存。后续规模增长再演进到 K8s。free-ai 也可多副本，但配额/流锁在 Redis，跨副本有效；其上游模型网关需自行承担并发与配额。
+- **SSE 链路**：free-ai 的 `/api/ai/chat/stream` 是长连接（默认 180s，最长 300s）。前置 Nginx / SLB 必须关闭响应缓冲并放大读超时（`proxy_buffering off`、`proxy_read_timeout 300s`、`X-Accel-Buffering: no`），否则前端会收到一次性整包而不是逐 token。网关侧只有 `/api/ai/**` 路由把 `response-timeout` 放宽到 240s，业务服务请求超时 60s；不要把全局超时改短。
+- **密钥与数据合规**：`DEEPSEEK_API_KEY` 只通过环境变量/Nacos 注入，不写入镜像、仓库与日志；页面内容会发送到内网 LLM 网关，需确认数据合规要求（详见 `docs/AI大模型服务设计文档.md`）。
 
 ---
 
@@ -878,6 +972,7 @@ docker compose up -d --build
 | **M5 打磨**                | 审计切面全量、权限点收口、接口文档 Knife4j、种子数据幂等                            | 全接口对齐 mock、可演示            | ✅ |
 | **M6 部署**                | Docker Compose 生产部署 + 可观测 + 日志配置                     | 生产可用                      | ✅ |
 | **M7 令牌续期（F-3）** | access token 缩短至 15min + refresh token（旋转/宽限/复用检测）+ 用户级登出广播 + 网关白名单两处 | 过期不再掉线、登出跨端生效；见 `docs/F3刷新令牌实施方案.md` | 🚧 前端与 mock 已落地，待后端实现 |
+| **M8 AI 服务（free-ai）** | 页面生成/修改 + 10 个结构化场景（SSE）+ 会话持久化（Mongo）+ 日配额/单用户单流锁 + 网关路由 | 直连与网关均能流式生成 PageSchema / 场景 JSON；断连/配额/截断/超时行为符合文档 | ✅ 见 `docs/AI大模型服务设计文档.md` |
 
 ---
 

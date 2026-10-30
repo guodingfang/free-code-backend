@@ -1,0 +1,6241 @@
+{
+  "openapi": "3.0.3",
+  "info": {
+    "title": "Free-Code 低代码平台 API",
+    "version": "1.0.0",
+    "description": "本文档由各服务的 SpringDoc/Knife4j 注解自动导出合并而成，与代码同源。\n\n**统一入口**：所有请求经网关 `http://localhost:8080`，路径已含 `/api` 前缀。\n\n**鉴权**：除标注为公开的接口外，均需在请求头携带 `Authorization: Bearer <accessToken>`。\naccessToken 有效期较短（见登录接口返回的 `expiresIn`），过期后用 refreshToken 换取新的。\n\n**SSE**：`POST /api/ai/chat/stream` 成功时返回 `text/event-stream`，事件协议见 `docs/AI大模型服务设计文档.md`；流开始前的错误仍是普通 JSON `R`。"
+  },
+  "servers": [
+    {
+      "url": "http://localhost:8080",
+      "description": "网关统一入口（推荐）"
+    }
+  ],
+  "tags": [
+    {
+      "name": "菜单管理",
+      "description": "菜单/权限点的增删改查"
+    },
+    {
+      "name": "认证管理",
+      "description": "登录/登出/刷新令牌/票据兑换/当前用户信息"
+    },
+    {
+      "name": "看板统计",
+      "description": "首页统计数据和访问趋势"
+    },
+    {
+      "name": "角色管理",
+      "description": "角色的增删改查"
+    },
+    {
+      "name": "操作日志",
+      "description": "审计日志查询"
+    },
+    {
+      "name": "系统设置",
+      "description": "站点名称、主题、语言等全局配置"
+    },
+    {
+      "name": "用户管理",
+      "description": "用户的增删改查、重置密码"
+    },
+    {
+      "name": "模块管理",
+      "description": "页面模块的增删改查，用于组织页面和资源"
+    },
+    {
+      "name": "变量管理",
+      "description": "全局变量配置，支持多种值类型"
+    },
+    {
+      "name": "组件配置",
+      "description": "系统组件注册表项，控制组件在编辑器中的可用性"
+    },
+    {
+      "name": "数据源管理",
+      "description": "API 数据源配置，定义接口请求方式和响应映射"
+    },
+    {
+      "name": "模板管理",
+      "description": "页面模板的创建、编辑、删除，以及从模板创建页面"
+    },
+    {
+      "name": "组件资产管理",
+      "description": "自定义组件注册和配置，content 大 JSON 存 MongoDB"
+    },
+    {
+      "name": "页面管理",
+      "description": "页面的创建、编辑、发布、下线、回滚、复制等全生命周期管理"
+    },
+    {
+      "name": "字典管理",
+      "description": "数据字典配置，用于下拉选项等场景"
+    },
+    {
+      "name": "样式集管理",
+      "description": "设计 Token 样式集，用于主题和样式复用"
+    },
+    {
+      "name": "AI 助手",
+      "description": "编辑器页面生成/修改，SSE 流式返回"
+    },
+    {
+      "name": "AI 会话",
+      "description": "AI 会话历史的分页、详情、改名与删除"
+    }
+  ],
+  "paths": {
+    "/api/users": {
+      "post": {
+        "tags": [
+          "用户管理"
+        ],
+        "summary": "新建用户",
+        "description": "创建新用户并关联角色",
+        "operationId": "create",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UserCreateDTO"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "*/*": {
+                "schema": {
+                  "$ref": "#/components/schemas/RUserVO"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/users/update": {
+      "post": {
+        "tags": [
+          "用户管理"
+        ],
+        "summary": "更新用户",
+        "description": "更新用户信息和角色关联",
+        "operationId": "update",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UserUpdateDTO"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "*/*": {
+                "schema": {
+                  "$ref": "#/components/schemas/RUserVO"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/users/reset-password": {
+      "post": {
+        "tags": [
+          "用户管理"
+        ],
+        "summary": "重置密码",
+        "description": "管理员重置指定用户的密码",
+        "operationId": "resetPassword",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ResetPwdDTO"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "*/*": {
+                "schema": {
+                  "$ref": "#/components/schemas/RVoid"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/users/list": {
+      "post": {
+        "tags": [
+          "用户管理"
+        ],
+        "summary": "用户列表",
+        "description": "分页查询用户列表，支持按关键词/状态/角色筛选",
+        "operationId": "list",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UserListDTO"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "*/*": {
+                "schema": {
+                  "$ref": "#/components/schemas/RPageResultUserVO"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/users/delete": {
+      "post": {
+        "tags": [
+          "用户管理"
+        ],
+        "summary": "删除用户",
+        "description": "逻辑删除用户",
+        "operationId": "delete",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/IdDTO"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "*/*": {
+                "schema": {
+                  "$ref": "#/components/schemas/RVoid"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/system": {
+      "get": {
+        "tags": [
+          "系统设置"
+        ],
+        "summary": "读取系统设置",
+        "description": "获取当前系统设置信息",
+        "operationId": "getSettings",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "*/*": {
+                "schema": {
+                  "$ref": "#/components/schemas/RSysSettings"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "系统设置"
+        ],
+        "summary": "保存系统设置",
+        "description": "更新系统设置",
+        "operationId": "saveSettings",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SysSettings"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "*/*": {
+                "schema": {
+                  "$ref": "#/components/schemas/RSysSettings"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/roles": {
+      "post": {
+        "tags": [
+          "角色管理"
+        ],
+        "summary": "新建角色",
+        "description": "创建新角色并关联菜单权限",
+        "operationId": "create_1",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RoleCreateDTO"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "*/*": {
+                "schema": {
+                  "$ref": "#/components/schemas/RRoleVO"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/roles/update": {
+      "post": {
+        "tags": [
+          "角色管理"
+        ],
+        "summary": "更新角色",
+        "description": "更新角色信息和菜单关联",
+        "operationId": "update_1",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RoleUpdateDTO"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "*/*": {
+                "schema": {
+                  "$ref": "#/components/schemas/RRoleVO"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/roles/list": {
+      "post": {
+        "tags": [
+          "角色管理"
+        ],
+        "summary": "角色列表",
+        "description": "查询角色列表，支持关键词搜索",
+        "operationId": "list_1",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RoleListDTO"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "*/*": {
+                "schema": {
+                  "$ref": "#/components/schemas/RListRoleVO"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/roles/delete": {
+      "post": {
+        "tags": [
+          "角色管理"
+        ],
+        "summary": "删除角色",
+        "description": "逻辑删除角色，被用户引用时拒绝删除",
+        "operationId": "delete_1",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/IdDTO"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "*/*": {
+                "schema": {
+                  "$ref": "#/components/schemas/RVoid"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/menus": {
+      "post": {
+        "tags": [
+          "菜单管理"
+        ],
+        "summary": "新建菜单",
+        "description": "创建菜单或权限点",
+        "operationId": "create_2",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MenuCreateDTO"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "*/*": {
+                "schema": {
+                  "$ref": "#/components/schemas/RMenuVO"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/menus/update": {
+      "post": {
+        "tags": [
+          "菜单管理"
+        ],
+        "summary": "更新菜单",
+        "description": "更新菜单信息",
+        "operationId": "update_2",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MenuUpdateDTO"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "*/*": {
+                "schema": {
+                  "$ref": "#/components/schemas/RMenuVO"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/menus/list": {
+      "post": {
+        "tags": [
+          "菜单管理"
+        ],
+        "summary": "菜单列表",
+        "description": "查询菜单树，支持按角色筛选",
+        "operationId": "list_2",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MenuListDTO"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "*/*": {
+                "schema": {
+                  "$ref": "#/components/schemas/RListMenuVO"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/menus/delete": {
+      "post": {
+        "tags": [
+          "菜单管理"
+        ],
+        "summary": "删除菜单",
+        "description": "逻辑删除菜单",
+        "operationId": "delete_2",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/IdDTO"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "*/*": {
+                "schema": {
+                  "$ref": "#/components/schemas/RVoid"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/logs/list": {
+      "post": {
+        "tags": [
+          "操作日志"
+        ],
+        "summary": "日志列表",
+        "description": "分页查询操作日志，支持按关键词和操作类型筛选",
+        "operationId": "list_3",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LogListDTO"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "*/*": {
+                "schema": {
+                  "$ref": "#/components/schemas/RPageResultLogVO"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/dashboard/visit": {
+      "post": {
+        "tags": [
+          "看板统计"
+        ],
+        "summary": "上报访问",
+        "description": "记录一次页面访问，用于统计",
+        "operationId": "visit",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "*/*": {
+                "schema": {
+                  "$ref": "#/components/schemas/RVoid"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/auth/ticket": {
+      "post": {
+        "tags": [
+          "认证管理"
+        ],
+        "summary": "签发一次性票据",
+        "description": "为跨应用登录态签发一次性票据（60s有效）",
+        "operationId": "ticket",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TicketDTO"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "*/*": {
+                "schema": {
+                  "$ref": "#/components/schemas/RTicketVO"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/auth/refresh": {
+      "post": {
+        "tags": [
+          "认证管理"
+        ],
+        "summary": "刷新令牌",
+        "description": "用 refreshToken 换取新的 token + refreshToken（旋转）",
+        "operationId": "refresh",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RefreshTokenDTO"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "*/*": {
+                "schema": {
+                  "$ref": "#/components/schemas/RRefreshVO"
+                }
+              }
+            }
+          }
+        },
+        "security": []
+      }
+    },
+    "/api/auth/logout": {
+      "post": {
+        "tags": [
+          "认证管理"
+        ],
+        "summary": "用户登出",
+        "description": "将当前 token 加入黑名单，提升 epoch 使所有 refreshToken 失效",
+        "operationId": "logout",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RefreshTokenDTO"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "*/*": {
+                "schema": {
+                  "$ref": "#/components/schemas/RVoid"
+                }
+              }
+            }
+          }
+        },
+        "security": []
+      }
+    },
+    "/api/auth/login": {
+      "post": {
+        "tags": [
+          "认证管理"
+        ],
+        "summary": "用户登录",
+        "description": "校验用户名密码，返回 JWT token + refreshToken",
+        "operationId": "login",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LoginDTO"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "*/*": {
+                "schema": {
+                  "$ref": "#/components/schemas/RLoginVO"
+                }
+              }
+            }
+          }
+        },
+        "security": []
+      }
+    },
+    "/api/auth/exchange": {
+      "post": {
+        "tags": [
+          "认证管理"
+        ],
+        "summary": "票据兑换 token",
+        "description": "用一次性票据兑换 JWT token + refreshToken（白名单免鉴权）",
+        "operationId": "exchange",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ExchangeDTO"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "*/*": {
+                "schema": {
+                  "$ref": "#/components/schemas/RLoginVO"
+                }
+              }
+            }
+          }
+        },
+        "security": []
+      }
+    },
+    "/api/users/detail": {
+      "get": {
+        "tags": [
+          "用户管理"
+        ],
+        "summary": "用户详情",
+        "description": "根据 ID 查询用户详情",
+        "operationId": "detail",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "*/*": {
+                "schema": {
+                  "$ref": "#/components/schemas/RUserVO"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/roles/detail": {
+      "get": {
+        "tags": [
+          "角色管理"
+        ],
+        "summary": "角色详情",
+        "description": "根据 ID 查询角色详情",
+        "operationId": "detail_1",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "*/*": {
+                "schema": {
+                  "$ref": "#/components/schemas/RRoleVO"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/menus/detail": {
+      "get": {
+        "tags": [
+          "菜单管理"
+        ],
+        "summary": "菜单详情",
+        "description": "根据 ID 查询菜单详情",
+        "operationId": "detail_2",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "*/*": {
+                "schema": {
+                  "$ref": "#/components/schemas/RMenuVO"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/dashboard/trend": {
+      "get": {
+        "tags": [
+          "看板统计"
+        ],
+        "summary": "访问趋势",
+        "description": "获取指定天数内的每日访问量趋势",
+        "operationId": "trend",
+        "parameters": [
+          {
+            "name": "days",
+            "in": "query",
+            "description": "查询天数，默认30",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int32",
+              "default": 30
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "*/*": {
+                "schema": {
+                  "$ref": "#/components/schemas/RListVisitTrendVO"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/dashboard/stats": {
+      "get": {
+        "tags": [
+          "看板统计"
+        ],
+        "summary": "看板统计",
+        "description": "获取页面数、用户数、今日访问等汇总数据",
+        "operationId": "stats",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "*/*": {
+                "schema": {
+                  "$ref": "#/components/schemas/RDashboardStatsVO"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/auth/user": {
+      "get": {
+        "tags": [
+          "认证管理"
+        ],
+        "summary": "获取当前用户信息",
+        "description": "返回当前登录用户的个人信息和权限码列表",
+        "operationId": "user",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "*/*": {
+                "schema": {
+                  "$ref": "#/components/schemas/RMeVO"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/variables": {
+      "post": {
+        "tags": [
+          "变量管理"
+        ],
+        "summary": "新建变量",
+        "description": "创建新变量",
+        "operationId": "create",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/VariableCreateDTO"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "*/*": {
+                "schema": {
+                  "$ref": "#/components/schemas/RVariableVO"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/variables/update": {
+      "post": {
+        "tags": [
+          "变量管理"
+        ],
+        "summary": "更新变量",
+        "description": "更新变量配置",
+        "operationId": "update",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/VariableUpdateDTO"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "*/*": {
+                "schema": {
+                  "$ref": "#/components/schemas/RVariableVO"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/variables/list": {
+      "post": {
+        "tags": [
+          "变量管理"
+        ],
+        "summary": "变量列表",
+        "description": "分页查询变量，支持按模块筛选",
+        "operationId": "list",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/GenericListDTO"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "*/*": {
+                "schema": {
+                  "$ref": "#/components/schemas/RPageResultVariableVO"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/variables/delete": {
+      "post": {
+        "tags": [
+          "变量管理"
+        ],
+        "summary": "删除变量",
+        "description": "逻辑删除变量",
+        "operationId": "delete",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/IdDTO"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "*/*": {
+                "schema": {
+                  "$ref": "#/components/schemas/RVoid"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/templates": {
+      "post": {
+        "tags": [
+          "模板管理"
+        ],
+        "summary": "新建模板",
+        "description": "创建新模板，可携带 schema",
+        "operationId": "create_1",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TemplateCreateDTO"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "*/*": {
+                "schema": {
+                  "$ref": "#/components/schemas/RTemplateVO"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/templates/update": {
+      "post": {
+        "tags": [
+          "模板管理"
+        ],
+        "summary": "更新模板",
+        "description": "更新模板信息和 schema",
+        "operationId": "update_1",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TemplateUpdateDTO"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "*/*": {
+                "schema": {
+                  "$ref": "#/components/schemas/RTemplateVO"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/templates/list": {
+      "post": {
+        "tags": [
+          "模板管理"
+        ],
+        "summary": "模板列表",
+        "description": "分页查询模板列表",
+        "operationId": "list_1",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/GenericListDTO"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "*/*": {
+                "schema": {
+                  "$ref": "#/components/schemas/RPageResultTemplateVO"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/templates/delete": {
+      "post": {
+        "tags": [
+          "模板管理"
+        ],
+        "summary": "删除模板",
+        "description": "逻辑删除模板",
+        "operationId": "delete_1",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/IdDTO"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "*/*": {
+                "schema": {
+                  "$ref": "#/components/schemas/RVoid"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/templates/create-page": {
+      "post": {
+        "tags": [
+          "模板管理"
+        ],
+        "summary": "从模板创建页面",
+        "description": "基于模板 schema 创建新页面",
+        "operationId": "createPage",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TemplateCreatePageDTO"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "*/*": {
+                "schema": {
+                  "$ref": "#/components/schemas/RPageMetaVO"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/styleSets": {
+      "post": {
+        "tags": [
+          "样式集管理"
+        ],
+        "summary": "新建样式集",
+        "description": "创建新样式集",
+        "operationId": "create_2",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/StyleSetCreateDTO"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "*/*": {
+                "schema": {
+                  "$ref": "#/components/schemas/RPgStyleSet"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/styleSets/update": {
+      "post": {
+        "tags": [
+          "样式集管理"
+        ],
+        "summary": "更新样式集",
+        "description": "更新样式集配置",
+        "operationId": "update_2",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/StyleSetUpdateDTO"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "*/*": {
+                "schema": {
+                  "$ref": "#/components/schemas/RPgStyleSet"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/styleSets/list": {
+      "post": {
+        "tags": [
+          "样式集管理"
+        ],
+        "summary": "样式集列表",
+        "description": "查询所有样式集",
+        "operationId": "list_2",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "*/*": {
+                "schema": {
+                  "$ref": "#/components/schemas/RListPgStyleSet"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/styleSets/detail": {
+      "post": {
+        "tags": [
+          "样式集管理"
+        ],
+        "summary": "样式集详情",
+        "description": "根据 ID 查询样式集详情",
+        "operationId": "getById",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/IdDTO"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "*/*": {
+                "schema": {
+                  "$ref": "#/components/schemas/RPgStyleSet"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/styleSets/delete": {
+      "post": {
+        "tags": [
+          "样式集管理"
+        ],
+        "summary": "删除样式集",
+        "description": "逻辑删除样式集",
+        "operationId": "delete_2",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/IdDTO"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "*/*": {
+                "schema": {
+                  "$ref": "#/components/schemas/RVoid"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/pages": {
+      "post": {
+        "tags": [
+          "页面管理"
+        ],
+        "summary": "新建页面",
+        "description": "创建新页面，同时初始化空 schema 文档",
+        "operationId": "create_3",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PageCreateDTO"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "*/*": {
+                "schema": {
+                  "$ref": "#/components/schemas/RPageMetaVO"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/pages/versions": {
+      "post": {
+        "tags": [
+          "页面管理"
+        ],
+        "summary": "版本列表",
+        "description": "查询页面的历史版本记录",
+        "operationId": "versions",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PageVersionsDTO"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "*/*": {
+                "schema": {
+                  "$ref": "#/components/schemas/RListPageVersionVO"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/pages/update": {
+      "post": {
+        "tags": [
+          "页面管理"
+        ],
+        "summary": "保存页面",
+        "description": "保存编辑器工作副本到 MongoDB，不产生版本快照",
+        "operationId": "saveSchema",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PageUpdateDTO"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "*/*": {
+                "schema": {
+                  "$ref": "#/components/schemas/RPageMetaVO"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/pages/template": {
+      "post": {
+        "tags": [
+          "页面管理"
+        ],
+        "summary": "存为模板",
+        "description": "将页面保存为可复用模板",
+        "operationId": "saveAsTemplate",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PageTemplateDTO"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "*/*": {
+                "schema": {
+                  "$ref": "#/components/schemas/RMapStringObject"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/pages/rollback": {
+      "post": {
+        "tags": [
+          "页面管理"
+        ],
+        "summary": "回滚版本",
+        "description": "从指定版本快照恢复 schema 到工作副本",
+        "operationId": "rollback",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PageRollbackDTO"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "*/*": {
+                "schema": {
+                  "$ref": "#/components/schemas/RMapStringObject"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/pages/restore": {
+      "post": {
+        "tags": [
+          "页面管理"
+        ],
+        "summary": "恢复页面",
+        "description": "恢复已删除的页面",
+        "operationId": "restore",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PageActionDTO"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "*/*": {
+                "schema": {
+                  "$ref": "#/components/schemas/RPageMetaVO"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/pages/publish": {
+      "post": {
+        "tags": [
+          "页面管理"
+        ],
+        "summary": "发布页面",
+        "description": "页面状态变为已发布，版本号+1，写入版本快照",
+        "operationId": "publish",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PageActionDTO"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "*/*": {
+                "schema": {
+                  "$ref": "#/components/schemas/RPageMetaVO"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/pages/offline": {
+      "post": {
+        "tags": [
+          "页面管理"
+        ],
+        "summary": "下线页面",
+        "description": "页面状态变为已下线",
+        "operationId": "offline",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PageActionDTO"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "*/*": {
+                "schema": {
+                  "$ref": "#/components/schemas/RPageMetaVO"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/pages/module": {
+      "post": {
+        "tags": [
+          "页面管理"
+        ],
+        "summary": "设置模块",
+        "description": "将页面归属到指定模块",
+        "operationId": "setModule",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PageModuleDTO"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "*/*": {
+                "schema": {
+                  "$ref": "#/components/schemas/RPageMetaVO"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/pages/list": {
+      "post": {
+        "tags": [
+          "页面管理"
+        ],
+        "summary": "页面列表",
+        "description": "分页查询页面列表，支持按名称/状态筛选",
+        "operationId": "list_3",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PageListDTO"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "*/*": {
+                "schema": {
+                  "$ref": "#/components/schemas/RPageResultPageMetaVO"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/pages/delete": {
+      "post": {
+        "tags": [
+          "页面管理"
+        ],
+        "summary": "删除页面",
+        "description": "逻辑删除页面",
+        "operationId": "delete_3",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PageActionDTO"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "*/*": {
+                "schema": {
+                  "$ref": "#/components/schemas/RVoid"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/pages/copy": {
+      "post": {
+        "tags": [
+          "页面管理"
+        ],
+        "summary": "复制页面",
+        "description": "深拷贝页面及其 schema，生成新页面",
+        "operationId": "copy",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PageCopyDTO"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "*/*": {
+                "schema": {
+                  "$ref": "#/components/schemas/RPageMetaVO"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/modules": {
+      "post": {
+        "tags": [
+          "模块管理"
+        ],
+        "summary": "新建模块",
+        "description": "创建新模块",
+        "operationId": "create_4",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ModuleCreateDTO"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "*/*": {
+                "schema": {
+                  "$ref": "#/components/schemas/RModuleVO"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/modules/update": {
+      "post": {
+        "tags": [
+          "模块管理"
+        ],
+        "summary": "更新模块",
+        "description": "更新模块信息",
+        "operationId": "update_3",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ModuleUpdateDTO"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "*/*": {
+                "schema": {
+                  "$ref": "#/components/schemas/RModuleVO"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/modules/list": {
+      "post": {
+        "tags": [
+          "模块管理"
+        ],
+        "summary": "模块列表",
+        "description": "查询所有模块",
+        "operationId": "list_4",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "*/*": {
+                "schema": {
+                  "$ref": "#/components/schemas/RListModuleVO"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/modules/delete": {
+      "post": {
+        "tags": [
+          "模块管理"
+        ],
+        "summary": "删除模块",
+        "description": "逻辑删除模块",
+        "operationId": "delete_4",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/IdDTO"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "*/*": {
+                "schema": {
+                  "$ref": "#/components/schemas/RVoid"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/dicts": {
+      "post": {
+        "tags": [
+          "字典管理"
+        ],
+        "summary": "新建字典",
+        "description": "创建新字典",
+        "operationId": "create_5",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DictCreateDTO"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "*/*": {
+                "schema": {
+                  "$ref": "#/components/schemas/RDictVO"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/dicts/update": {
+      "post": {
+        "tags": [
+          "字典管理"
+        ],
+        "summary": "更新字典",
+        "description": "更新字典配置",
+        "operationId": "update_4",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DictUpdateDTO"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "*/*": {
+                "schema": {
+                  "$ref": "#/components/schemas/RDictVO"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/dicts/list": {
+      "post": {
+        "tags": [
+          "字典管理"
+        ],
+        "summary": "字典列表",
+        "description": "分页查询字典，支持按模块筛选",
+        "operationId": "list_5",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/GenericListDTO"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "*/*": {
+                "schema": {
+                  "$ref": "#/components/schemas/RPageResultDictVO"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/dicts/delete": {
+      "post": {
+        "tags": [
+          "字典管理"
+        ],
+        "summary": "删除字典",
+        "description": "逻辑删除字典",
+        "operationId": "delete_5",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/IdDTO"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "*/*": {
+                "schema": {
+                  "$ref": "#/components/schemas/RVoid"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/dataSources": {
+      "post": {
+        "tags": [
+          "数据源管理"
+        ],
+        "summary": "新建数据源",
+        "description": "创建新数据源配置",
+        "operationId": "create_6",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DataSourceCreateDTO"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "*/*": {
+                "schema": {
+                  "$ref": "#/components/schemas/RDataSourceVO"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/dataSources/update": {
+      "post": {
+        "tags": [
+          "数据源管理"
+        ],
+        "summary": "更新数据源",
+        "description": "更新数据源配置",
+        "operationId": "update_5",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DataSourceUpdateDTO"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "*/*": {
+                "schema": {
+                  "$ref": "#/components/schemas/RDataSourceVO"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/dataSources/list": {
+      "post": {
+        "tags": [
+          "数据源管理"
+        ],
+        "summary": "数据源列表",
+        "description": "分页查询数据源，支持按模块筛选",
+        "operationId": "list_6",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/GenericListDTO"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "*/*": {
+                "schema": {
+                  "$ref": "#/components/schemas/RPageResultDataSourceVO"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/dataSources/delete": {
+      "post": {
+        "tags": [
+          "数据源管理"
+        ],
+        "summary": "删除数据源",
+        "description": "逻辑删除数据源",
+        "operationId": "delete_6",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/IdDTO"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "*/*": {
+                "schema": {
+                  "$ref": "#/components/schemas/RVoid"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/components": {
+      "post": {
+        "tags": [
+          "组件资产管理"
+        ],
+        "summary": "新建组件",
+        "description": "注册新组件资产",
+        "operationId": "create_7",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ComponentCreateDTO"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "*/*": {
+                "schema": {
+                  "$ref": "#/components/schemas/RPgComponent"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/components/update": {
+      "post": {
+        "tags": [
+          "组件资产管理"
+        ],
+        "summary": "更新组件",
+        "description": "更新组件资产配置",
+        "operationId": "update_6",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ComponentUpdateDTO"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "*/*": {
+                "schema": {
+                  "$ref": "#/components/schemas/RPgComponent"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/components/list": {
+      "post": {
+        "tags": [
+          "组件资产管理"
+        ],
+        "summary": "组件列表",
+        "description": "分页查询组件资产，支持按模块筛选",
+        "operationId": "list_7",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/GenericListDTO"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "*/*": {
+                "schema": {
+                  "$ref": "#/components/schemas/RPageResultPgComponent"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/components/delete": {
+      "post": {
+        "tags": [
+          "组件资产管理"
+        ],
+        "summary": "删除组件",
+        "description": "逻辑删除组件资产",
+        "operationId": "delete_7",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/IdDTO"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "*/*": {
+                "schema": {
+                  "$ref": "#/components/schemas/RVoid"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/component-configs/update": {
+      "post": {
+        "tags": [
+          "组件配置"
+        ],
+        "summary": "更新组件配置",
+        "description": "更新组件的排序、禁用状态等配置",
+        "operationId": "update_7",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PgComponentConfig"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "*/*": {
+                "schema": {
+                  "$ref": "#/components/schemas/RPgComponentConfig"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/component-configs/list": {
+      "post": {
+        "tags": [
+          "组件配置"
+        ],
+        "summary": "组件配置列表",
+        "description": "查询所有组件配置",
+        "operationId": "list_8",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "*/*": {
+                "schema": {
+                  "$ref": "#/components/schemas/RListPgComponentConfig"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/variables/detail": {
+      "get": {
+        "tags": [
+          "变量管理"
+        ],
+        "summary": "变量详情",
+        "description": "根据 ID 查询变量详情",
+        "operationId": "getById_1",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "*/*": {
+                "schema": {
+                  "$ref": "#/components/schemas/RVariableVO"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/templates/detail": {
+      "get": {
+        "tags": [
+          "模板管理"
+        ],
+        "summary": "模板详情",
+        "description": "根据 ID 查询模板详情，含 schema",
+        "operationId": "getById_2",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "*/*": {
+                "schema": {
+                  "$ref": "#/components/schemas/RTemplateVO"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/pages/detail": {
+      "get": {
+        "tags": [
+          "页面管理"
+        ],
+        "summary": "获取页面 Schema",
+        "description": "打开页面编辑器，返回完整的 PageSchema 工作副本",
+        "operationId": "getSchema",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "*/*": {
+                "schema": {
+                  "$ref": "#/components/schemas/RMapStringObject"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/pages/bootstrap": {
+      "get": {
+        "tags": [
+          "页面管理"
+        ],
+        "summary": "编辑器启动聚合数据",
+        "description": "一次返回页面、归属模块、样式集、组件配置和系统设置；非页面资源失败时降级，不阻塞首屏",
+        "operationId": "bootstrap",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "*/*": {
+                "schema": {
+                  "$ref": "#/components/schemas/RPageBootstrapVO"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/modules/detail": {
+      "get": {
+        "tags": [
+          "模块管理"
+        ],
+        "summary": "模块详情",
+        "description": "根据 ID 查询模块详情",
+        "operationId": "getById_3",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "*/*": {
+                "schema": {
+                  "$ref": "#/components/schemas/RModuleVO"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/dicts/detail": {
+      "get": {
+        "tags": [
+          "字典管理"
+        ],
+        "summary": "字典详情",
+        "description": "根据 ID 查询字典详情",
+        "operationId": "getById_4",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "*/*": {
+                "schema": {
+                  "$ref": "#/components/schemas/RDictVO"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/demo": {
+      "get": {
+        "tags": [
+          "demo-controller"
+        ],
+        "operationId": "demo",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "*/*": {
+                "schema": {
+                  "$ref": "#/components/schemas/RMapStringObject"
+                }
+              }
+            }
+          }
+        },
+        "security": []
+      }
+    },
+    "/api/dataSources/detail": {
+      "get": {
+        "tags": [
+          "数据源管理"
+        ],
+        "summary": "数据源详情",
+        "description": "根据 ID 查询数据源详情",
+        "operationId": "getById_5",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "*/*": {
+                "schema": {
+                  "$ref": "#/components/schemas/RDataSourceVO"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/components/detail": {
+      "get": {
+        "tags": [
+          "组件资产管理"
+        ],
+        "summary": "组件详情",
+        "description": "根据 ID 查询组件详情",
+        "operationId": "getById_6",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "*/*": {
+                "schema": {
+                  "$ref": "#/components/schemas/RPgComponent"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/ai/conversations/rename": {
+      "post": {
+        "tags": [
+          "AI 会话"
+        ],
+        "summary": "会话改名",
+        "description": "标题最长 100 字符",
+        "operationId": "rename",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RenameConversationDTO"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "*/*": {
+                "schema": {
+                  "$ref": "#/components/schemas/RVoid"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/ai/conversations/list": {
+      "post": {
+        "tags": [
+          "AI 会话"
+        ],
+        "summary": "会话列表",
+        "description": "当前登录用户的会话，按最后消息时间倒序",
+        "operationId": "list",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ConversationListDTO"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "*/*": {
+                "schema": {
+                  "$ref": "#/components/schemas/RPageResultConversationVO"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/ai/conversations/delete": {
+      "post": {
+        "tags": [
+          "AI 会话"
+        ],
+        "summary": "删除会话",
+        "description": "软删除会话，消息保留但不再可访问",
+        "operationId": "delete",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/IdStringDTO"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "*/*": {
+                "schema": {
+                  "$ref": "#/components/schemas/RVoid"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/ai/chat/stream": {
+      "post": {
+        "tags": [
+          "AI 助手"
+        ],
+        "summary": "页面生成/修改（SSE）",
+        "description": "POST 后以 text/event-stream 返回 meta/reasoning/delta/ping/done/error 事件；流开始前的错误仍是普通 JSON R",
+        "operationId": "chatStream",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ChatStreamDTO"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "*/*": {
+                "schema": {
+                  "$ref": "#/components/schemas/SseEmitter"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/ai/conversations/detail": {
+      "get": {
+        "tags": [
+          "AI 会话"
+        ],
+        "summary": "会话详情",
+        "description": "返回会话与最近 200 条消息；hasMore 表示是否还有更早消息",
+        "operationId": "detail",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "*/*": {
+                "schema": {
+                  "$ref": "#/components/schemas/RConversationDetailVO"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/ai/config": {
+      "get": {
+        "tags": [
+          "AI 助手"
+        ],
+        "summary": "AI 能力探测",
+        "description": "返回是否启用、可用模型、场景、流参数与限额；不返回密钥",
+        "operationId": "config",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "*/*": {
+                "schema": {
+                  "$ref": "#/components/schemas/RAiConfigVO"
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "securitySchemes": {
+      "bearerAuth": {
+        "type": "http",
+        "scheme": "bearer",
+        "bearerFormat": "JWT",
+        "description": "登录接口返回的 accessToken，填入时不要带 `Bearer ` 前缀（Swagger UI 会自动加）"
+      }
+    },
+    "schemas": {
+      "RVoid": {
+        "type": "object",
+        "properties": {
+          "code": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "data": {
+            "type": "object"
+          },
+          "message": {
+            "type": "string"
+          }
+        }
+      },
+      "UserCreateDTO": {
+        "required": [
+          "nickname",
+          "password",
+          "username"
+        ],
+        "type": "object",
+        "properties": {
+          "username": {
+            "type": "string",
+            "description": "用户名",
+            "example": "zhangsan"
+          },
+          "nickname": {
+            "type": "string",
+            "description": "昵称",
+            "example": "张三"
+          },
+          "password": {
+            "type": "string",
+            "description": "密码",
+            "example": "123456"
+          },
+          "roleIds": {
+            "type": "array",
+            "description": "角色ID列表",
+            "items": {
+              "type": "integer",
+              "description": "角色ID列表",
+              "format": "int64"
+            }
+          },
+          "status": {
+            "type": "integer",
+            "description": "状态：1启用 0停用",
+            "format": "int32",
+            "example": 1
+          }
+        },
+        "description": "新建用户请求"
+      },
+      "RUserVO": {
+        "type": "object",
+        "properties": {
+          "code": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "data": {
+            "$ref": "#/components/schemas/UserVO"
+          },
+          "message": {
+            "type": "string"
+          }
+        }
+      },
+      "UserVO": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "username": {
+            "type": "string"
+          },
+          "nickname": {
+            "type": "string"
+          },
+          "status": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "roleIds": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "createdAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "updatedAt": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
+      },
+      "UserUpdateDTO": {
+        "required": [
+          "id",
+          "nickname",
+          "password",
+          "username"
+        ],
+        "type": "object",
+        "properties": {
+          "username": {
+            "type": "string",
+            "description": "用户名",
+            "example": "zhangsan"
+          },
+          "nickname": {
+            "type": "string",
+            "description": "昵称",
+            "example": "张三"
+          },
+          "password": {
+            "type": "string",
+            "description": "密码",
+            "example": "123456"
+          },
+          "roleIds": {
+            "type": "array",
+            "description": "角色ID列表",
+            "items": {
+              "type": "integer",
+              "description": "角色ID列表",
+              "format": "int64"
+            }
+          },
+          "status": {
+            "type": "integer",
+            "description": "状态：1启用 0停用",
+            "format": "int32",
+            "example": 1
+          },
+          "id": {
+            "type": "integer",
+            "description": "用户ID",
+            "format": "int64"
+          }
+        },
+        "description": "更新用户请求"
+      },
+      "ResetPwdDTO": {
+        "required": [
+          "id",
+          "newPassword"
+        ],
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "integer",
+            "description": "用户ID",
+            "format": "int64"
+          },
+          "newPassword": {
+            "type": "string",
+            "description": "新密码",
+            "example": "newPass123"
+          }
+        },
+        "description": "重置密码请求"
+      },
+      "UserListDTO": {
+        "type": "object",
+        "properties": {
+          "page": {
+            "type": "integer",
+            "description": "页码",
+            "format": "int32",
+            "example": 1
+          },
+          "pageSize": {
+            "type": "integer",
+            "description": "每页条数",
+            "format": "int32",
+            "example": 10
+          },
+          "keyword": {
+            "type": "string",
+            "description": "关键词（用户名/昵称）"
+          },
+          "status": {
+            "type": "integer",
+            "description": "状态：1启用 0停用",
+            "format": "int32"
+          },
+          "roleId": {
+            "type": "integer",
+            "description": "角色ID筛选",
+            "format": "int64"
+          }
+        },
+        "description": "用户列表查询参数"
+      },
+      "PageResultUserVO": {
+        "type": "object",
+        "properties": {
+          "list": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/UserVO"
+            }
+          },
+          "total": {
+            "type": "integer",
+            "format": "int64"
+          }
+        }
+      },
+      "RPageResultUserVO": {
+        "type": "object",
+        "properties": {
+          "code": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "data": {
+            "$ref": "#/components/schemas/PageResultUserVO"
+          },
+          "message": {
+            "type": "string"
+          }
+        }
+      },
+      "IdDTO": {
+        "required": [
+          "id"
+        ],
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "integer",
+            "description": "资源ID",
+            "format": "int64",
+            "example": 1
+          }
+        },
+        "description": "通用ID请求"
+      },
+      "SysSettings": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "siteName": {
+            "type": "string"
+          },
+          "logo": {
+            "type": "string"
+          },
+          "footer": {
+            "type": "string"
+          },
+          "enableRegister": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "enableReview": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "theme": {
+            "type": "string"
+          },
+          "language": {
+            "type": "string"
+          },
+          "icp": {
+            "type": "string"
+          },
+          "updatedAt": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
+      },
+      "RSysSettings": {
+        "type": "object",
+        "properties": {
+          "code": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "data": {
+            "$ref": "#/components/schemas/SysSettings"
+          },
+          "message": {
+            "type": "string"
+          }
+        }
+      },
+      "RoleCreateDTO": {
+        "required": [
+          "code",
+          "name"
+        ],
+        "type": "object",
+        "properties": {
+          "code": {
+            "type": "string",
+            "description": "角色编码",
+            "example": "editor"
+          },
+          "name": {
+            "type": "string",
+            "description": "角色名称",
+            "example": "编辑者"
+          },
+          "description": {
+            "type": "string",
+            "description": "角色描述"
+          },
+          "menuCodes": {
+            "type": "array",
+            "description": "关联的菜单权限码列表",
+            "items": {
+              "type": "string",
+              "description": "关联的菜单权限码列表"
+            }
+          }
+        },
+        "description": "新建角色请求"
+      },
+      "RRoleVO": {
+        "type": "object",
+        "properties": {
+          "code": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "data": {
+            "$ref": "#/components/schemas/RoleVO"
+          },
+          "message": {
+            "type": "string"
+          }
+        }
+      },
+      "RoleVO": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "code": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "description": {
+            "type": "string"
+          },
+          "isBuiltin": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "menuCodes": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "createdAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "updatedAt": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
+      },
+      "RoleUpdateDTO": {
+        "required": [
+          "code",
+          "id",
+          "name"
+        ],
+        "type": "object",
+        "properties": {
+          "code": {
+            "type": "string",
+            "description": "角色编码",
+            "example": "editor"
+          },
+          "name": {
+            "type": "string",
+            "description": "角色名称",
+            "example": "编辑者"
+          },
+          "description": {
+            "type": "string",
+            "description": "角色描述"
+          },
+          "menuCodes": {
+            "type": "array",
+            "description": "关联的菜单权限码列表",
+            "items": {
+              "type": "string",
+              "description": "关联的菜单权限码列表"
+            }
+          },
+          "id": {
+            "type": "integer",
+            "description": "角色ID",
+            "format": "int64"
+          }
+        },
+        "description": "更新角色请求"
+      },
+      "RoleListDTO": {
+        "type": "object",
+        "properties": {
+          "keyword": {
+            "type": "string",
+            "description": "关键词（角色名/编码）"
+          }
+        },
+        "description": "角色列表查询参数"
+      },
+      "RListRoleVO": {
+        "type": "object",
+        "properties": {
+          "code": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "data": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/RoleVO"
+            }
+          },
+          "message": {
+            "type": "string"
+          }
+        }
+      },
+      "MenuCreateDTO": {
+        "required": [
+          "code",
+          "label"
+        ],
+        "type": "object",
+        "properties": {
+          "parentId": {
+            "type": "integer",
+            "description": "父菜单ID，0表示根菜单",
+            "format": "int64",
+            "example": 0
+          },
+          "code": {
+            "type": "string",
+            "description": "权限码",
+            "example": "pages"
+          },
+          "label": {
+            "type": "string",
+            "description": "菜单名称",
+            "example": "页面管理"
+          },
+          "icon": {
+            "type": "string",
+            "description": "图标",
+            "example": "File"
+          },
+          "path": {
+            "type": "string",
+            "description": "路由路径",
+            "example": "/pages"
+          },
+          "sort": {
+            "type": "integer",
+            "description": "排序",
+            "format": "int32",
+            "example": 1
+          },
+          "visible": {
+            "type": "integer",
+            "description": "是否可见：1是 0否",
+            "format": "int32",
+            "example": 1
+          },
+          "type": {
+            "type": "integer",
+            "description": "类型：1菜单 2按钮/权限点",
+            "format": "int32",
+            "example": 1
+          }
+        },
+        "description": "新建菜单请求"
+      },
+      "MenuVO": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "parentId": {
+            "type": "string"
+          },
+          "code": {
+            "type": "string"
+          },
+          "label": {
+            "type": "string"
+          },
+          "icon": {
+            "type": "string"
+          },
+          "path": {
+            "type": "string"
+          },
+          "sort": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "visible": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "type": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "createdAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "updatedAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "children": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/MenuVO"
+            }
+          }
+        }
+      },
+      "RMenuVO": {
+        "type": "object",
+        "properties": {
+          "code": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "data": {
+            "$ref": "#/components/schemas/MenuVO"
+          },
+          "message": {
+            "type": "string"
+          }
+        }
+      },
+      "MenuUpdateDTO": {
+        "required": [
+          "code",
+          "id",
+          "label"
+        ],
+        "type": "object",
+        "properties": {
+          "parentId": {
+            "type": "integer",
+            "description": "父菜单ID，0表示根菜单",
+            "format": "int64",
+            "example": 0
+          },
+          "code": {
+            "type": "string",
+            "description": "权限码",
+            "example": "pages"
+          },
+          "label": {
+            "type": "string",
+            "description": "菜单名称",
+            "example": "页面管理"
+          },
+          "icon": {
+            "type": "string",
+            "description": "图标",
+            "example": "File"
+          },
+          "path": {
+            "type": "string",
+            "description": "路由路径",
+            "example": "/pages"
+          },
+          "sort": {
+            "type": "integer",
+            "description": "排序",
+            "format": "int32",
+            "example": 1
+          },
+          "visible": {
+            "type": "integer",
+            "description": "是否可见：1是 0否",
+            "format": "int32",
+            "example": 1
+          },
+          "type": {
+            "type": "integer",
+            "description": "类型：1菜单 2按钮/权限点",
+            "format": "int32",
+            "example": 1
+          },
+          "id": {
+            "type": "integer",
+            "description": "菜单ID",
+            "format": "int64"
+          }
+        },
+        "description": "更新菜单请求"
+      },
+      "MenuListDTO": {
+        "type": "object",
+        "properties": {
+          "roleId": {
+            "type": "integer",
+            "description": "角色ID（按角色筛选菜单）",
+            "format": "int64"
+          }
+        },
+        "description": "菜单列表查询参数"
+      },
+      "RListMenuVO": {
+        "type": "object",
+        "properties": {
+          "code": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "data": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/MenuVO"
+            }
+          },
+          "message": {
+            "type": "string"
+          }
+        }
+      },
+      "LogListDTO": {
+        "type": "object",
+        "properties": {
+          "page": {
+            "type": "integer",
+            "description": "页码",
+            "format": "int32",
+            "example": 1
+          },
+          "pageSize": {
+            "type": "integer",
+            "description": "每页条数",
+            "format": "int32",
+            "example": 10
+          },
+          "keyword": {
+            "type": "string",
+            "description": "关键词"
+          },
+          "action": {
+            "type": "string",
+            "description": "操作类型筛选"
+          }
+        },
+        "description": "日志列表查询参数"
+      },
+      "LogVO": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "operator": {
+            "type": "string"
+          },
+          "action": {
+            "type": "string"
+          },
+          "actionLabel": {
+            "type": "string"
+          },
+          "targetType": {
+            "type": "string"
+          },
+          "targetId": {
+            "type": "string"
+          },
+          "detail": {
+            "type": "string"
+          },
+          "ip": {
+            "type": "string"
+          },
+          "createdAt": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
+      },
+      "PageResultLogVO": {
+        "type": "object",
+        "properties": {
+          "list": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/LogVO"
+            }
+          },
+          "total": {
+            "type": "integer",
+            "format": "int64"
+          }
+        }
+      },
+      "RPageResultLogVO": {
+        "type": "object",
+        "properties": {
+          "code": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "data": {
+            "$ref": "#/components/schemas/PageResultLogVO"
+          },
+          "message": {
+            "type": "string"
+          }
+        }
+      },
+      "TicketDTO": {
+        "required": [
+          "target"
+        ],
+        "type": "object",
+        "properties": {
+          "target": {
+            "type": "string",
+            "description": "目标应用",
+            "enum": [
+              "editor",
+              "renderer"
+            ]
+          }
+        },
+        "description": "签发一次性票据请求"
+      },
+      "RTicketVO": {
+        "type": "object",
+        "properties": {
+          "code": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "data": {
+            "$ref": "#/components/schemas/TicketVO"
+          },
+          "message": {
+            "type": "string"
+          }
+        }
+      },
+      "TicketVO": {
+        "type": "object",
+        "properties": {
+          "ticket": {
+            "type": "string",
+            "description": "一次性票据"
+          },
+          "expiresIn": {
+            "type": "integer",
+            "description": "有效期（秒）",
+            "format": "int32",
+            "example": 60
+          }
+        },
+        "description": "签发票据响应"
+      },
+      "RefreshTokenDTO": {
+        "required": [
+          "refreshToken"
+        ],
+        "type": "object",
+        "properties": {
+          "refreshToken": {
+            "type": "string",
+            "description": "刷新令牌"
+          }
+        },
+        "description": "刷新令牌请求"
+      },
+      "RRefreshVO": {
+        "type": "object",
+        "properties": {
+          "code": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "data": {
+            "$ref": "#/components/schemas/RefreshVO"
+          },
+          "message": {
+            "type": "string"
+          }
+        }
+      },
+      "RefreshVO": {
+        "type": "object",
+        "properties": {
+          "token": {
+            "type": "string",
+            "description": "新的 JWT access token"
+          },
+          "expiresIn": {
+            "type": "integer",
+            "description": "access token 有效期（秒）",
+            "format": "int64"
+          },
+          "refreshToken": {
+            "type": "string",
+            "description": "新的刷新令牌（旋转后）"
+          }
+        },
+        "description": "刷新令牌响应"
+      },
+      "LoginDTO": {
+        "required": [
+          "password",
+          "username"
+        ],
+        "type": "object",
+        "properties": {
+          "username": {
+            "type": "string",
+            "description": "用户名",
+            "example": "admin"
+          },
+          "password": {
+            "type": "string",
+            "description": "密码",
+            "example": "admin123"
+          }
+        },
+        "description": "登录请求"
+      },
+      "LoginVO": {
+        "type": "object",
+        "properties": {
+          "token": {
+            "type": "string",
+            "description": "JWT access token"
+          },
+          "expiresIn": {
+            "type": "integer",
+            "description": "access token 有效期（秒）",
+            "format": "int64"
+          },
+          "refreshToken": {
+            "type": "string",
+            "description": "刷新令牌"
+          },
+          "user": {
+            "$ref": "#/components/schemas/UserInfo"
+          }
+        },
+        "description": "登录响应"
+      },
+      "RLoginVO": {
+        "type": "object",
+        "properties": {
+          "code": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "data": {
+            "$ref": "#/components/schemas/LoginVO"
+          },
+          "message": {
+            "type": "string"
+          }
+        }
+      },
+      "UserInfo": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "integer",
+            "description": "用户ID",
+            "format": "int64"
+          },
+          "username": {
+            "type": "string",
+            "description": "用户名"
+          },
+          "nickname": {
+            "type": "string",
+            "description": "昵称"
+          },
+          "roleIds": {
+            "type": "array",
+            "description": "角色ID列表",
+            "items": {
+              "type": "integer",
+              "description": "角色ID列表",
+              "format": "int64"
+            }
+          }
+        },
+        "description": "用户信息"
+      },
+      "ExchangeDTO": {
+        "required": [
+          "ticket"
+        ],
+        "type": "object",
+        "properties": {
+          "ticket": {
+            "type": "string",
+            "description": "一次性票据"
+          }
+        },
+        "description": "票据兑换 token 请求"
+      },
+      "RMapStringObject": {
+        "type": "object",
+        "properties": {
+          "code": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "data": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "object"
+            }
+          },
+          "message": {
+            "type": "string"
+          }
+        }
+      },
+      "RListVisitTrendVO": {
+        "type": "object",
+        "properties": {
+          "code": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "data": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/VisitTrendVO"
+            }
+          },
+          "message": {
+            "type": "string"
+          }
+        }
+      },
+      "VisitTrendVO": {
+        "type": "object",
+        "properties": {
+          "date": {
+            "type": "string"
+          },
+          "visits": {
+            "type": "integer",
+            "format": "int32"
+          }
+        }
+      },
+      "DashboardStatsVO": {
+        "type": "object",
+        "properties": {
+          "pageCount": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "publishedCount": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "templateCount": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "userCount": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "todayVisits": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "totalVisits": {
+            "type": "integer",
+            "format": "int64"
+          }
+        }
+      },
+      "RDashboardStatsVO": {
+        "type": "object",
+        "properties": {
+          "code": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "data": {
+            "$ref": "#/components/schemas/DashboardStatsVO"
+          },
+          "message": {
+            "type": "string"
+          }
+        }
+      },
+      "MeVO": {
+        "type": "object",
+        "properties": {
+          "user": {
+            "$ref": "#/components/schemas/UserInfo"
+          },
+          "permissions": {
+            "type": "array",
+            "description": "权限码列表，* 表示全量权限",
+            "items": {
+              "type": "string",
+              "description": "权限码列表，* 表示全量权限"
+            }
+          }
+        },
+        "description": "当前用户信息响应"
+      },
+      "RMeVO": {
+        "type": "object",
+        "properties": {
+          "code": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "data": {
+            "$ref": "#/components/schemas/MeVO"
+          },
+          "message": {
+            "type": "string"
+          }
+        }
+      },
+      "VariableCreateDTO": {
+        "required": [
+          "code",
+          "name"
+        ],
+        "type": "object",
+        "properties": {
+          "code": {
+            "type": "string",
+            "description": "变量编码",
+            "example": "apiBaseUrl"
+          },
+          "name": {
+            "type": "string",
+            "description": "变量名称",
+            "example": "API基础地址"
+          },
+          "moduleIds": {
+            "type": "array",
+            "description": "所属模块ID列表（可空；空=不归属任何模块）",
+            "items": {
+              "type": "integer",
+              "description": "所属模块ID列表（可空；空=不归属任何模块）",
+              "format": "int64"
+            }
+          },
+          "valueType": {
+            "type": "string",
+            "description": "值类型",
+            "example": "string"
+          },
+          "value": {
+            "type": "object",
+            "description": "变量值"
+          },
+          "description": {
+            "type": "string",
+            "description": "变量描述"
+          },
+          "status": {
+            "type": "integer",
+            "description": "状态 0-禁用 1-启用",
+            "format": "int32",
+            "example": 1
+          }
+        },
+        "description": "创建变量参数"
+      },
+      "RVariableVO": {
+        "type": "object",
+        "properties": {
+          "code": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "data": {
+            "$ref": "#/components/schemas/VariableVO"
+          },
+          "message": {
+            "type": "string"
+          }
+        }
+      },
+      "VariableVO": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "code": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "moduleIds": {
+            "type": "array",
+            "items": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          "valueType": {
+            "type": "string"
+          },
+          "value": {
+            "type": "object"
+          },
+          "description": {
+            "type": "string"
+          },
+          "status": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "createdAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "updatedAt": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
+      },
+      "VariableUpdateDTO": {
+        "required": [
+          "code",
+          "id",
+          "name"
+        ],
+        "type": "object",
+        "properties": {
+          "code": {
+            "type": "string",
+            "description": "变量编码",
+            "example": "apiBaseUrl"
+          },
+          "name": {
+            "type": "string",
+            "description": "变量名称",
+            "example": "API基础地址"
+          },
+          "moduleIds": {
+            "type": "array",
+            "description": "所属模块ID列表（可空；空=不归属任何模块）",
+            "items": {
+              "type": "integer",
+              "description": "所属模块ID列表（可空；空=不归属任何模块）",
+              "format": "int64"
+            }
+          },
+          "valueType": {
+            "type": "string",
+            "description": "值类型",
+            "example": "string"
+          },
+          "value": {
+            "type": "object",
+            "description": "变量值"
+          },
+          "description": {
+            "type": "string",
+            "description": "变量描述"
+          },
+          "status": {
+            "type": "integer",
+            "description": "状态 0-禁用 1-启用",
+            "format": "int32",
+            "example": 1
+          },
+          "id": {
+            "type": "integer",
+            "description": "变量ID",
+            "format": "int64"
+          }
+        },
+        "description": "更新变量参数"
+      },
+      "GenericListDTO": {
+        "type": "object",
+        "properties": {
+          "page": {
+            "type": "integer",
+            "description": "页码",
+            "format": "int32",
+            "example": 1
+          },
+          "pageSize": {
+            "type": "integer",
+            "description": "每页条数",
+            "format": "int32",
+            "example": 10
+          },
+          "keyword": {
+            "type": "string",
+            "description": "关键词搜索"
+          },
+          "moduleId": {
+            "type": "integer",
+            "description": "模块ID筛选（单模块，兼容旧参数）",
+            "format": "int64"
+          },
+          "moduleIds": {
+            "type": "array",
+            "description": "模块ID列表筛选（多模块，取并集；与 moduleId 同时传时取交集）",
+            "items": {
+              "type": "integer",
+              "description": "模块ID列表筛选（多模块，取并集；与 moduleId 同时传时取交集）",
+              "format": "int64"
+            }
+          }
+        },
+        "description": "通用列表查询参数"
+      },
+      "PageResultVariableVO": {
+        "type": "object",
+        "properties": {
+          "list": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/VariableVO"
+            }
+          },
+          "total": {
+            "type": "integer",
+            "format": "int64"
+          }
+        }
+      },
+      "RPageResultVariableVO": {
+        "type": "object",
+        "properties": {
+          "code": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "data": {
+            "$ref": "#/components/schemas/PageResultVariableVO"
+          },
+          "message": {
+            "type": "string"
+          }
+        }
+      },
+      "TemplateCreateDTO": {
+        "required": [
+          "name"
+        ],
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "模板名称",
+            "example": "首页模板"
+          },
+          "description": {
+            "type": "string",
+            "description": "模板描述"
+          },
+          "previewImg": {
+            "type": "string",
+            "description": "预览图URL"
+          },
+          "author": {
+            "type": "string",
+            "description": "作者"
+          },
+          "schema": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "object",
+              "description": "页面Schema结构"
+            },
+            "description": "页面Schema结构"
+          }
+        },
+        "description": "创建模板请求"
+      },
+      "RTemplateVO": {
+        "type": "object",
+        "properties": {
+          "code": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "data": {
+            "$ref": "#/components/schemas/TemplateVO"
+          },
+          "message": {
+            "type": "string"
+          }
+        }
+      },
+      "TemplateVO": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "description": {
+            "type": "string"
+          },
+          "previewImg": {
+            "type": "string"
+          },
+          "author": {
+            "type": "string"
+          },
+          "schema": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "object"
+            }
+          },
+          "createdAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "updatedAt": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
+      },
+      "TemplateUpdateDTO": {
+        "required": [
+          "id",
+          "name"
+        ],
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "模板名称",
+            "example": "首页模板"
+          },
+          "description": {
+            "type": "string",
+            "description": "模板描述"
+          },
+          "previewImg": {
+            "type": "string",
+            "description": "预览图URL"
+          },
+          "author": {
+            "type": "string",
+            "description": "作者"
+          },
+          "schema": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "object",
+              "description": "页面Schema结构"
+            },
+            "description": "页面Schema结构"
+          },
+          "id": {
+            "type": "integer",
+            "description": "模板ID",
+            "format": "int64"
+          }
+        },
+        "description": "更新模板请求"
+      },
+      "PageResultTemplateVO": {
+        "type": "object",
+        "properties": {
+          "list": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/TemplateVO"
+            }
+          },
+          "total": {
+            "type": "integer",
+            "format": "int64"
+          }
+        }
+      },
+      "RPageResultTemplateVO": {
+        "type": "object",
+        "properties": {
+          "code": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "data": {
+            "$ref": "#/components/schemas/PageResultTemplateVO"
+          },
+          "message": {
+            "type": "string"
+          }
+        }
+      },
+      "TemplateCreatePageDTO": {
+        "required": [
+          "id",
+          "name"
+        ],
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "integer",
+            "description": "模板ID",
+            "format": "int64"
+          },
+          "name": {
+            "type": "string",
+            "description": "新页面名称",
+            "example": "我的页面"
+          },
+          "author": {
+            "type": "string",
+            "description": "作者"
+          }
+        },
+        "description": "从模板创建页面请求"
+      },
+      "PageMetaVO": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "description": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string"
+          },
+          "version": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "author": {
+            "type": "string"
+          },
+          "previewImg": {
+            "type": "string"
+          },
+          "moduleId": {
+            "type": "string"
+          },
+          "moduleName": {
+            "type": "string"
+          },
+          "deleted": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "createdAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "updatedAt": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
+      },
+      "RPageMetaVO": {
+        "type": "object",
+        "properties": {
+          "code": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "data": {
+            "$ref": "#/components/schemas/PageMetaVO"
+          },
+          "message": {
+            "type": "string"
+          }
+        }
+      },
+      "StyleSetCreateDTO": {
+        "required": [
+          "code",
+          "name"
+        ],
+        "type": "object",
+        "properties": {
+          "code": {
+            "type": "string",
+            "description": "样式集编码",
+            "example": "primaryTheme"
+          },
+          "name": {
+            "type": "string",
+            "description": "样式集名称",
+            "example": "主题色"
+          },
+          "description": {
+            "type": "string",
+            "description": "样式集描述"
+          },
+          "status": {
+            "type": "integer",
+            "description": "状态 0-禁用 1-启用",
+            "format": "int32",
+            "example": 1
+          },
+          "tokens": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "object",
+              "description": "设计Token"
+            },
+            "description": "设计Token"
+          }
+        },
+        "description": "创建样式集参数"
+      },
+      "PgStyleSet": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "createdAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "updatedAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "code": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "description": {
+            "type": "string"
+          },
+          "status": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "tokens": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "object"
+            }
+          },
+          "deleted": {
+            "type": "integer",
+            "format": "int32"
+          }
+        }
+      },
+      "RPgStyleSet": {
+        "type": "object",
+        "properties": {
+          "code": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "data": {
+            "$ref": "#/components/schemas/PgStyleSet"
+          },
+          "message": {
+            "type": "string"
+          }
+        }
+      },
+      "StyleSetUpdateDTO": {
+        "required": [
+          "code",
+          "id",
+          "name"
+        ],
+        "type": "object",
+        "properties": {
+          "code": {
+            "type": "string",
+            "description": "样式集编码",
+            "example": "primaryTheme"
+          },
+          "name": {
+            "type": "string",
+            "description": "样式集名称",
+            "example": "主题色"
+          },
+          "description": {
+            "type": "string",
+            "description": "样式集描述"
+          },
+          "status": {
+            "type": "integer",
+            "description": "状态 0-禁用 1-启用",
+            "format": "int32",
+            "example": 1
+          },
+          "tokens": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "object",
+              "description": "设计Token"
+            },
+            "description": "设计Token"
+          },
+          "id": {
+            "type": "integer",
+            "description": "样式集ID",
+            "format": "int64"
+          }
+        },
+        "description": "更新样式集参数"
+      },
+      "RListPgStyleSet": {
+        "type": "object",
+        "properties": {
+          "code": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "data": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PgStyleSet"
+            }
+          },
+          "message": {
+            "type": "string"
+          }
+        }
+      },
+      "PageCreateDTO": {
+        "required": [
+          "name"
+        ],
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "页面名称",
+            "example": "首页"
+          },
+          "description": {
+            "type": "string",
+            "description": "页面描述"
+          },
+          "author": {
+            "type": "string",
+            "description": "作者",
+            "example": "admin"
+          }
+        },
+        "description": "新建页面请求"
+      },
+      "PageVersionsDTO": {
+        "required": [
+          "id"
+        ],
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "integer",
+            "description": "页面ID",
+            "format": "int64"
+          },
+          "page": {
+            "type": "integer",
+            "description": "页码",
+            "format": "int32",
+            "example": 1
+          },
+          "pageSize": {
+            "type": "integer",
+            "description": "每页条数",
+            "format": "int32",
+            "example": 10
+          }
+        },
+        "description": "页面版本列表查询参数"
+      },
+      "PageVersionVO": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "pageId": {
+            "type": "string"
+          },
+          "version": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "operator": {
+            "type": "string"
+          },
+          "remark": {
+            "type": "string"
+          },
+          "createdAt": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
+      },
+      "RListPageVersionVO": {
+        "type": "object",
+        "properties": {
+          "code": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "data": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PageVersionVO"
+            }
+          },
+          "message": {
+            "type": "string"
+          }
+        }
+      },
+      "PageUpdateDTO": {
+        "required": [
+          "id"
+        ],
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "integer",
+            "description": "页面ID",
+            "format": "int64"
+          },
+          "schema": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "object",
+              "description": "页面 Schema 结构"
+            },
+            "description": "页面 Schema 结构"
+          },
+          "operator": {
+            "type": "string",
+            "description": "操作人"
+          }
+        },
+        "description": "保存页面请求"
+      },
+      "PageTemplateDTO": {
+        "required": [
+          "id",
+          "name"
+        ],
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "integer",
+            "description": "页面ID",
+            "format": "int64"
+          },
+          "name": {
+            "type": "string",
+            "description": "模板名称",
+            "example": "首页模板"
+          },
+          "description": {
+            "type": "string",
+            "description": "模板描述"
+          },
+          "author": {
+            "type": "string",
+            "description": "作者"
+          }
+        },
+        "description": "页面存为模板请求"
+      },
+      "PageRollbackDTO": {
+        "required": [
+          "id",
+          "version"
+        ],
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "integer",
+            "description": "页面ID",
+            "format": "int64"
+          },
+          "version": {
+            "type": "integer",
+            "description": "回滚到的版本号",
+            "format": "int32"
+          }
+        },
+        "description": "页面回滚请求"
+      },
+      "PageActionDTO": {
+        "required": [
+          "id"
+        ],
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "integer",
+            "description": "页面ID",
+            "format": "int64"
+          },
+          "force": {
+            "type": "boolean",
+            "description": "是否强制删除（物理删除，谨慎使用）"
+          }
+        },
+        "description": "页面操作请求（发布/下线/恢复/删除）"
+      },
+      "PageModuleDTO": {
+        "required": [
+          "id",
+          "moduleId"
+        ],
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "integer",
+            "description": "页面ID",
+            "format": "int64"
+          },
+          "moduleId": {
+            "type": "integer",
+            "description": "模块ID",
+            "format": "int64"
+          }
+        },
+        "description": "页面归属模块请求"
+      },
+      "PageListDTO": {
+        "type": "object",
+        "properties": {
+          "page": {
+            "type": "integer",
+            "description": "页码",
+            "format": "int32",
+            "example": 1
+          },
+          "pageSize": {
+            "type": "integer",
+            "description": "每页条数",
+            "format": "int32",
+            "example": 10
+          },
+          "keyword": {
+            "type": "string",
+            "description": "关键词搜索"
+          },
+          "status": {
+            "type": "string",
+            "description": "页面状态筛选：draft/published/offline"
+          },
+          "deleted": {
+            "type": "boolean",
+            "description": "是否查询已删除的页面"
+          }
+        },
+        "description": "页面列表查询参数"
+      },
+      "PageResultPageMetaVO": {
+        "type": "object",
+        "properties": {
+          "list": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PageMetaVO"
+            }
+          },
+          "total": {
+            "type": "integer",
+            "format": "int64"
+          }
+        }
+      },
+      "RPageResultPageMetaVO": {
+        "type": "object",
+        "properties": {
+          "code": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "data": {
+            "$ref": "#/components/schemas/PageResultPageMetaVO"
+          },
+          "message": {
+            "type": "string"
+          }
+        }
+      },
+      "PageCopyDTO": {
+        "required": [
+          "id"
+        ],
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "integer",
+            "description": "源页面ID",
+            "format": "int64"
+          },
+          "name": {
+            "type": "string",
+            "description": "新页面名称"
+          },
+          "author": {
+            "type": "string",
+            "description": "作者"
+          }
+        },
+        "description": "页面复制请求"
+      },
+      "ModuleCreateDTO": {
+        "required": [
+          "code",
+          "name"
+        ],
+        "type": "object",
+        "properties": {
+          "code": {
+            "type": "string",
+            "description": "模块编码",
+            "example": "user-center"
+          },
+          "name": {
+            "type": "string",
+            "description": "模块名称",
+            "example": "用户中心"
+          },
+          "description": {
+            "type": "string",
+            "description": "模块描述"
+          },
+          "status": {
+            "type": "integer",
+            "description": "状态：1启用 0停用",
+            "format": "int32",
+            "example": 1
+          },
+          "leader": {
+            "type": "string",
+            "description": "负责人"
+          },
+          "icon": {
+            "type": "string",
+            "description": "图标"
+          },
+          "envs": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "object",
+              "description": "环境配置"
+            },
+            "description": "环境配置"
+          },
+          "styleSetIds": {
+            "type": "array",
+            "description": "关联样式集ID列表",
+            "items": {
+              "type": "integer",
+              "description": "关联样式集ID列表",
+              "format": "int64"
+            }
+          },
+          "defaultDictScopes": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "object",
+              "description": "默认字典作用域"
+            },
+            "description": "默认字典作用域"
+          },
+          "interceptors": {
+            "type": "object",
+            "description": "拦截器配置"
+          }
+        },
+        "description": "创建模块请求"
+      },
+      "ModuleVO": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "code": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "description": {
+            "type": "string"
+          },
+          "status": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "leader": {
+            "type": "string"
+          },
+          "icon": {
+            "type": "string"
+          },
+          "envs": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "object"
+            }
+          },
+          "styleSetIds": {
+            "type": "array",
+            "items": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          "defaultDictScopes": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "object"
+            }
+          },
+          "interceptors": {
+            "type": "object"
+          },
+          "createdAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "updatedAt": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
+      },
+      "RModuleVO": {
+        "type": "object",
+        "properties": {
+          "code": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "data": {
+            "$ref": "#/components/schemas/ModuleVO"
+          },
+          "message": {
+            "type": "string"
+          }
+        }
+      },
+      "ModuleUpdateDTO": {
+        "required": [
+          "code",
+          "id",
+          "name"
+        ],
+        "type": "object",
+        "properties": {
+          "code": {
+            "type": "string",
+            "description": "模块编码",
+            "example": "user-center"
+          },
+          "name": {
+            "type": "string",
+            "description": "模块名称",
+            "example": "用户中心"
+          },
+          "description": {
+            "type": "string",
+            "description": "模块描述"
+          },
+          "status": {
+            "type": "integer",
+            "description": "状态：1启用 0停用",
+            "format": "int32",
+            "example": 1
+          },
+          "leader": {
+            "type": "string",
+            "description": "负责人"
+          },
+          "icon": {
+            "type": "string",
+            "description": "图标"
+          },
+          "envs": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "object",
+              "description": "环境配置"
+            },
+            "description": "环境配置"
+          },
+          "styleSetIds": {
+            "type": "array",
+            "description": "关联样式集ID列表",
+            "items": {
+              "type": "integer",
+              "description": "关联样式集ID列表",
+              "format": "int64"
+            }
+          },
+          "defaultDictScopes": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "object",
+              "description": "默认字典作用域"
+            },
+            "description": "默认字典作用域"
+          },
+          "interceptors": {
+            "type": "object",
+            "description": "拦截器配置"
+          },
+          "id": {
+            "type": "integer",
+            "description": "模块ID",
+            "format": "int64"
+          }
+        },
+        "description": "更新模块请求"
+      },
+      "RListModuleVO": {
+        "type": "object",
+        "properties": {
+          "code": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "data": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ModuleVO"
+            }
+          },
+          "message": {
+            "type": "string"
+          }
+        }
+      },
+      "DictCreateDTO": {
+        "required": [
+          "dictType",
+          "dictTypeName"
+        ],
+        "type": "object",
+        "properties": {
+          "dictType": {
+            "type": "string",
+            "description": "字典类型编码",
+            "example": "gender"
+          },
+          "dictTypeName": {
+            "type": "string",
+            "description": "字典类型名称",
+            "example": "性别"
+          },
+          "moduleIds": {
+            "type": "array",
+            "description": "所属模块ID列表（可空；空=不归属任何模块）",
+            "items": {
+              "type": "integer",
+              "description": "所属模块ID列表（可空；空=不归属任何模块）",
+              "format": "int64"
+            }
+          },
+          "items": {
+            "type": "array",
+            "description": "字典项列表",
+            "items": {
+              "type": "object",
+              "additionalProperties": {
+                "type": "string",
+                "description": "字典项列表"
+              },
+              "description": "字典项列表"
+            }
+          },
+          "remark": {
+            "type": "string",
+            "description": "备注"
+          }
+        },
+        "description": "创建字典参数"
+      },
+      "DictVO": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "dictType": {
+            "type": "string"
+          },
+          "dictTypeName": {
+            "type": "string"
+          },
+          "moduleIds": {
+            "type": "array",
+            "items": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          "items": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": {
+                "type": "string"
+              }
+            }
+          },
+          "remark": {
+            "type": "string"
+          },
+          "createdAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "updatedAt": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
+      },
+      "RDictVO": {
+        "type": "object",
+        "properties": {
+          "code": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "data": {
+            "$ref": "#/components/schemas/DictVO"
+          },
+          "message": {
+            "type": "string"
+          }
+        }
+      },
+      "DictUpdateDTO": {
+        "required": [
+          "dictType",
+          "dictTypeName",
+          "id"
+        ],
+        "type": "object",
+        "properties": {
+          "dictType": {
+            "type": "string",
+            "description": "字典类型编码",
+            "example": "gender"
+          },
+          "dictTypeName": {
+            "type": "string",
+            "description": "字典类型名称",
+            "example": "性别"
+          },
+          "moduleIds": {
+            "type": "array",
+            "description": "所属模块ID列表（可空；空=不归属任何模块）",
+            "items": {
+              "type": "integer",
+              "description": "所属模块ID列表（可空；空=不归属任何模块）",
+              "format": "int64"
+            }
+          },
+          "items": {
+            "type": "array",
+            "description": "字典项列表",
+            "items": {
+              "type": "object",
+              "additionalProperties": {
+                "type": "string",
+                "description": "字典项列表"
+              },
+              "description": "字典项列表"
+            }
+          },
+          "remark": {
+            "type": "string",
+            "description": "备注"
+          },
+          "id": {
+            "type": "integer",
+            "description": "字典ID",
+            "format": "int64"
+          }
+        },
+        "description": "更新字典参数"
+      },
+      "PageResultDictVO": {
+        "type": "object",
+        "properties": {
+          "list": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/DictVO"
+            }
+          },
+          "total": {
+            "type": "integer",
+            "format": "int64"
+          }
+        }
+      },
+      "RPageResultDictVO": {
+        "type": "object",
+        "properties": {
+          "code": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "data": {
+            "$ref": "#/components/schemas/PageResultDictVO"
+          },
+          "message": {
+            "type": "string"
+          }
+        }
+      },
+      "DataSourceCreateDTO": {
+        "required": [
+          "code",
+          "name"
+        ],
+        "type": "object",
+        "properties": {
+          "code": {
+            "type": "string",
+            "description": "数据源编码",
+            "example": "getUserInfo"
+          },
+          "name": {
+            "type": "string",
+            "description": "数据源名称",
+            "example": "获取用户信息"
+          },
+          "moduleIds": {
+            "type": "array",
+            "description": "所属模块ID列表（可空；空=不归属任何模块）",
+            "items": {
+              "type": "integer",
+              "description": "所属模块ID列表（可空；空=不归属任何模块）",
+              "format": "int64"
+            }
+          },
+          "status": {
+            "type": "integer",
+            "description": "状态 0-禁用 1-启用",
+            "format": "int32",
+            "example": 1
+          },
+          "sourceType": {
+            "type": "string",
+            "description": "数据源类型",
+            "example": "rest"
+          },
+          "url": {
+            "type": "string",
+            "description": "请求URL",
+            "example": "https://api.example.com/user"
+          },
+          "method": {
+            "type": "string",
+            "description": "请求方法",
+            "example": "GET"
+          },
+          "headers": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "object",
+              "description": "请求头"
+            },
+            "description": "请求头"
+          },
+          "params": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "object",
+              "description": "请求参数"
+            },
+            "description": "请求参数"
+          },
+          "body": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "object",
+              "description": "请求体"
+            },
+            "description": "请求体"
+          },
+          "result": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "object",
+              "description": "响应映射配置"
+            },
+            "description": "响应映射配置"
+          },
+          "mockData": {
+            "type": "object",
+            "description": "Mock数据"
+          },
+          "interceptors": {
+            "type": "object",
+            "description": "拦截器配置"
+          }
+        },
+        "description": "创建数据源参数"
+      },
+      "DataSourceVO": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "code": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "moduleIds": {
+            "type": "array",
+            "items": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          "status": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "sourceType": {
+            "type": "string"
+          },
+          "url": {
+            "type": "string"
+          },
+          "method": {
+            "type": "string"
+          },
+          "headers": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "object"
+            }
+          },
+          "params": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "object"
+            }
+          },
+          "body": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "object"
+            }
+          },
+          "result": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "object"
+            }
+          },
+          "mockData": {
+            "type": "object"
+          },
+          "interceptors": {
+            "type": "object"
+          },
+          "createdAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "updatedAt": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
+      },
+      "RDataSourceVO": {
+        "type": "object",
+        "properties": {
+          "code": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "data": {
+            "$ref": "#/components/schemas/DataSourceVO"
+          },
+          "message": {
+            "type": "string"
+          }
+        }
+      },
+      "DataSourceUpdateDTO": {
+        "required": [
+          "code",
+          "id",
+          "name"
+        ],
+        "type": "object",
+        "properties": {
+          "code": {
+            "type": "string",
+            "description": "数据源编码",
+            "example": "getUserInfo"
+          },
+          "name": {
+            "type": "string",
+            "description": "数据源名称",
+            "example": "获取用户信息"
+          },
+          "moduleIds": {
+            "type": "array",
+            "description": "所属模块ID列表（可空；空=不归属任何模块）",
+            "items": {
+              "type": "integer",
+              "description": "所属模块ID列表（可空；空=不归属任何模块）",
+              "format": "int64"
+            }
+          },
+          "status": {
+            "type": "integer",
+            "description": "状态 0-禁用 1-启用",
+            "format": "int32",
+            "example": 1
+          },
+          "sourceType": {
+            "type": "string",
+            "description": "数据源类型",
+            "example": "rest"
+          },
+          "url": {
+            "type": "string",
+            "description": "请求URL",
+            "example": "https://api.example.com/user"
+          },
+          "method": {
+            "type": "string",
+            "description": "请求方法",
+            "example": "GET"
+          },
+          "headers": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "object",
+              "description": "请求头"
+            },
+            "description": "请求头"
+          },
+          "params": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "object",
+              "description": "请求参数"
+            },
+            "description": "请求参数"
+          },
+          "body": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "object",
+              "description": "请求体"
+            },
+            "description": "请求体"
+          },
+          "result": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "object",
+              "description": "响应映射配置"
+            },
+            "description": "响应映射配置"
+          },
+          "mockData": {
+            "type": "object",
+            "description": "Mock数据"
+          },
+          "interceptors": {
+            "type": "object",
+            "description": "拦截器配置"
+          },
+          "id": {
+            "type": "integer",
+            "description": "数据源ID",
+            "format": "int64"
+          }
+        },
+        "description": "更新数据源参数"
+      },
+      "PageResultDataSourceVO": {
+        "type": "object",
+        "properties": {
+          "list": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/DataSourceVO"
+            }
+          },
+          "total": {
+            "type": "integer",
+            "format": "int64"
+          }
+        }
+      },
+      "RPageResultDataSourceVO": {
+        "type": "object",
+        "properties": {
+          "code": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "data": {
+            "$ref": "#/components/schemas/PageResultDataSourceVO"
+          },
+          "message": {
+            "type": "string"
+          }
+        }
+      },
+      "ComponentCreateDTO": {
+        "required": [
+          "code",
+          "name"
+        ],
+        "type": "object",
+        "properties": {
+          "code": {
+            "type": "string",
+            "description": "组件编码",
+            "example": "my-button"
+          },
+          "name": {
+            "type": "string",
+            "description": "组件名称",
+            "example": "自定义按钮"
+          },
+          "moduleId": {
+            "type": "integer",
+            "description": "所属模块ID",
+            "format": "int64"
+          },
+          "description": {
+            "type": "string",
+            "description": "组件描述"
+          },
+          "status": {
+            "type": "integer",
+            "description": "状态：1启用 0停用",
+            "format": "int32",
+            "example": 1
+          },
+          "visibility": {
+            "type": "string",
+            "description": "可见性：public/private",
+            "example": "public"
+          },
+          "version": {
+            "type": "string",
+            "description": "版本号",
+            "example": "1.0.0"
+          },
+          "author": {
+            "type": "string",
+            "description": "作者"
+          },
+          "content": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "object",
+              "description": "组件内容（大 JSON，存 MongoDB）"
+            },
+            "description": "组件内容（大 JSON，存 MongoDB）"
+          }
+        },
+        "description": "新建组件请求"
+      },
+      "PgComponent": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "createdAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "updatedAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "code": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "moduleId": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "description": {
+            "type": "string"
+          },
+          "status": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "visibility": {
+            "type": "string"
+          },
+          "version": {
+            "type": "string"
+          },
+          "author": {
+            "type": "string"
+          },
+          "contentRef": {
+            "type": "string"
+          },
+          "deleted": {
+            "type": "integer",
+            "format": "int32"
+          }
+        }
+      },
+      "RPgComponent": {
+        "type": "object",
+        "properties": {
+          "code": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "data": {
+            "$ref": "#/components/schemas/PgComponent"
+          },
+          "message": {
+            "type": "string"
+          }
+        }
+      },
+      "ComponentUpdateDTO": {
+        "required": [
+          "code",
+          "id",
+          "name"
+        ],
+        "type": "object",
+        "properties": {
+          "code": {
+            "type": "string",
+            "description": "组件编码",
+            "example": "my-button"
+          },
+          "name": {
+            "type": "string",
+            "description": "组件名称",
+            "example": "自定义按钮"
+          },
+          "moduleId": {
+            "type": "integer",
+            "description": "所属模块ID",
+            "format": "int64"
+          },
+          "description": {
+            "type": "string",
+            "description": "组件描述"
+          },
+          "status": {
+            "type": "integer",
+            "description": "状态：1启用 0停用",
+            "format": "int32",
+            "example": 1
+          },
+          "visibility": {
+            "type": "string",
+            "description": "可见性：public/private",
+            "example": "public"
+          },
+          "version": {
+            "type": "string",
+            "description": "版本号",
+            "example": "1.0.0"
+          },
+          "author": {
+            "type": "string",
+            "description": "作者"
+          },
+          "content": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "object",
+              "description": "组件内容（大 JSON，存 MongoDB）"
+            },
+            "description": "组件内容（大 JSON，存 MongoDB）"
+          },
+          "id": {
+            "type": "integer",
+            "description": "组件ID",
+            "format": "int64"
+          }
+        },
+        "description": "更新组件请求"
+      },
+      "PageResultPgComponent": {
+        "type": "object",
+        "properties": {
+          "list": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PgComponent"
+            }
+          },
+          "total": {
+            "type": "integer",
+            "format": "int64"
+          }
+        }
+      },
+      "RPageResultPgComponent": {
+        "type": "object",
+        "properties": {
+          "code": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "data": {
+            "$ref": "#/components/schemas/PageResultPgComponent"
+          },
+          "message": {
+            "type": "string"
+          }
+        }
+      },
+      "PgComponentConfig": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "createdAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "updatedAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "type": {
+            "type": "string"
+          },
+          "source": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "groupName": {
+            "type": "string"
+          },
+          "sort": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "disabled": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "childTypes": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "defaultConfig": {
+            "type": "object"
+          },
+          "deleted": {
+            "type": "integer",
+            "format": "int32"
+          }
+        }
+      },
+      "RPgComponentConfig": {
+        "type": "object",
+        "properties": {
+          "code": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "data": {
+            "$ref": "#/components/schemas/PgComponentConfig"
+          },
+          "message": {
+            "type": "string"
+          }
+        }
+      },
+      "RListPgComponentConfig": {
+        "type": "object",
+        "properties": {
+          "code": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "data": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PgComponentConfig"
+            }
+          },
+          "message": {
+            "type": "string"
+          }
+        }
+      },
+      "PageBootstrapVO": {
+        "type": "object",
+        "properties": {
+          "page": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "object"
+            }
+          },
+          "module": {
+            "$ref": "#/components/schemas/ModuleVO"
+          },
+          "styleSets": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PgStyleSet"
+            }
+          },
+          "componentConfigs": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PgComponentConfig"
+            }
+          },
+          "settings": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "object"
+            }
+          }
+        }
+      },
+      "RPageBootstrapVO": {
+        "type": "object",
+        "properties": {
+          "code": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "data": {
+            "$ref": "#/components/schemas/PageBootstrapVO"
+          },
+          "message": {
+            "type": "string"
+          }
+        }
+      },
+      "RenameConversationDTO": {
+        "required": [
+          "id",
+          "title"
+        ],
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "title": {
+            "maxLength": 100,
+            "minLength": 0,
+            "type": "string"
+          }
+        }
+      },
+      "ConversationListDTO": {
+        "type": "object",
+        "properties": {
+          "page": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "pageSize": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "scene": {
+            "type": "string"
+          },
+          "pageId": {
+            "type": "string"
+          }
+        }
+      },
+      "ConversationVO": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          },
+          "scene": {
+            "type": "string"
+          },
+          "pageId": {
+            "type": "string"
+          },
+          "lastMessagePreview": {
+            "type": "string"
+          },
+          "messageCount": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "promptTokens": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "completionTokens": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "totalTokens": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "createdAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "updatedAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "lastMessageAt": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
+      },
+      "PageResultConversationVO": {
+        "type": "object",
+        "properties": {
+          "list": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ConversationVO"
+            }
+          },
+          "total": {
+            "type": "integer",
+            "format": "int64"
+          }
+        }
+      },
+      "RPageResultConversationVO": {
+        "type": "object",
+        "properties": {
+          "code": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "data": {
+            "$ref": "#/components/schemas/PageResultConversationVO"
+          },
+          "message": {
+            "type": "string"
+          }
+        }
+      },
+      "IdStringDTO": {
+        "required": [
+          "id"
+        ],
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          }
+        }
+      },
+      "ChatContextDTO": {
+        "required": [
+          "pageSchema"
+        ],
+        "type": "object",
+        "properties": {
+          "pageSchema": {
+            "$ref": "#/components/schemas/JsonNode"
+          },
+          "selectedElementId": {
+            "type": "string"
+          },
+          "componentCatalog": {
+            "$ref": "#/components/schemas/JsonNode"
+          },
+          "schemaContract": {
+            "type": "string"
+          },
+          "locale": {
+            "type": "string"
+          }
+        }
+      },
+      "ChatStreamDTO": {
+        "required": [
+          "context",
+          "message",
+          "scene"
+        ],
+        "type": "object",
+        "properties": {
+          "conversationId": {
+            "type": "string"
+          },
+          "scene": {
+            "type": "string"
+          },
+          "message": {
+            "maxLength": 60000,
+            "minLength": 0,
+            "type": "string"
+          },
+          "pageId": {
+            "type": "string"
+          },
+          "context": {
+            "$ref": "#/components/schemas/ChatContextDTO"
+          }
+        }
+      },
+      "JsonNode": {
+        "type": "object"
+      },
+      "SseEmitter": {
+        "type": "object",
+        "properties": {
+          "timeout": {
+            "type": "integer",
+            "format": "int64"
+          }
+        }
+      },
+      "ConversationDetailVO": {
+        "type": "object",
+        "properties": {
+          "conversation": {
+            "$ref": "#/components/schemas/ConversationVO"
+          },
+          "messages": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/MessageVO"
+            }
+          },
+          "hasMore": {
+            "type": "boolean"
+          }
+        }
+      },
+      "MessageVO": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "role": {
+            "type": "string"
+          },
+          "scene": {
+            "type": "string"
+          },
+          "content": {
+            "type": "string"
+          },
+          "explanation": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string"
+          },
+          "model": {
+            "type": "string"
+          },
+          "upstreamModel": {
+            "type": "string"
+          },
+          "promptVersion": {
+            "type": "string"
+          },
+          "finishReason": {
+            "type": "string"
+          },
+          "promptTokens": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "completionTokens": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "totalTokens": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "usageEstimated": {
+            "type": "boolean"
+          },
+          "schemaHash": {
+            "type": "string"
+          },
+          "resultSchemaBytes": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "resultType": {
+            "type": "string"
+          },
+          "truncated": {
+            "type": "boolean"
+          },
+          "reasoningChars": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "errorCode": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "errorMessage": {
+            "type": "string"
+          },
+          "createdAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "completedAt": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
+      },
+      "RConversationDetailVO": {
+        "type": "object",
+        "properties": {
+          "code": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "data": {
+            "$ref": "#/components/schemas/ConversationDetailVO"
+          },
+          "message": {
+            "type": "string"
+          }
+        }
+      },
+      "AiConfigVO": {
+        "type": "object",
+        "properties": {
+          "enabled": {
+            "type": "boolean"
+          },
+          "reason": {
+            "type": "string"
+          },
+          "provider": {
+            "type": "string"
+          },
+          "defaultModel": {
+            "type": "string"
+          },
+          "models": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "scenes": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Scene"
+            }
+          },
+          "stream": {
+            "$ref": "#/components/schemas/Stream"
+          },
+          "limits": {
+            "$ref": "#/components/schemas/Limits"
+          }
+        }
+      },
+      "Limits": {
+        "type": "object",
+        "properties": {
+          "maxInputChars": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "maxContextBytes": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "dailyRequests": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "dailyTokens": {
+            "type": "integer",
+            "format": "int64"
+          }
+        }
+      },
+      "RAiConfigVO": {
+        "type": "object",
+        "properties": {
+          "code": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "data": {
+            "$ref": "#/components/schemas/AiConfigVO"
+          },
+          "message": {
+            "type": "string"
+          }
+        }
+      },
+      "Scene": {
+        "type": "object",
+        "properties": {
+          "code": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "model": {
+            "type": "string"
+          },
+          "jsonMode": {
+            "type": "boolean"
+          }
+        }
+      },
+      "Stream": {
+        "type": "object",
+        "properties": {
+          "heartbeatSeconds": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "timeoutSeconds": {
+            "type": "integer",
+            "format": "int64"
+          }
+        }
+      }
+    }
+  },
+  "security": [
+    {
+      "bearerAuth": []
+    }
+  ]
+}

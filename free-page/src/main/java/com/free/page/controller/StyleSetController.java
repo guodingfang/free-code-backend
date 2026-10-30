@@ -2,6 +2,7 @@ package com.free.page.controller;
 
 import com.free.common.core.R;
 import com.free.common.dto.IdDTO;
+import com.free.common.validation.UpdateGroup;
 import com.free.page.model.dto.StyleSetCreateDTO;
 import com.free.page.model.dto.StyleSetUpdateDTO;
 import com.free.page.model.entity.PgStyleSet;
@@ -10,6 +11,7 @@ import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
+import org.springframework.validation.annotation.Validated;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
@@ -45,7 +47,7 @@ public class StyleSetController {
 
     @Operation(summary = "更新样式集", description = "更新样式集配置")
     @PostMapping("/update")
-    public R<PgStyleSet> update(@Valid @RequestBody StyleSetUpdateDTO dto) {
+    public R<PgStyleSet> update(@Validated(UpdateGroup.class) @RequestBody StyleSetUpdateDTO dto) {
         return R.ok(service.update(dto));
     }
 

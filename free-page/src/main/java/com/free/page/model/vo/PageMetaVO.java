@@ -20,6 +20,7 @@ public class PageMetaVO {
     private String author;
     private String previewImg;
     private String moduleId;
+    private String moduleName;
     private Integer deleted;
     private LocalDateTime createdAt;
     private LocalDateTime updatedAt;

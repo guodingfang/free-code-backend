@@ -12,7 +12,12 @@ import lombok.RequiredArgsConstructor;
 import org.springframework.beans.BeanUtils;
 import org.springframework.stereotype.Service;
 
+import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
+import java.util.Objects;
+import java.util.stream.Collectors;
 
 @Service
 @RequiredArgsConstructor
@@ -25,6 +30,33 @@ public class StyleSetServiceImpl implements StyleSetService {
         return mapper.selectList(
                 new LambdaQueryWrapper<PgStyleSet>().orderByAsc(PgStyleSet::getId)
         );
+    }
+
+    @Override
+    public List<PgStyleSet> listByIds(List<Long> ids) {
+        if (ids == null || ids.isEmpty()) {
+            return new ArrayList<>();
+        }
+        List<Long> queryIds = ids.stream()
+                .filter(Objects::nonNull)
+                .distinct()
+                .collect(Collectors.toList());
+        if (queryIds.isEmpty()) {
+            return new ArrayList<>();
+        }
+        Map<Long, PgStyleSet> byId = new HashMap<>();
+        for (PgStyleSet styleSet : mapper.selectBatchIds(queryIds)) {
+            byId.put(styleSet.getId(), styleSet);
+        }
+        // 顺序与重复项都沿用 module.styleSetIds，不排序、不去重
+        List<PgStyleSet> result = new ArrayList<>(ids.size());
+        for (Long id : ids) {
+            PgStyleSet styleSet = id != null ? byId.get(id) : null;
+            if (styleSet != null) {
+                result.add(styleSet);
+            }
+        }
+        return result;
     }
 
     @Override
@@ -46,7 +78,12 @@ public class StyleSetServiceImpl implements StyleSetService {
     public PgStyleSet update(StyleSetUpdateDTO dto) {
         PgStyleSet entity = mapper.selectById(dto.getId());
         if (entity == null) throw new BusinessException(ResultCode.NOT_FOUND, "样式集不存在");
-        BeanUtils.copyProperties(dto, entity);
+        // 部分更新：只覆盖请求体中显式传入的字段，避免把未传字段置空
+        if (dto.getCode() != null) entity.setCode(dto.getCode());
+        if (dto.getName() != null) entity.setName(dto.getName());
+        if (dto.getDescription() != null) entity.setDescription(dto.getDescription());
+        if (dto.getStatus() != null) entity.setStatus(dto.getStatus());
+        if (dto.getTokens() != null) entity.setTokens(dto.getTokens());
         mapper.updateById(entity);
         return entity;
     }
