@@ -2,6 +2,7 @@ package com.free.page.service;
 
 import com.free.common.core.PageResult;
 import com.free.page.model.dto.PageCreateDTO;
+import com.free.page.model.vo.PageEnvVO;
 import com.free.page.model.vo.PageMetaVO;
 import com.free.page.model.vo.PageVersionVO;
 
@@ -14,7 +15,8 @@ import java.util.Map;
 public interface PageService {
 
     /** 列表 */
-    PageResult<PageMetaVO> list(Integer page, Integer pageSize, String keyword, String status, Boolean deleted);
+    PageResult<PageMetaVO> list(Integer page, Integer pageSize, String keyword, String status,
+                                Long moduleId, Boolean deleted);
 
     /** 新建 */
     PageMetaVO create(PageCreateDTO dto);
@@ -22,17 +24,33 @@ public interface PageService {
     /** 打开页面（返回完整 PageSchema） */
     Map<String, Object> getSchema(Long id);
 
+    /**
+     * 读取某环境的页面内容（供公开接口使用）。
+     * <p>
+     * env 缺省为 prod：
+     * <ul>
+     *   <li>{@code dev}：始终读取工作副本，未发布 / 已下线也可读，不使用部署指针；</li>
+     *   <li>{@code test} / {@code pre} / {@code prod}：按环境部署指针读取不可变快照，
+     *       未部署 / 快照缺失统一抛 1100。</li>
+     * </ul>
+     * 返回结构与 {@link #getSchema(Long)} 同形。
+     */
+    Map<String, Object> getPublishedSchema(Long id, String env);
+
     /** 保存工作副本 */
     PageMetaVO saveSchema(Long id, Map<String, Object> schema, String operator);
 
     /** 删除（软删） */
     void delete(Long id);
 
-    /** 发布 */
-    PageMetaVO publish(Long id, String operator);
+    /** 发布：生成新版本快照，并部署到指定环境（缺省 prod） */
+    PageMetaVO publish(Long id, String env, String operator);
 
-    /** 下线 */
-    PageMetaVO offline(Long id);
+    /** 下线：指定环境只移除该环境指针；env 为空则移除全部指针并置页面为 offline */
+    PageMetaVO offline(Long id, String env);
+
+    /** 把已有版本绑定到指定环境（不产生新版本） */
+    PageEnvVO deploy(Long id, Integer version, String env, String operator);
 
     /** 恢复 */
     PageMetaVO restore(Long id);

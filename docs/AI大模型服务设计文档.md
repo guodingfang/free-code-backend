@@ -299,6 +299,7 @@ meta → (reasoning | delta)* → ping* → done
   "usage": {"promptTokens": 1200, "completionTokens": 800, "totalTokens": 2000, "estimated": false},
   "durationMs": 23456,
   "truncated": false,
+  "truncatedMessage": null,
   "reasoningChars": 3456,
   "model": "deepseek-flash",
   "upstreamModel": "deepseek-flash"
@@ -310,7 +311,9 @@ meta → (reasoning | delta)* → ping* → done
 - `validated=false` 恒成立：**后端不校验业务结构/组件类型/id 归属，前端应用前必须校验**。
 - `warnings` 可能包含：超字节上限、`finish_reason=length`、模型返回非 full、二次编码 JSON、会话保存失败等。
 - `usage.estimated=true` 表示上游未返回 usage，按字符数估算（约 2 字符/token）。
-- `truncated` **只在 `finish_reason=length` 时为 true**；总超时不走 `done`，而是发 `error`。
+- `truncated` **在 `finish_reason=length` 或解析结果超过 `max-schema-bytes` 时为 true**；总超时不走 `done`，而是发 `error`。
+- `truncatedMessage`：截断原因的中文提示（可直接展示给用户），未截断时为 `null`；同一句也会写进
+  `result.warnings`。正文为空且被截断时不发 `done`，而是 `error(1200, retryable=true)`。
 
 `error.data`：
 
@@ -569,11 +572,11 @@ ai:
     max-buffer-chars: 4096
   scenes:
     page_generate:
-      max-tokens: 65536
+      max-tokens: 131072
       temperature: 0.2
       json-mode: true
     page_modify:
-      max-tokens: 65536
+      max-tokens: 131072
       temperature: 0.2
       json-mode: true
     # 10 个轻量结构化场景：code 取前端清单中的第一个候选值
@@ -658,8 +661,8 @@ ai:
   `deepseek-v4-flash`。
 - **`max_tokens` 包含推理 token**：设置过小会得到空 content + `finish_reason=length`。
   页面场景把整份 PageSchema（`elements` + `elementsMap`，含样式与事件）回吐，输出量很大，
-  默认 `page_generate` / `page_modify` 均设为 **65536**；结构化场景 8192/12288。
-  仍可能在超长页面上截断，此时走 `done + truncated=true`，前端不得直接应用结果。
+  默认 `page_generate` / `page_modify` 均设为 **131072**；结构化场景 8192/12288。
+  仍可能在超长页面上截断，此时走 `done + truncated=true + truncatedMessage`，前端不得直接应用结果。
 - `base-url` 的 host 必须在 `host-allowlist` 中，防止配置被改成 SSRF 目标；
   `allow-insecure-base-url=true` 仅因内网 HTTP，生产应改 HTTPS 并关闭。
 - 用户在需求沟通中提供过一个明文密钥，**上线前必须到网关控制台轮换**；仓库中只保留
@@ -849,7 +852,7 @@ function handleEvent(raw: string) {
 3. `page_modify` 传入 `selectedElementId`，并在 UI 上说明「只改选中元素」。
 4. 结构化场景只传自己的 context 字段（不传 `pageSchema`）；结果按场景归一，`mock_generate` 可能是数组。
 5. `reasoning` 可折叠展示，不要混入最终答案。
-6. `done.result.warnings` 非空时提示用户；`truncated=true` 时不建议直接保存。
+6. `done.result.warnings` 非空时提示用户；`truncated=true` 时用 `done.truncatedMessage` 提示且不建议直接保存。
 7. 应用新 schema / 结构化结果后走原有保存流程（free-page），不要直接写库。
 
 ## 11. 运维与排障
@@ -867,7 +870,7 @@ function handleEvent(raw: string) {
 | 流中途断开 | 检查网关路由超时（240s）、`spring.mvc.async.request-timeout`、SLB 读超时 |
 | `done.result.type=raw` | 模型未按 JSON 输出；看 `warnings`、`finishReason`，可重试 |
 | 总超时收到 `error` 而不是 `done` | 预期行为：`ai.provider.stream-timeout` 到时会发 `code=1200, retryable=true` |
-| `truncated=true` | `max_tokens` 不足或页面过大；缩小需求或调大 `max-tokens` |
+| `truncated=true` | `max_tokens` 不足（页面场景 131072）或页面过大；缩小需求或调大 `max-tokens` |
 | 会话看不到 | Mongo 连接/库名；`ai_conversations.userId` 与网关注入的用户是否一致 |
 | 用户被锁 300s | 客户端断开后 `abort` 未执行或 Redis 异常；等待 TTL 或检查 Redis |
 

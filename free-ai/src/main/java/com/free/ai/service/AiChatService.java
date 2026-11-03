@@ -75,6 +75,7 @@ public class AiChatService {
                     .name(handler.displayName())
                     .model(modelOf(options))
                     .jsonMode(options.isJsonMode())
+                    .maxTokens(options.getMaxTokens())
                     .build());
         }
 
@@ -294,11 +295,12 @@ public class AiChatService {
             return;
         }
 
-        boolean truncated = "length".equals(state.finishReason);
+        boolean lengthLimited = "length".equals(state.finishReason);
+        boolean truncated = lengthLimited;
         if (!StringUtils.hasText(content)) {
-            String message = truncated
-                    ? "模型输出达到长度上限（max_tokens=" + state.options.getMaxTokens()
-                    + "），未能返回可用内容；请缩小需求范围，或调大该场景的 max-tokens 后重试"
+            String message = lengthLimited
+                    ? "AI 输出达到长度上限（max_tokens=" + state.options.getMaxTokens()
+                    + "），未能返回可用内容；请缩小需求范围后重试"
                     : "模型未返回内容，请稍后重试";
             persistTerminal(state, "failed", 1200, message, truncated, usage);
             sendError(state, 1200, message, true, false);
@@ -318,13 +320,22 @@ public class AiChatService {
         if (parsed.getWarnings() == null) {
             parsed.setWarnings(new ArrayList<>());
         }
+        String byteLimitMessage = "生成结果超过 " + properties.getLimits().getMaxSchemaBytes()
+                + " 字节上限，应用前请确认完整性";
         if (parsed.getSchemaBytes() > properties.getLimits().getMaxSchemaBytes()) {
             truncated = true;
-            parsed.getWarnings().add("生成结果超过 " + properties.getLimits().getMaxSchemaBytes() + " 字节上限，应用前请确认完整性");
+            if (!parsed.getWarnings().contains(byteLimitMessage)) {
+                parsed.getWarnings().add(byteLimitMessage);
+            }
         }
-        if (truncated) {
-            parsed.getWarnings().add("模型输出达到长度上限（max_tokens=" + state.options.getMaxTokens()
-                    + "），结果可能不完整；请缩小修改范围，或调大该场景的 max-tokens 后重试");
+        String truncatedMessage = null;
+        if (lengthLimited) {
+            truncatedMessage = tokenLimitMessage(state);
+            if (!parsed.getWarnings().contains(truncatedMessage)) {
+                parsed.getWarnings().add(truncatedMessage);
+            }
+        } else if (truncated) {
+            truncatedMessage = byteLimitMessage;
         }
 
         LocalDateTime now = LocalDateTime.now();
@@ -336,7 +347,8 @@ public class AiChatService {
         }
 
         long durationMs = System.currentTimeMillis() - state.startedAt;
-        boolean sent = state.writer.event("done", donePayload(state, content, parsed, usage, truncated, durationMs));
+        boolean sent = state.writer.event("done", donePayload(state, content, parsed, usage,
+                truncated, truncatedMessage, durationMs));
         state.writer.complete();
         release(state, usage.totalTokens);
 
@@ -479,7 +491,8 @@ public class AiChatService {
     }
 
     private Map<String, Object> donePayload(StreamState state, String content, ParsedResult parsed,
-                                            UsageNumbers usage, boolean truncated, long durationMs) {
+                                            UsageNumbers usage, boolean truncated,
+                                            String truncatedMessage, long durationMs) {
         Map<String, Object> done = new LinkedHashMap<>();
         done.put("conversationId", state.conversationId);
         done.put("messageId", state.assistantMessageId);
@@ -489,10 +502,18 @@ public class AiChatService {
         done.put("usage", usagePayload(usage));
         done.put("durationMs", durationMs);
         done.put("truncated", truncated);
+        // 截断时给前端一句可直接展示的提示；未截断为 null
+        done.put("truncatedMessage", truncatedMessage);
         done.put("reasoningChars", state.reasoning.length());
         done.put("model", state.requestedModel);
         done.put("upstreamModel", state.upstreamModel);
         return done;
+    }
+
+    /** 输出被 max_tokens 截断时给用户的提示文案（前端可直接展示） */
+    private String tokenLimitMessage(StreamState state) {
+        return "AI 输出达到长度上限（max_tokens=" + state.options.getMaxTokens()
+                + "），结果可能不完整；请缩小需求范围或分步生成后重试";
     }
 
     private void sendError(StreamState state, int code, String message, boolean retryable, boolean partial) {

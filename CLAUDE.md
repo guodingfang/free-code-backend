@@ -149,7 +149,13 @@ com.free.page
   compose 里业务服务不发布端口的原因：一旦发布，外部即可伪造 `X-User-Id` 冒充任意用户。
   新增对外暴露方式时务必保持这条边界。
 - 白名单（网关 `WHITE_LIST`）：`/api/auth/login`、`/api/auth/refresh`、`/api/auth/logout`、
-  `/api/auth/exchange`、`/api/demo`、`/api/demo/**`。
+  `/api/auth/exchange`、`/api/demo`、`/api/demo/**`、`/api/pages/published`。
+  ⚠️ 最后一个必须**精确匹配**：`/api/pages/detail` 返回工作副本且不校验发布状态，若写成
+  `/api/pages/**` 会把草稿暴露出去。`/api/pages/published` 只读发布快照。
+- **白名单是「可选身份」而非直接透传**（`AuthGlobalFilter.passWithOptionalIdentity`）：先剥离入站
+  `X-User-Id` / `X-Username` / `X-Token-Jti`（历史上白名单分支不剥离，存在伪造身份头问题），再尽力
+  验签 `Authorization`，有效且未被拉黑才注入真实身份；token 缺失/无效/已拉黑/Redis 异常一律按匿名
+  放行。`/api/pages/published` 对所有环境都匿名开放，注入的身份不参与放行判定。
 - `JWT.SECRET` 必须**网关与 free-system 一致**（前者验签、后者签发）。本地默认值
   `free-code-default-secret-key-2024`，compose 里用 `JWT_SECRET` 环境变量注入另一个默认值 —— 两处
   默认值不同，跨环境联调时不要混用。
@@ -189,15 +195,18 @@ com.free.page
 - 结果解析：页面场景用 `ResultParser.parse`（PageSchema/信封/raw），结构化场景用
   `ResultParser.parseStructured`（对象或数组、只在明确信封时解包 `schema`）。
 - 超时语义：总超时（`ai.provider.stream-timeout`，默认 180s）**发 SSE `error`**
-  （`code=1200`、`retryable=true`），不再发 `done`；只有上游正常结束但 `finish_reason=length`
-  才在 `done` 里给 `truncated=true`。
+  （`code=1200`、`retryable=true`），不再发 `done`。
+- 截断语义：上游 `finish_reason=length`（或结果超 `max-schema-bytes`）时在 `done` 给
+  `truncated=true`，并新增 `truncatedMessage`（可直接展示的中文提示，未截断为 `null`，同一句也进
+  `result.warnings`）；正文为空且被截断时不发 `done`，改发 `error(1200, retryable=true)`。
+  `/api/ai/config.scenes[].maxTokens` 暴露各场景上限，前端可据此提示。
 - 输出节奏：正文 `delta` 先经 `DeltaPacer` 按 `ai.stream.*`（默认 3 字符/20ms ≈ 150 字符/秒）
   重新切片再发送，`reasoning` 不限速；累计额外延迟超过 `max-extra-delay`（15s）或积压超过
   `max-buffer-chars` 时全量下发剩余内容，避免拖慢整体耗时。节奏参数经 `/api/ai/config.stream` 暴露。
 - 上游：内网 OpenAI 兼容网关（默认 `http://192.168.9.188:13000/v1`），默认模型 `deepseek-flash`，
   可切换 `deepseek-v4-pro` / `deepseek-v4-flash`（`ai.models.allowed` 白名单 + 场景 `model` 覆盖默认）。
   `max_tokens` **包含 reasoning token**，太小会得到空 content + `finish_reason=length`；
-  页面场景要回吐整份 PageSchema，默认 `max-tokens: 65536`（结构化场景 8192/12288）。
+  页面场景要回吐整份 PageSchema，默认 `max-tokens: 131072`（结构化场景 8192/12288）。
 - 密钥只从 `DEEPSEEK_API_KEY`（环境变量/Nacos）注入；缺失时服务照常启动，`/api/ai/config`
   返回 `enabled=false`，流接口返回业务错误。**不要提交密钥，也不要在日志里打印 prompt / Authorization。**
 - 默认限额：每人每天 200 次 / 200 万 tokens、单用户单流、单实例最多 50 条并发流；
@@ -231,6 +240,10 @@ com.free.page
   所以前端分流依据是**请求 URL 排除名单**，不是 code 本身。`/api/auth/exchange` 失败只返回同一句文案
   （票据不存在/已用过/已过期不区分），避免被探测。
 - 字段命名与前端 `packages/types`、mock 返回一致（驼峰）。分页响应 `{ list/rows, total }`。
+- **时间字段统一序列化为 `yyyy-MM-dd HH:mm:ss`（24 小时制，北京时间）**，如 `2026-11-03 14:05:09`，
+  不再返回 ISO 的 `2026-11-03T14:05:09`。由 `free-common` 的 `JacksonConfig` 全局配置；
+  各服务启动类把 JVM 默认时区设为 `Asia/Shanghai`（容器默认 UTC，不设会偏 8 小时）。
+  仅影响响应序列化，请求体仍按 Jackson 默认的 ISO 格式解析。
 - ⚠️ **唯一例外：`POST /api/ai/chat/stream` 成功时返回 `text/event-stream`**（`SseEmitter`），
   不是 `R`；流开始前的校验/配额/未配置错误仍是普通 JSON `R`。前端必须用 `fetch` + `ReadableStream`
   （`EventSource` 不能 POST、不能带 Authorization），并按响应 `Content-Type` 分流。事件协议见
@@ -247,6 +260,17 @@ com.free.page
   大 JSON Schema 进 MongoDB（`page_schemas`、`page_schema_versions`、`template_schemas`、
   `component_contents`），Mongo 库名同为 `free_page`。**AI 会话另用 Mongo 库 `free_ai`**
   （`ai_conversations` / `ai_messages`），不新增 MySQL 表，会话按网关注入的 userId 隔离。
+- **环境部署用指针表 `pg_page_env`**（`page_id + env → version`，写侧 env 是 `test` / `pre` / `prod`）：
+  同一版本可被两个环境同时指向，`POST /api/pages/deploy` 只改指针、不建版本；`publish` 建新版本
+  并顺带部署到目标环境（缺省 prod）；`offline` 传 env 只摘该环境指针（摘空后同时置 offline，避免旧回落语义复活），不传则清空全部。`GET
+  /api/pages/published?env=` 支持 `dev` / `test` / `pre` / `prod`（缺省 prod）：
+  `dev` **始终读 Mongo 工作副本**（未发布 / 已下线也可匿名读，不写指针，`publish`/`deploy`/`offline` 传 `dev` 返回 1001）；
+  `test`/`pre`/`prod` 按指针取发布快照，**只要已部署就允许匿名读取**，未部署统一 1100；
+  `prod` **仅在该页面完全没有环境指针时**回落旧语义（`status=published` + `pg_page.version`）。
+  响应里的 `module.envs` 只返回 `envs[env]` 这一个配置对象（严格匹配、缺失为 `{}`，不做 `prd`→`prod` 别名），
+  模块/数据源的 `interceptors` 会把 `valueByEnv[env]` 解析进 `value` 并删除 `valueByEnv`；
+  拦截器条目（含 token 等敏感请求头）**原样保留、不丢弃**，环境兜底到真实凭据时也会下发
+  ——取值逻辑在 `PageEnvSupport`，改公开读取语义先看它。
 - **free-ai 不保存用户上传的输入 PageSchema**：只记 `pageId` / 输出 `schemaHash` / 字节数；
   上游 `reasoning_content` 只存字符数，不存原文。
 - **Jackson**：`JacksonConfig` 只把包装类型 `Long` 序列化成字符串（防雪花 id 超 JS 安全整数精度丢失）。
@@ -268,8 +292,10 @@ AI：`ai:quota:req:{userId}:{yyyyMMdd}`、`ai:quota:tok:{userId}:{yyyyMMdd}`、
 - **`@RequirePerm` 全仓零使用**。注解 + `RequirePermAspect`（读 `sys:perm:{userId}` 校验权限码，
   `*` 表示 admin 全量）已就绪，但没有任何 Controller 标注它 —— 目前接口只靠「网关鉴权 + 登录态」保护，
   **没有细粒度权限校验**。
-- **`@AuditLog` 全仓零使用**。`AuditAspect`（SpEL 解析 targetId，落 `sys_log`）在 free-system 里就绪，
-  但没有方法标注它，写操作目前不产生审计日志。`AuditAspect` 只存在于 free-system，free-page 无审计。
+- **`@AuditLog` 只覆盖 free-system 的写操作**。`AuditAspect`（SpEL 解析 `targetId` / `detail`，
+  落 `sys_log`）在 free-system 里已接线：用户 / 角色 / 菜单的增删改、重置密码、系统设置更新、
+  票据签发都标了注解。`refresh` 按设计**不记**审计（噪音）。切面只在 free-system，
+  free-page 的写操作（页面发布 / 删除等）仍无审计；失败的调用也不写日志（只在 `proceed()` 成功后记录）。
 - **渲染缓存 / 页面热缓存 / 网关限流均未实现**（见 `docs/并发安全与分布式锁设计文档.md` §3.5 埋坑清单）。
 - **并发控制尚未落地（free-page）**：free-page 无 Redisson、无 `tryLock`、无 `setIfAbsent`。
   该文档的核心结论是：绝大多数「并发问题」**不该用分布式锁解**（该用单命令原子化 / 唯一索引 / 乐观锁），
@@ -285,6 +311,9 @@ AI：`ai:quota:req:{userId}:{yyyyMMdd}`、`ai:quota:tok:{userId}:{yyyyMMdd}`、
   （只改 `CORS_ALLOWED_ORIGINS` 环境变量即可，不用改代码）。CORS 拒绝的表现是 **403 + 空 body + 无日志**，
   排障时别误判成业务 403。
 - `jwt.secret` 的默认值是刻意保留的开发期妥协，**上生产前必须通过环境变量收紧**。
+- `GET /api/pages/published?env=dev` 会**匿名返回未发布的工作副本**（产品需求：开发预览）。
+  这等于草稿 / 已下线页面可被任何知道 pageId 的人读取；若生产要收紧，应改为 `dev` 需要登录态。
+  另外该接口现在**原样下发拦截器里的 token**，模块默认值里不要放可用凭据。
 - `DEEPSEEK_API_KEY` 曾以明文出现在沟通记录中，**上生产前必须到上游网关轮换**；仓库里只允许
   `${DEEPSEEK_API_KEY:}` 占位。`free-ai` 的 `base-url` host 必须在 `ai.provider.host-allowlist` 内，
   防止配置被改成 SSRF 目标；`allow-insecure-base-url=true` 仅因内网 HTTP。
@@ -293,10 +322,11 @@ AI：`ai:quota:req:{userId}:{yyyyMMdd}`、`ai:quota:tok:{userId}:{yyyyMMdd}`、
 
 ## 设计文档
 
-`docs/` 下有五份权威文档，代码与文档冲突时以**代码**为准，但改动方向应以文档为参考：
+`docs/` 下有六份权威文档，代码与文档冲突时以**代码**为准，但改动方向应以文档为参考：
 
 - `SpringCloud后端服务设计文档.md` —— 架构、21 张表 / 集合、API 契约（§4）、认证（§5）、部署（§6）。
 - `AI大模型服务设计文档.md` —— free-ai 架构、API/SSE 协议、场景/prompt、Mongo/Redis、配额、安全、部署。
 - `AI前端对接文档.md` —— 给前端的接入文档：fetch/SSE 解析、类型、校验、会话、错误重试、常见坑。
+- `页面多环境部署-前端对接.md` —— dev/test/pre/prod 环境语义、`deploy`/`publish`/`offline`/`published` 的 `env` 与前端对接。
 - `并发安全与分布式锁设计文档.md` —— 并发问题分类与「何时该/不该用分布式锁」，动手改并发前必读。
 - `Dubbo示例与选型说明.md` —— Dubbo 选型说明。

@@ -25,9 +25,10 @@ public class LogServiceImpl implements LogService {
         Page<SysLog> pageParam = new Page<>(page != null ? page : 1, pageSize != null ? pageSize : 10);
 
         LambdaQueryWrapper<SysLog> wrapper = new LambdaQueryWrapper<SysLog>()
-                .like(StringUtils.hasText(keyword), SysLog::getDetail, keyword)
-                .or()
-                .like(StringUtils.hasText(keyword), SysLog::getOperator, keyword)
+                .and(StringUtils.hasText(keyword), w -> w
+                        .like(SysLog::getDetail, keyword)
+                        .or()
+                        .like(SysLog::getOperator, keyword))
                 .eq(StringUtils.hasText(action), SysLog::getAction, action)
                 .orderByDesc(SysLog::getCreatedAt);
 

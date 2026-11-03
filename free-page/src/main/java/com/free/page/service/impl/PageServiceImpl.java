@@ -6,6 +6,7 @@ import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.free.common.constant.ResultCode;
 import com.free.common.core.PageResult;
 import com.free.common.exception.BusinessException;
+import com.free.page.mapper.PgPageEnvMapper;
 import com.free.page.mapper.PgPageMapper;
 import com.free.page.mapper.PgPageVersionMapper;
 import com.free.page.mapper.PgModuleMapper;
@@ -15,9 +16,11 @@ import com.free.page.model.document.PageSchemaVersionDoc;
 import com.free.page.model.document.TemplateSchemaDoc;
 import com.free.page.model.dto.PageCreateDTO;
 import com.free.page.model.entity.PgPage;
+import com.free.page.model.entity.PgPageEnv;
 import com.free.page.model.entity.PgPageVersion;
 import com.free.page.model.entity.PgModule;
 import com.free.page.model.entity.PgTemplate;
+import com.free.page.model.vo.PageEnvVO;
 import com.free.page.model.vo.PageMetaVO;
 import com.free.page.model.vo.PageVersionVO;
 import com.free.page.repository.PageSchemaRepository;
@@ -25,7 +28,9 @@ import com.free.page.repository.PageSchemaVersionRepository;
 import com.free.page.repository.TemplateSchemaRepository;
 import com.free.page.service.PageService;
 import com.free.page.service.TemplateService;
+import com.free.page.util.PageEnvSupport;
 import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
 import org.springframework.data.mongodb.core.MongoTemplate;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -40,12 +45,19 @@ import java.util.Objects;
 import java.util.Set;
 import java.util.stream.Collectors;
 
+@Slf4j
 @Service
 @RequiredArgsConstructor
 public class PageServiceImpl implements PageService {
 
+    private static final String ENV_DEV = PageEnvSupport.ENV_DEV;
+    private static final String ENV_TEST = PageEnvSupport.ENV_TEST;
+    private static final String ENV_PRE = PageEnvSupport.ENV_PRE;
+    private static final String ENV_PROD = PageEnvSupport.ENV_PROD;
+
     private final PgPageMapper pageMapper;
     private final PgPageVersionMapper pageVersionMapper;
+    private final PgPageEnvMapper pageEnvMapper;
     private final PgModuleMapper moduleMapper;
     private final PgTemplateMapper templateMapper;
     private final PageSchemaRepository schemaRepository;
@@ -54,7 +66,8 @@ public class PageServiceImpl implements PageService {
     private final MongoTemplate mongoTemplate;
 
     @Override
-    public PageResult<PageMetaVO> list(Integer page, Integer pageSize, String keyword, String status, Boolean deleted) {
+    public PageResult<PageMetaVO> list(Integer page, Integer pageSize, String keyword, String status,
+                                      Long moduleId, Boolean deleted) {
         Page<PgPage> pageParam = new Page<>(page != null ? page : 1, pageSize != null ? pageSize : 10);
 
         Page<PgPage> result;
@@ -62,12 +75,13 @@ public class PageServiceImpl implements PageService {
             // 回收站：PgPage 上的 @TableLogic 会让所有内建查询强制追加 deleted = 0，
             // 用 wrapper 再拼 deleted = 1 只会得到恒空结果集，必须走自定义 SQL。
             // 分页插件会就地填充传入的 pageParam（records + total）。
-            pageMapper.selectDeletedPage(pageParam, keyword, status);
+            pageMapper.selectDeletedPage(pageParam, keyword, status, moduleId);
             result = pageParam;
         } else {
             LambdaQueryWrapper<PgPage> wrapper = new LambdaQueryWrapper<PgPage>()
                     .like(StringUtils.hasText(keyword), PgPage::getName, keyword)
                     .eq(StringUtils.hasText(status), PgPage::getStatus, status)
+                    .eq(moduleId != null, PgPage::getModuleId, moduleId)
                     .orderByDesc(PgPage::getUpdatedAt);
             result = pageMapper.selectPage(pageParam, wrapper);
         }
@@ -149,6 +163,144 @@ public class PageServiceImpl implements PageService {
     }
 
     @Override
+    public Map<String, Object> getPublishedSchema(Long id, String env) {
+        String targetEnv = normalizeEnv(env);
+
+        PgPage page = pageMapper.selectById(id);
+        if (page == null) {
+            throw publishedNotFound("页面不存在或已删除: " + id);
+        }
+
+        // dev = 开发环境预览：始终返回最新保存的工作副本（未发布 / 已下线也可读），不使用部署指针
+        if (ENV_DEV.equals(targetEnv)) {
+            return workingCopySchema(page);
+        }
+
+        Integer resolvedVersion;
+        String schemaRef;
+        // 一次取出全部环境指针：既能定位目标环境，也能判断该页面是否已改用「环境部署」语义
+        List<PgPageEnv> pointers = pageEnvMapper.selectList(
+                new LambdaQueryWrapper<PgPageEnv>().eq(PgPageEnv::getPageId, id));
+        PgPageEnv pointer = pointers.stream()
+                .filter(p -> targetEnv.equals(p.getEnv()))
+                .findFirst()
+                .orElse(null);
+        if (pointer != null) {
+            resolvedVersion = pointer.getVersion();
+            schemaRef = pointer.getSchemaRef();
+        } else if (ENV_PROD.equals(targetEnv) && pointers.isEmpty()) {
+            // 兼容未执行 V4 回填的旧库：沿用旧的「pg_page.version 即生产版本」语义。
+            // 注意必须要求该页面一条指针都没有——否则「只下线 prod」后指针为空集里的 prod 缺失，
+            // 回落逻辑会把已下线的生产版本复活。
+            if (!"published".equals(page.getStatus())) {
+                throw publishedNotFound("页面未发布: " + id + ", status=" + page.getStatus());
+            }
+            if (page.getVersion() == null) {
+                throw publishedNotFound("页面版本号为空: " + id);
+            }
+            resolvedVersion = page.getVersion();
+            schemaRef = null;
+        } else {
+            throw publishedNotFound("页面未部署到环境: pageId=" + id + ", env=" + targetEnv);
+        }
+
+        if (!StringUtils.hasText(schemaRef)) {
+            PgPageVersion pageVersion = findVersion(id, resolvedVersion);
+            if (pageVersion == null || !StringUtils.hasText(pageVersion.getSchemaRef())) {
+                throw publishedNotFound("发布版本记录缺失: pageId=" + id + ", version=" + resolvedVersion);
+            }
+            schemaRef = pageVersion.getSchemaRef();
+        }
+
+        PageSchemaVersionDoc snapshot = schemaVersionRepository.findById(schemaRef).orElse(null);
+        if (snapshot == null || !String.valueOf(id).equals(snapshot.getPageId())) {
+            throw publishedNotFound("发布快照缺失或归属不匹配: schemaRef=" + schemaRef);
+        }
+
+        // 快照不存 pageName / moduleId，按当前 pg_page 元数据补齐（改名 / 换模块即时生效）
+        Map<String, Object> source = snapshot.getSchema() != null ? snapshot.getSchema() : Map.of();
+        Map<String, Object> result = new HashMap<>();
+        result.put("pageId", String.valueOf(id));
+        result.put("pageName", page.getName());
+        result.put("moduleId", page.getModuleId() != null ? String.valueOf(page.getModuleId()) : null);
+        result.put("config", withDefault(source.get("config"), new HashMap<>()));
+        result.put("events", withDefault(source.get("events"), new ArrayList<>()));
+        result.put("apis", withDefault(source.get("apis"), new HashMap<>()));
+        result.put("variables", withDefault(source.get("variables"), new ArrayList<>()));
+        result.put("elements", withDefault(source.get("elements"), new ArrayList<>()));
+        result.put("elementsMap", withDefault(source.get("elementsMap"), new HashMap<>()));
+        result.put("dicts", withDefault(source.get("dicts"), new HashMap<>()));
+        result.put("version", resolvedVersion);
+        return result;
+    }
+
+    /**
+     * dev 环境视图：与发布快照同形，数据来自 MongoDB 工作副本。
+     * <p>
+     * 不校验发布状态、不要求部署指针；页面被逻辑删除时上层已返回 1100。
+     */
+    private Map<String, Object> workingCopySchema(PgPage page) {
+        PageSchemaDoc schema = schemaRepository.findByPageId(String.valueOf(page.getId()));
+        if (schema == null) {
+            throw publishedNotFound("页面工作副本缺失: " + page.getId());
+        }
+        // moduleId 以 MySQL 元数据为准，缺失时才回查 schema（与 /detail 一致）
+        Long moduleId = page.getModuleId();
+        if (moduleId == null && StringUtils.hasText(schema.getModuleId())) {
+            try {
+                moduleId = Long.parseLong(schema.getModuleId());
+            } catch (NumberFormatException ignored) {
+                // schema 中的历史脏数据，忽略
+            }
+        }
+
+        Map<String, Object> result = new HashMap<>();
+        result.put("pageId", String.valueOf(page.getId()));
+        result.put("pageName", page.getName());
+        result.put("moduleId", moduleId != null ? String.valueOf(moduleId) : null);
+        result.put("config", withDefault(schema.getConfig(), new HashMap<>()));
+        result.put("events", withDefault(schema.getEvents(), new ArrayList<>()));
+        result.put("apis", withDefault(schema.getApis(), new HashMap<>()));
+        result.put("variables", withDefault(schema.getVariables(), new ArrayList<>()));
+        result.put("elements", withDefault(schema.getElements(), new ArrayList<>()));
+        result.put("elementsMap", withDefault(schema.getElementsMap(), new HashMap<>()));
+        result.put("dicts", withDefault(schema.getDicts(), new HashMap<>()));
+        result.put("version", schema.getVersion());
+        return result;
+    }
+
+    private PgPageVersion findVersion(Long pageId, Integer version) {
+        if (version == null) {
+            return null;
+        }
+        return pageVersionMapper.selectOne(
+                new LambdaQueryWrapper<PgPageVersion>()
+                        .eq(PgPageVersion::getPageId, pageId)
+                        .eq(PgPageVersion::getVersion, version)
+                        .orderByDesc(PgPageVersion::getId)
+                        .last("LIMIT 1")
+        );
+    }
+
+    /**
+     * 环境参数归一化：缺省 prod；只接受 dev / test / pre / prod。
+     * dev 仅用于读取工作副本，写操作走 {@link PageEnvSupport#requireDeployable(String)}。
+     */
+    private String normalizeEnv(String env) {
+        return PageEnvSupport.normalize(env);
+    }
+
+    private BusinessException publishedNotFound(String detail) {
+        // 对外统一「不存在或未发布」，避免通过错误信息探测页面状态
+        log.debug("公开页面不可读: {}", detail);
+        return new BusinessException(ResultCode.NOT_FOUND, "页面不存在或未发布");
+    }
+
+    private Object withDefault(Object value, Object defaultValue) {
+        return value != null ? value : defaultValue;
+    }
+
+    @Override
     @Transactional
     public PageMetaVO saveSchema(Long id, Map<String, Object> schemaData, String operator) {
         PgPage page = pageMapper.selectById(id);
@@ -193,7 +345,8 @@ public class PageServiceImpl implements PageService {
 
     @Override
     @Transactional
-    public PageMetaVO publish(Long id, String operator) {
+    public PageMetaVO publish(Long id, String env, String operator) {
+        String targetEnv = PageEnvSupport.requireDeployable(env);
         PgPage page = pageMapper.selectById(id);
         if (page == null) {
             throw new BusinessException(ResultCode.NOT_FOUND, "页面不存在");
@@ -227,20 +380,102 @@ public class PageServiceImpl implements PageService {
             // 更新工作副本版本号
             schema.setVersion(newVersion);
             schemaRepository.save(schema);
+
+            // 发布即部署到目标环境（缺省 prod，保持原有语义）
+            upsertEnvPointer(id, targetEnv, newVersion, versionDoc.getId(), operator);
         }
 
         return toMetaVO(page);
     }
 
     @Override
-    public PageMetaVO offline(Long id) {
+    @Transactional
+    public PageMetaVO offline(Long id, String env) {
         PgPage page = pageMapper.selectById(id);
         if (page == null) {
             throw new BusinessException(ResultCode.NOT_FOUND, "页面不存在");
         }
-        page.setStatus("offline");
-        pageMapper.updateById(page);
+        if (StringUtils.hasText(env)) {
+            // 只下线某个环境：移除该环境指针，不影响其它环境
+            pageEnvMapper.delete(new LambdaQueryWrapper<PgPageEnv>()
+                    .eq(PgPageEnv::getPageId, id)
+                    .eq(PgPageEnv::getEnv, PageEnvSupport.requireDeployable(env)));
+            // 若已没有任何环境在部署该页面，把汇总状态也置为 offline，
+            // 否则旧的 prod 回落语义（status=published）会把刚下线的版本重新暴露出去
+            Long remaining = pageEnvMapper.selectCount(
+                    new LambdaQueryWrapper<PgPageEnv>().eq(PgPageEnv::getPageId, id));
+            if (remaining == null || remaining == 0) {
+                page.setStatus("offline");
+                pageMapper.updateById(page);
+            }
+        } else {
+            // 全部下线：移除所有环境指针并改页面状态（与旧行为一致）
+            pageEnvMapper.delete(new LambdaQueryWrapper<PgPageEnv>()
+                    .eq(PgPageEnv::getPageId, id));
+            page.setStatus("offline");
+            pageMapper.updateById(page);
+        }
         return toMetaVO(page);
+    }
+
+    @Override
+    @Transactional
+    public PageEnvVO deploy(Long id, Integer version, String env, String operator) {
+        PgPage page = pageMapper.selectById(id);
+        if (page == null) {
+            throw new BusinessException(ResultCode.NOT_FOUND, "页面不存在");
+        }
+        String targetEnv = PageEnvSupport.requireDeployable(env);
+
+        PgPageVersion versionRecord = findVersion(id, version);
+        if (versionRecord == null || !StringUtils.hasText(versionRecord.getSchemaRef())) {
+            throw new BusinessException(ResultCode.NOT_FOUND, "版本快照不存在");
+        }
+        PageSchemaVersionDoc snapshot = schemaVersionRepository.findById(versionRecord.getSchemaRef()).orElse(null);
+        if (snapshot == null || !String.valueOf(id).equals(snapshot.getPageId())) {
+            throw new BusinessException(ResultCode.NOT_FOUND, "版本快照不存在");
+        }
+
+        PgPageEnv pointer = upsertEnvPointer(id, targetEnv, version, versionRecord.getSchemaRef(), operator);
+        return toEnvVO(pointer);
+    }
+
+    /**
+     * 把页面在指定环境的指针指向某个版本；不存在则创建，存在则更新。
+     */
+    private PgPageEnv upsertEnvPointer(Long pageId, String env, Integer version, String schemaRef, String operator) {
+        PgPageEnv pointer = pageEnvMapper.selectOne(new LambdaQueryWrapper<PgPageEnv>()
+                .eq(PgPageEnv::getPageId, pageId)
+                .eq(PgPageEnv::getEnv, env)
+                .last("LIMIT 1"));
+        LocalDateTime now = LocalDateTime.now();
+        if (pointer == null) {
+            pointer = new PgPageEnv();
+            pointer.setPageId(pageId);
+            pointer.setEnv(env);
+            pointer.setVersion(version);
+            pointer.setSchemaRef(schemaRef);
+            pointer.setOperator(operator);
+            pointer.setDeployedAt(now);
+            pageEnvMapper.insert(pointer);
+        } else {
+            pointer.setVersion(version);
+            pointer.setSchemaRef(schemaRef);
+            pointer.setOperator(operator);
+            pointer.setDeployedAt(now);
+            pageEnvMapper.updateById(pointer);
+        }
+        return pointer;
+    }
+
+    private PageEnvVO toEnvVO(PgPageEnv pointer) {
+        return PageEnvVO.builder()
+                .pageId(String.valueOf(pointer.getPageId()))
+                .env(pointer.getEnv())
+                .version(pointer.getVersion())
+                .operator(pointer.getOperator())
+                .deployedAt(pointer.getDeployedAt())
+                .build();
     }
 
     @Override
@@ -396,6 +631,14 @@ public class PageServiceImpl implements PageService {
                         .eq(PgPageVersion::getPageId, id)
                         .orderByDesc(PgPageVersion::getVersion)
         );
+
+        // 版本与环境是多对一：一次查完当前部署指针，避免逐版本查询
+        Map<Integer, List<String>> envsByVersion = pageEnvMapper.selectList(
+                        new LambdaQueryWrapper<PgPageEnv>().eq(PgPageEnv::getPageId, id))
+                .stream()
+                .collect(Collectors.groupingBy(PgPageEnv::getVersion,
+                        Collectors.mapping(PgPageEnv::getEnv, Collectors.toList())));
+
         return versions.stream().map(v -> PageVersionVO.builder()
                 .id(String.valueOf(v.getId()))
                 .pageId(String.valueOf(v.getPageId()))
@@ -403,8 +646,29 @@ public class PageServiceImpl implements PageService {
                 .operator(v.getOperator())
                 .remark(v.getRemark())
                 .createdAt(v.getCreatedAt())
+                .envs(orderEnvs(envsByVersion.get(v.getVersion())))
                 .build()
         ).collect(Collectors.toList());
+    }
+
+    /**
+     * 环境展示顺序固定为 test、pre、prod；未知值忽略（dev 读工作副本，不参与部署）。
+     */
+    private List<String> orderEnvs(List<String> envs) {
+        List<String> ordered = new ArrayList<>();
+        if (envs == null) {
+            return ordered;
+        }
+        if (envs.contains(ENV_TEST)) {
+            ordered.add(ENV_TEST);
+        }
+        if (envs.contains(ENV_PRE)) {
+            ordered.add(ENV_PRE);
+        }
+        if (envs.contains(ENV_PROD)) {
+            ordered.add(ENV_PROD);
+        }
+        return ordered;
     }
 
     private PageMetaVO toMetaVO(PgPage page) {

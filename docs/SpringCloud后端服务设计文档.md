@@ -261,6 +261,26 @@
 > ② 冗余式：version 字段直接存整段 schema JSON（MySQL JSON 列）。实现简单但页多版本多时表膨胀。
 > 方案①下 `page_versions` 的 schema 用 Mongo collection `page_schema_versions { _id, pageId, version, schema, createdAt }`。
 
+**pg_page_env（页面环境部署指针）** — 对齐 `PgPageEnv`
+
+| 列 | 类型 | 说明 |
+| --- | --- | --- |
+| id | BIGINT | PK |
+| page_id | BIGINT | UK(page_id, env) |
+| env | VARCHAR(16) | `test` / `pre` / `prod` |
+| version | INT | 指向 `pg_page_version.version`，**不新建版本** |
+| schema_ref | VARCHAR(100) | 冗余对应快照 `_id`，省一次解析 |
+| operator | VARCHAR(50) | 部署人 |
+| deployed_at | DATETIME | 最近一次部署时间 |
+| created_at / updated_at | DATETIME | |
+
+> **为什么用指针表**：同一份快照可以被 test / pre / prod 同时指向，也可以在环境间前后移动而不再产生版本记录。
+> `dev` 不写入指针表：它始终读取 Mongo 工作副本，用于未发布预览。
+> 发布（`publish`）仍生成新版本并顺带把目标环境指过去；部署（`deploy`）只改指针。
+> `pg_page.status` / `pg_page.version` 仍保留为「最近一次发布」的汇总视图；生产环境在新表无记录时
+> 回落到旧语义（`status=published` 且读 `pg_page.version` 的快照），保证未跑 `V4__add_page_env.sql` 的库照常可读。
+
+
 **pg_template（模板）** — 对齐 `TemplateItem`
 
 | 列 | 类型 | 说明 |
@@ -677,24 +697,28 @@ erDiagram
 
 | 方法/路径                           | 说明          | 响应 data / 说明                                                                                             |
 | ------------------------------- | ----------- | -------------------------------------------------------------------------------------------------------- |
-| POST `/api/pages/list`                | 列表          | body: `page?, pageSize?, keyword?, status?, deleted?`；返回 `{ list: PageMeta[], total }`；按 updatedAt 倒序 |
+| POST `/api/pages/list`                | 列表          | body: `page?, pageSize?, keyword?, status?, moduleId?, deleted?`；返回 `{ list: PageMeta[], total }`；按 updatedAt 倒序 |
 | POST `/api/pages`               | 新建          | `{ name, description?, author }`；建 meta（draft, version=1）+ 空 schema → PageMeta                           |
 | GET `/api/pages/detail`       | 打开页面（取工作副本） | params: `id`；直接返回 **PageSchema**（含 elements/elementsMap/config/apis/events…）                                          |
 | GET `/api/pages/bootstrap`    | 编辑器启动聚合 | params: `id`；返回 `{ page, module, styleSets, componentConfigs, settings }`。`page` 与 `/detail` 完全一致；page 取不到则整体失败，其余子资源失败分别降级为 `null/[]/[]/null` |
+| GET `/api/pages/published`    | 页面内容聚合（支持环境） | params: `id`、`env?`（`dev`/`test`/`pre`/`prod`，缺省 `prod`）；返回 `{ page, module, styleSets, dicts, variables, dataSources }`。`dev` 返回**工作副本**（未发布 / 已下线也可读）；`test`/`pre`/`prod` 返回**发布快照**，要求该环境存在部署指针，否则 1100；均可**匿名读取**。其余为页面所属模块的实时资源。`module.envs` / `interceptors` 与数据源 `interceptors` 按当前 `env` 解析（详见下方 published 聚合说明） |
 | POST `/api/pages/update`      | 保存工作副本      | body `{ id, schema: PageSchema, operator? }`；同步 meta.name=pageName、updatedAt → PageMeta；**不记版本**             |
 | POST `/api/pages/delete`   | 删除（软删）      | 置 deleted=1；body `{ id, force?: boolean }`；`force=true` 运维物理删除（禁连带 schema/版本清理，谨慎）→ null                                                  |
-| POST `/api/pages/publish`  | 发布          | body `{ id }`；状态→published、version+1、写版本快照、清 Redis → PageMeta                                                          |
-| POST `/api/pages/offline`  | 下线          | body `{ id }`；状态→offline → PageMeta                                                                                    |
+| POST `/api/pages/publish`  | 发布          | body `{ id, env? }`；env 缺省 `prod`；状态→published、version+1、写版本快照、把目标环境指针指向新版本 → PageMeta                                                          |
+| POST `/api/pages/offline`  | 下线          | body `{ id, env? }`；指定 `env` 只移除该环境指针（另一环境不受影响；若已无任何环境指针则同时把状态置为 offline，防止旧回落语义复活）；不传 `env` 移除全部指针并把状态→offline → PageMeta                                                                                    |
+| POST `/api/pages/deploy`   | 部署已有版本到环境 | body `{ id, version, env }`；把已有版本绑定到 `test`/`pre`/`prod`，**不产生新版本、不改工作副本** → PageEnv                                                                   |
 | POST `/api/pages/restore`  | 恢复          | body `{ id }`；置 deleted=0 → PageMeta                                                                                   |
 | POST `/api/pages/rollback` | 回滚          | body `{ id, version }`；从快照恢复 schema → schema                                                                      |
 | POST `/api/pages/copy`     | 复制          | body `{ id, name?, author }`；深拷贝+新 id → PageMeta                                                                  |
 | POST `/api/pages/template` | 存为模板        | body `{ id, name, description?, author }` → TemplateItem                                                          |
 | POST `/api/pages/module`   | 归属模块        | body `{ id, moduleId }` → PageMeta                                                                                |
-| POST `/api/pages/versions`  | 版本列表 | body: `{ id, page?, pageSize? }` | PageVersionRecord[]                                                                                      |
+| POST `/api/pages/versions`  | 版本列表 | body: `{ id, page?, pageSize? }` | PageVersionRecord[]；每项 `envs` 表示当前指向该版本的环境（`["test"]` / `["test","prod"]` / `[]`）                                                      |
 
 > **GET 详情返回 PageSchema 直接作为工作副本**：Mongo `page_schemas` 存当前工作副本；MySQL pg_page 存 meta。GET 详情 = 取 Mongo 文档返回（即 mock 的 page_schemas 语义）；POST 保存 = 覆写 Mongo 文档 + 更新 pg_page 的 name/updatedAt。发布 = 复制工作副本到 `page_schema_versions` 并 version+1。
 >
 > **bootstrap 聚合**：`page` 直接复用 `/detail` 的扁平原样，不再包一层 `schema`；`module` 按 `page.moduleId` 查询；`styleSets` 按 `module.styleSetIds` 的顺序批量取回（不去重、不排序、跳过不存在项）；`componentConfigs` 全量返回；`settings` 由 free-page 内部调用 free-system `GET /api/system`，任何子资源异常只降级对应字段，不让整个接口失败。
+>
+> **published 聚合（按环境）**：`env` 决定从哪里取内容——`dev` **始终读 Mongo 工作副本**（未发布 / 已下线也可读，不使用部署指针）；`test` / `pre` / `prod` 先查 `pg_page_env` 中 `(page_id, env)` 指针，按指针的 `version` / `schema_ref` 读 `page_schema_versions`；`prod` **仅在完全没有环境指针时**回落到旧语义（`pg_page.status='published'` 且读 `pg_page.version`）。除 `dev` 外**不回落到工作副本**。四种环境**均可匿名读取**，`test`/`pre`/`prod` 未部署统一 1100；网关白名单仍会做可选身份注入，但不参与放行判定。`pageName` / `moduleId` / `version` 用当前 `pg_page` 元数据补齐（改名 / 换模块即时生效；`dev` 的 `version` 为工作副本版本）。`module` / `styleSets` / `dicts` / `variables` / `dataSources` 为模块级**实时数据**，不随发布版本冻结；资源范围为页面所属模块的全部关联资源（按 `pg_module_*` 关系表全量取，不分页、不按页面实际引用裁剪）。变量与数据源只返回 `status=1`；字典没有 status 字段。**按环境取值**由 `PageEnvSupport` 完成：`module.envs` 只返回 `envs[targetEnv]` 这一个配置对象（严格匹配，不做 `prd`→`prod` 别名，缺失为 `{}`，**不再是按环境分组的 Map**）；模块与数据源的 `interceptors` 把条目里的 `valueByEnv[targetEnv]` 覆盖进 `value`，随后删除 `valueByEnv`，该环境没有覆盖时保留原 `value` 兜底。拦截器条目（包括 token 等敏感请求头）**原样保留、不做丢弃**——如果某环境兜底到真实字面量凭据，它会随公开接口下发，请避免在拦截器默认值里存放可用凭据。其余 `envs` / `interceptors` / `headers` 仍做敏感键脱敏（键名含 authorization/cookie/token/api-key/apikey/secret/password/credential 的整键移除），变量 `value` 与数据源 `params` / `body` / `result` / `mockData` 原样返回——**不要在公开字段里存放凭据**。模块未关联或已删除时 `module=null`、四个资源数组为 `[]`。**写操作**（`publish` / `deploy` / `offline`）只接受 `test` / `pre` / `prod`，传 `dev` 返回 1001（`dev` 无需指针）。
 
 ### 4.8 其它页面域资源（free-page）
 
@@ -807,7 +831,8 @@ Gateway 全局过滤器：解析 JWT → 校验签名/有效期/黑名单 → �
 - **鉴权点划分**：
   - 网关（`AuthGlobalFilter`）：仅认证（JWT 签名+有效期+黑名单校验），注入 `X-User-Id` / `X-Username` / `X-Token-Jti` 头（**先剥离入站同名 `X-*` 头再注入**，防客户端伪造身份或 jti），不做细粒度权限（避免网关膨胀）。
   - 业务服务（`@RequirePerm` 切面）：从 Redis 缓存读取用户权限码校验。admin 角色权限码 `*` 全量放行。示例：`@RequirePerm("users")`、`@RequirePerm("pages")`。
-- **公开接口白名单**：`/api/auth/login`、`/api/auth/refresh`、`/api/auth/logout`、`/api/auth/exchange`、`/api/demo`、渲染器读取的发布页预览接口（按需）。`/api/auth/user` 与 `/api/auth/ticket` **不在**白名单（它们的语义就是"验一下当前凭证"）。
+- **公开接口白名单**：`/api/auth/login`、`/api/auth/refresh`、`/api/auth/logout`、`/api/auth/exchange`、`/api/demo`、`/api/pages/published`（匿名读取已发布页面的发布快照 + 模块资源）。`/api/auth/user` 与 `/api/auth/ticket` **不在**白名单（它们的语义就是"验一下当前凭证"）。`/api/pages/published` 必须精确匹配，**不要**扩成 `/api/pages/**`——`/detail`、`/bootstrap` 返回工作副本且不校验发布状态。
+- **白名单的「可选身份」语义**：白名单**不再是直接透传**。网关先剥离入站 `X-User-Id` / `X-Username` / `X-Token-Jti`（防伪造），再尽力解析 `Authorization`：token 有效且不在黑名单时注入真实身份，否则按匿名放行（Redis 异常也按匿名，保证公开页可用）。该接口本身对所有环境都匿名开放（`test` / `pre` / `prod` 只要已部署即可读），可选身份注入仅用于后续扩展，不参与放行判定。
 
 ### 5.3 跨应用登录态：一次性票据换 token
 

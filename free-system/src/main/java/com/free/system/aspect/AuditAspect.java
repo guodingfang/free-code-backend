@@ -9,6 +9,7 @@ import lombok.extern.slf4j.Slf4j;
 import org.aspectj.lang.ProceedingJoinPoint;
 import org.aspectj.lang.annotation.Around;
 import org.aspectj.lang.annotation.Aspect;
+import org.aspectj.lang.reflect.MethodSignature;
 import org.springframework.expression.EvaluationContext;
 import org.springframework.expression.ExpressionParser;
 import org.springframework.expression.spel.standard.SpelExpressionParser;
@@ -44,23 +45,9 @@ public class AuditAspect {
             sysLog.setIp(getClientIp());
             sysLog.setCreatedAt(LocalDateTime.now());
 
-            // 解析 targetId SpEL
-            if (!auditLog.targetId().isEmpty()) {
-                try {
-                    EvaluationContext ctx = new StandardEvaluationContext();
-                    // 将方法参数绑定到 SpEL 上下文
-                    String[] paramNames = ((org.aspectj.lang.reflect.MethodSignature)
-                            joinPoint.getSignature()).getParameterNames();
-                    Object[] args = joinPoint.getArgs();
-                    for (int i = 0; i < paramNames.length; i++) {
-                        ((StandardEvaluationContext) ctx).setVariable(paramNames[i], args[i]);
-                    }
-                    Object targetIdValue = parser.parseExpression(auditLog.targetId()).getValue(ctx);
-                    sysLog.setTargetId(targetIdValue != null ? targetIdValue.toString() : null);
-                } catch (Exception e) {
-                    log.warn("解析审计 targetId SpEL 失败: {}", e.getMessage());
-                }
-            }
+            EvaluationContext ctx = buildContext(joinPoint, result);
+            sysLog.setTargetId(resolve(ctx, auditLog.targetId(), 64));
+            sysLog.setDetail(resolve(ctx, auditLog.detail(), 500));
 
             logMapper.insert(sysLog);
         } catch (Exception e) {
@@ -68,6 +55,43 @@ public class AuditAspect {
         }
 
         return result;
+    }
+
+    /**
+     * 把方法参数（#参数名）和返回值（#result）绑定到 SpEL 上下文。
+     */
+    private EvaluationContext buildContext(ProceedingJoinPoint joinPoint, Object result) {
+        StandardEvaluationContext ctx = new StandardEvaluationContext();
+        String[] paramNames = ((MethodSignature) joinPoint.getSignature()).getParameterNames();
+        Object[] args = joinPoint.getArgs();
+        if (paramNames != null) {
+            for (int i = 0; i < paramNames.length && i < args.length; i++) {
+                ctx.setVariable(paramNames[i], args[i]);
+            }
+        }
+        ctx.setVariable("result", result);
+        return ctx;
+    }
+
+    /**
+     * 解析 SpEL：空表达式返回 null；解析失败降级为 null（不影响业务）；
+     * 结果按列宽截断，避免超出 VARCHAR 长度导致整条日志丢失。
+     */
+    private String resolve(EvaluationContext ctx, String expression, int maxLength) {
+        if (expression == null || expression.isEmpty()) {
+            return null;
+        }
+        try {
+            Object value = parser.parseExpression(expression).getValue(ctx);
+            if (value == null) {
+                return null;
+            }
+            String text = value.toString();
+            return text.length() > maxLength ? text.substring(0, maxLength) : text;
+        } catch (Exception e) {
+            log.warn("解析审计 SpEL 表达式失败: {} - {}", expression, e.getMessage());
+            return null;
+        }
     }
 
     private String getClientIp() {

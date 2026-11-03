@@ -1,5 +1,6 @@
 package com.free.system.service.impl;
 
+import com.free.system.aspect.AuditLog;
 import com.free.system.mapper.SysSettingsMapper;
 import com.free.system.model.entity.SysSettings;
 import com.free.system.service.SettingsService;
@@ -30,6 +31,7 @@ public class SettingsServiceImpl implements SettingsService {
     }
 
     @Override
+    @AuditLog(action = "UPDATE_SETTINGS", actionLabel = "更新系统设置", targetType = "settings", targetId = "1")
     public SysSettings update(SysSettings settings) {
         SysSettings existing = get();
         if (settings.getSiteName() != null) existing.setSiteName(settings.getSiteName());

@@ -78,7 +78,7 @@
     },
     {
       "name": "AI 助手",
-      "description": "编辑器页面生成/修改，SSE 流式返回"
+      "description": "页面生成/修改与接口、结构、Mock、契约、文案、动作、变量、字典、诊断、样式集场景，SSE 流式返回"
     },
     {
       "name": "AI 会话",
@@ -1959,13 +1959,13 @@
           "字典管理"
         ],
         "summary": "字典列表",
-        "description": "分页查询字典，支持按模块筛选",
+        "description": "分页查询字典，支持按模块、字典类型筛选",
         "operationId": "list_5",
         "requestBody": {
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/GenericListDTO"
+                "$ref": "#/components/schemas/DictListDTO"
               }
             }
           },
@@ -2215,13 +2215,13 @@
           "组件资产管理"
         ],
         "summary": "组件列表",
-        "description": "分页查询组件资产，支持按模块筛选",
+        "description": "分页查询组件资产，支持按模块、状态筛选；includeContent=1 时返回 content 子树快照",
         "operationId": "list_7",
         "requestBody": {
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/GenericListDTO"
+                "$ref": "#/components/schemas/ComponentListDTO"
               }
             }
           },
@@ -2391,6 +2391,40 @@
             }
           }
         }
+      }
+    },
+    "/api/pages/published": {
+      "get": {
+        "tags": [
+          "页面管理"
+        ],
+        "summary": "匿名读取已发布页面（聚合）",
+        "description": "无需 Authorization，只读发布快照（绝不返回工作副本）；同时返回页面所属模块的样式集、字典、变量、数据源。页面未发布、已下线或快照缺失统一返回 1100。",
+        "operationId": "published",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "*/*": {
+                "schema": {
+                  "$ref": "#/components/schemas/RPublishedPageVO"
+                }
+              }
+            }
+          }
+        },
+        "security": []
       }
     },
     "/api/pages/detail": {
@@ -2712,8 +2746,8 @@
         "tags": [
           "AI 助手"
         ],
-        "summary": "页面生成/修改（SSE）",
-        "description": "POST 后以 text/event-stream 返回 meta/reasoning/delta/ping/done/error 事件；流开始前的错误仍是普通 JSON R",
+        "summary": "AI 场景对话（SSE）",
+        "description": "POST 后以 text/event-stream 返回 meta/reasoning/delta/ping/done/error 事件；流开始前的错误仍是普通 JSON R。场景由请求 body 的 scene 决定",
         "operationId": "chatStream",
         "requestBody": {
           "content": {
@@ -2777,7 +2811,7 @@
           "AI 助手"
         ],
         "summary": "AI 能力探测",
-        "description": "返回是否启用、可用模型、场景、流参数与限额；不返回密钥",
+        "description": "返回是否启用、可用模型、已注册场景、流参数与限额；不返回密钥",
         "operationId": "config",
         "responses": {
           "200": {
@@ -5151,6 +5185,52 @@
         },
         "description": "更新字典参数"
       },
+      "DictListDTO": {
+        "type": "object",
+        "properties": {
+          "page": {
+            "type": "integer",
+            "description": "页码",
+            "format": "int32",
+            "example": 1
+          },
+          "pageSize": {
+            "type": "integer",
+            "description": "每页条数",
+            "format": "int32",
+            "example": 10
+          },
+          "keyword": {
+            "type": "string",
+            "description": "关键词搜索"
+          },
+          "moduleId": {
+            "type": "integer",
+            "description": "模块ID筛选（单模块，兼容旧参数）",
+            "format": "int64"
+          },
+          "moduleIds": {
+            "type": "array",
+            "description": "模块ID列表筛选（多模块，取并集；与 moduleId 同时传时取交集）",
+            "items": {
+              "type": "integer",
+              "description": "模块ID列表筛选（多模块，取并集；与 moduleId 同时传时取交集）",
+              "format": "int64"
+            }
+          },
+          "dictType": {
+            "type": "string",
+            "description": "字典类型精确筛选",
+            "example": "device_status"
+          },
+          "code": {
+            "type": "string",
+            "description": "字典类型精确筛选（dictType 的别名）",
+            "example": "device_status"
+          }
+        },
+        "description": "字典列表查询参数"
+      },
       "PageResultDictVO": {
         "type": "object",
         "properties": {
@@ -5585,6 +5665,12 @@
           "contentRef": {
             "type": "string"
           },
+          "content": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "object"
+            }
+          },
           "deleted": {
             "type": "integer",
             "format": "int32"
@@ -5668,6 +5754,53 @@
           }
         },
         "description": "更新组件请求"
+      },
+      "ComponentListDTO": {
+        "type": "object",
+        "properties": {
+          "page": {
+            "type": "integer",
+            "description": "页码",
+            "format": "int32",
+            "example": 1
+          },
+          "pageSize": {
+            "type": "integer",
+            "description": "每页条数",
+            "format": "int32",
+            "example": 10
+          },
+          "keyword": {
+            "type": "string",
+            "description": "关键词搜索"
+          },
+          "moduleId": {
+            "type": "integer",
+            "description": "模块ID筛选（单模块，兼容旧参数）",
+            "format": "int64"
+          },
+          "moduleIds": {
+            "type": "array",
+            "description": "模块ID列表筛选（多模块，取并集；与 moduleId 同时传时取交集）",
+            "items": {
+              "type": "integer",
+              "description": "模块ID列表筛选（多模块，取并集；与 moduleId 同时传时取交集）",
+              "format": "int64"
+            }
+          },
+          "status": {
+            "type": "string",
+            "description": "状态筛选：draft/published/offline/deprecated，也兼容 0/1/2/3",
+            "example": "published"
+          },
+          "includeContent": {
+            "type": "integer",
+            "description": "是否返回 content 子树：1=返回，0/不传=不返回",
+            "format": "int32",
+            "example": 1
+          }
+        },
+        "description": "组件列表查询参数"
       },
       "PageResultPgComponent": {
         "type": "object",
@@ -5776,6 +5909,200 @@
             "items": {
               "$ref": "#/components/schemas/PgComponentConfig"
             }
+          },
+          "message": {
+            "type": "string"
+          }
+        }
+      },
+      "PublicDataSourceVO": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "code": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "status": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "sourceType": {
+            "type": "string"
+          },
+          "url": {
+            "type": "string"
+          },
+          "method": {
+            "type": "string"
+          },
+          "headers": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "object"
+            }
+          },
+          "params": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "object"
+            }
+          },
+          "body": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "object"
+            }
+          },
+          "result": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "object"
+            }
+          },
+          "mockData": {
+            "type": "object"
+          },
+          "interceptors": {
+            "type": "object"
+          }
+        }
+      },
+      "PublicDictVO": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "dictType": {
+            "type": "string"
+          },
+          "dictTypeName": {
+            "type": "string"
+          },
+          "items": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": {
+                "type": "string"
+              }
+            }
+          }
+        }
+      },
+      "PublicModuleVO": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "code": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "status": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "icon": {
+            "type": "string"
+          },
+          "envs": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "object"
+            }
+          },
+          "styleSetIds": {
+            "type": "array",
+            "items": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          "interceptors": {
+            "type": "object"
+          }
+        }
+      },
+      "PublicVariableVO": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "code": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "valueType": {
+            "type": "string"
+          },
+          "value": {
+            "type": "object"
+          },
+          "status": {
+            "type": "integer",
+            "format": "int32"
+          }
+        }
+      },
+      "PublishedPageVO": {
+        "type": "object",
+        "properties": {
+          "page": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "object"
+            }
+          },
+          "module": {
+            "$ref": "#/components/schemas/PublicModuleVO"
+          },
+          "styleSets": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PgStyleSet"
+            }
+          },
+          "dicts": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PublicDictVO"
+            }
+          },
+          "variables": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PublicVariableVO"
+            }
+          },
+          "dataSources": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PublicDataSourceVO"
+            }
+          }
+        }
+      },
+      "RPublishedPageVO": {
+        "type": "object",
+        "properties": {
+          "code": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "data": {
+            "$ref": "#/components/schemas/PublishedPageVO"
           },
           "message": {
             "type": "string"
@@ -5955,9 +6282,6 @@
         }
       },
       "ChatContextDTO": {
-        "required": [
-          "pageSchema"
-        ],
         "type": "object",
         "properties": {
           "pageSchema": {
@@ -6226,6 +6550,21 @@
             "format": "int32"
           },
           "timeoutSeconds": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "throttleEnabled": {
+            "type": "boolean"
+          },
+          "chunkChars": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "intervalMs": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "maxExtraDelayMs": {
             "type": "integer",
             "format": "int64"
           }

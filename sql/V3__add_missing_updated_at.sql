@@ -6,7 +6,7 @@
 -- 导致 INSERT 语句总是带上 updated_at。以下表原先没有该列，写操作会报
 --   ERROR 1054 (42S22): Unknown column 'updated_at' in 'field list'
 --   pg_page_version —— 页面发布(/api/pages/publish)与版本列表失败
---   sys_log         —— @AuditLog 审计落库失败（目前注解未启用，属潜在问题）
+--   sys_log         —— @AuditLog 审计落库失败（注解已接线，缺列会直接丢日志）
 -- V1 已为新建库补上该列；本脚本负责升级已存在的库。
 -- =====================================================
 

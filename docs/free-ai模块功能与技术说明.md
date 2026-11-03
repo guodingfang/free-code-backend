@@ -307,7 +307,7 @@ com.free.ai
 | `ai.provider.host-allowlist` | `[192.168.9.188]` | 防 SSRF |
 | `ai.models.default-model` | `deepseek-flash` | 场景未显式指定 `model` 时使用 |
 | `ai.models.allowed` | `deepseek-flash` / `deepseek-v4-pro` / `deepseek-v4-flash` | 白名单，场景模型必须命中 |
-| `ai.scenes.*.max-tokens` | 页面场景 65536 / 结构化 8192–12288 | **包含 reasoning token**；过小会得到空正文 + `finish_reason=length`；页面场景要回吐整份 PageSchema |
+| `ai.scenes.*.max-tokens` | 页面场景 131072 / 结构化 8192–12288 | **包含 reasoning token**；过小会得到空正文 + `finish_reason=length`；页面场景要回吐整份 PageSchema |
 | `ai.scenes.*.temperature` | 0.2 | |
 | `ai.scenes.*.json-mode` | true | 上游 `response_format=json_object` |
 | `ai.limits.max-input-chars` | 60000 | 用户指令字符上限 |

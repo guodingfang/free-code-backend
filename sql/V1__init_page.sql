@@ -38,6 +38,21 @@ CREATE TABLE IF NOT EXISTS `pg_page_version` (
     UNIQUE KEY `uk_page_version` (`page_id`, `version`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='页面版本快照表';
 
+-- 页面环境部署指针：page + env → version（test / pre / prod）
+CREATE TABLE IF NOT EXISTS `pg_page_env` (
+    `id` BIGINT NOT NULL,
+    `page_id` BIGINT NOT NULL,
+    `env` VARCHAR(20) NOT NULL COMMENT '环境：test / pre / prod',
+    `version` INT NOT NULL COMMENT '当前指向的版本号',
+    `schema_ref` VARCHAR(100) DEFAULT NULL COMMENT 'MongoDB 快照 _id（冗余自 pg_page_version）',
+    `operator` VARCHAR(50) DEFAULT NULL,
+    `deployed_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    `created_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    `updated_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+    PRIMARY KEY (`id`),
+    UNIQUE KEY `uk_page_env` (`page_id`, `env`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='页面环境部署指针（page + env → version）';
+
 -- 模板表
 CREATE TABLE IF NOT EXISTS `pg_template` (
     `id` BIGINT NOT NULL,

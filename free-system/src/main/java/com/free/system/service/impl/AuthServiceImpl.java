@@ -4,6 +4,7 @@ import com.auth0.jwt.interfaces.DecodedJWT;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.free.common.constant.ResultCode;
 import com.free.common.exception.BusinessException;
+import com.free.system.aspect.AuditLog;
 import com.free.system.mapper.SysMenuMapper;
 import com.free.system.mapper.SysRoleMenuMapper;
 import com.free.system.mapper.SysUserMapper;
@@ -224,6 +225,8 @@ public class AuthServiceImpl implements AuthService {
     }
 
     @Override
+    @AuditLog(action = "ISSUE_TICKET", actionLabel = "签发登录票据", targetType = "ticket",
+            targetId = "#userId", detail = "#dto.target")
     public TicketVO ticket(Long userId, String username, String jti, TicketDTO dto) {
         // 生成票据
         String ticket = UUID.randomUUID().toString().replace("-", "");

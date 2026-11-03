@@ -4,6 +4,7 @@ import lombok.Builder;
 import lombok.Data;
 
 import java.time.LocalDateTime;
+import java.util.List;
 
 /**
  * 页面版本记录视图对象
@@ -18,4 +19,7 @@ public class PageVersionVO {
     private String operator;
     private String remark;
     private LocalDateTime createdAt;
+
+    /** 当前指向该版本的环境，按 test、pre、prod 排序；未被部署时为空数组 */
+    private List<String> envs;
 }

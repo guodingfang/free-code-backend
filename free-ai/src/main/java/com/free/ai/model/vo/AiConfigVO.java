@@ -25,6 +25,8 @@ public class AiConfigVO {
         private String name;
         private String model;
         private boolean jsonMode;
+        /** 该场景单次请求的输出 token 上限（max_tokens，含 reasoning） */
+        private Integer maxTokens;
     }
 
     @Data

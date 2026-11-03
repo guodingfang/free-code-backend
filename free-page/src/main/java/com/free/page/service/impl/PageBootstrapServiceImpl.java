@@ -2,14 +2,12 @@ package com.free.page.service.impl;
 
 import com.free.page.client.SystemSettingsClient;
 import com.free.page.model.entity.PgComponentConfig;
-import com.free.page.model.entity.PgStyleSet;
 import com.free.page.model.vo.ModuleVO;
 import com.free.page.model.vo.PageBootstrapVO;
 import com.free.page.service.ComponentConfigService;
-import com.free.page.service.ModuleService;
 import com.free.page.service.PageBootstrapService;
 import com.free.page.service.PageService;
-import com.free.page.service.StyleSetService;
+import com.free.page.service.support.PageAggregationSupport;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
@@ -31,8 +29,7 @@ import java.util.Map;
 public class PageBootstrapServiceImpl implements PageBootstrapService {
 
     private final PageService pageService;
-    private final ModuleService moduleService;
-    private final StyleSetService styleSetService;
+    private final PageAggregationSupport aggregationSupport;
     private final ComponentConfigService componentConfigService;
     private final SystemSettingsClient systemSettingsClient;
 
@@ -40,39 +37,14 @@ public class PageBootstrapServiceImpl implements PageBootstrapService {
     public PageBootstrapVO bootstrap(Long pageId) {
         // 强依赖：页面不存在 / schema 不存在时直接抛出，让全局异常处理返回业务失败
         Map<String, Object> page = pageService.getSchema(pageId);
-        ModuleVO module = loadModule(page);
+        ModuleVO module = aggregationSupport.loadModule(page);
         return PageBootstrapVO.builder()
                 .page(page)
                 .module(module)
-                .styleSets(loadStyleSets(module))
+                .styleSets(aggregationSupport.loadStyleSets(module))
                 .componentConfigs(loadComponentConfigs())
                 .settings(systemSettingsClient.getSettings())
                 .build();
-    }
-
-    private ModuleVO loadModule(Map<String, Object> page) {
-        Object rawModuleId = page.get("moduleId");
-        if (rawModuleId == null) {
-            return null;
-        }
-        try {
-            return moduleService.getByIdOrNull(Long.valueOf(rawModuleId.toString()));
-        } catch (Exception e) {
-            log.warn("bootstrap 读取模块失败，返回 module=null: {}", e.getMessage());
-            return null;
-        }
-    }
-
-    private List<PgStyleSet> loadStyleSets(ModuleVO module) {
-        if (module == null || module.getStyleSetIds() == null || module.getStyleSetIds().isEmpty()) {
-            return new ArrayList<>();
-        }
-        try {
-            return styleSetService.listByIds(module.getStyleSetIds());
-        } catch (Exception e) {
-            log.warn("bootstrap 读取样式集失败，返回 styleSets=[]: {}", e.getMessage());
-            return new ArrayList<>();
-        }
     }
 
     private List<PgComponentConfig> loadComponentConfigs() {

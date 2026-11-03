@@ -19,6 +19,9 @@ public class PageListDTO {
     @Schema(description = "页面状态筛选：draft/published/offline")
     private String status;
 
+    @Schema(description = "模块ID筛选")
+    private Long moduleId;
+
     @Schema(description = "是否查询已删除的页面")
     private Boolean deleted;
 }

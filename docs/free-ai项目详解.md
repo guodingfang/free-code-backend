@@ -489,7 +489,7 @@ createdAt, completedAt
 | `ai.models.default-model` | `deepseek-flash` | |
 | `ai.models.allowed` | `deepseek-flash` / `deepseek-v4-pro` / `deepseek-v4-flash` | 白名单 |
 | `ai.stream.*` | 见 §7 | delta 限速 |
-| `ai.scenes.*.max-tokens` | 页面 65536 / 结构化 8192–12288 | **包含 reasoning token** |
+| `ai.scenes.*.max-tokens` | 页面 131072 / 结构化 8192–12288 | **包含 reasoning token** |
 | `ai.scenes.*.temperature` | 0.2（个别 0.3/0.5） | |
 | `ai.scenes.*.json-mode` | true | 上游 `response_format=json_object` |
 | `ai.limits.max-input-chars` | 60000 | 用户指令字符上限 |
@@ -522,7 +522,7 @@ createdAt, completedAt
   "stream": true,
   "stream_options": { "include_usage": true },
   "temperature": 0.2,
-  "max_tokens": 65536,
+  "max_tokens": 131072,
   "response_format": { "type": "json_object" }
 }
 ```
@@ -535,7 +535,7 @@ createdAt, completedAt
   - 429/5xx/超时 → 可重试的“AI 服务繁忙/暂不可用”
 - 上游错误 body 只用于内部映射，不原样透出。
 
-实测：`deepseek-flash` 一次请求可输出 18.8k tokens 且 `finish_reason=stop`；`max_tokens` 包含推理 token，所以页面场景给了 65536。
+实测：`deepseek-flash` 一次请求可输出 18.8k tokens 且 `finish_reason=stop`；`max_tokens` 包含推理 token，所以页面场景给了 131072。
 
 ---
 
@@ -610,7 +610,7 @@ DEEPSEEK_API_KEY=... mvn -pl free-ai spring-boot:run
 
 ## 15. 当前限制与已知坑
 
-1. **180s 总超时**：即使 `max_tokens=65536`，生成超过 180s 仍会发 `error`。要放开需同时调 `ai.provider.stream-timeout` 和网关 240s 路由超时，并和前端确认 `timeoutSeconds`。
+1. **180s 总超时**：即使 `max_tokens=131072`，生成超过 180s 仍会发 `error`。要放开需同时调 `ai.provider.stream-timeout` 和网关 240s 路由超时，并和前端确认 `timeoutSeconds`。
 2. **限速有预算**：`max-extra-delay=15s` / `max-buffer-chars=4096` 用完后会全量下发，大结果后半段仍可能爆发式到达。
 3. **prompt 不热更新**：`PromptService` 是 classpath 缓存，改 prompt 必须重新打包重启。
 4. **只注册候选 code 的第一个**：前端清单里一个场景有多个候选 code，目前只注册第一个（精确匹配能命中）。

@@ -3,6 +3,7 @@ package com.free.system.service.impl;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.free.common.constant.ResultCode;
 import com.free.common.exception.BusinessException;
+import com.free.system.aspect.AuditLog;
 import com.free.system.mapper.SysMenuMapper;
 import com.free.system.mapper.SysRoleMenuMapper;
 import com.free.system.model.dto.MenuCreateDTO;
@@ -66,6 +67,8 @@ public class MenuServiceImpl implements MenuService {
     }
 
     @Override
+    @AuditLog(action = "CREATE_MENU", actionLabel = "创建菜单", targetType = "menu",
+            targetId = "#result.id", detail = "#dto.label")
     public MenuVO create(MenuCreateDTO dto) {
         // 检查权限码是否已存在
         Long count = menuMapper.selectCount(
@@ -90,6 +93,8 @@ public class MenuServiceImpl implements MenuService {
     }
 
     @Override
+    @AuditLog(action = "UPDATE_MENU", actionLabel = "更新菜单", targetType = "menu",
+            targetId = "#id", detail = "#dto.label")
     public MenuVO update(Long id, MenuCreateDTO dto) {
         SysMenu menu = menuMapper.selectById(id);
         if (menu == null) {
@@ -110,6 +115,7 @@ public class MenuServiceImpl implements MenuService {
     }
 
     @Override
+    @AuditLog(action = "DELETE_MENU", actionLabel = "删除菜单", targetType = "menu", targetId = "#id")
     public void delete(Long id) {
         SysMenu menu = menuMapper.selectById(id);
         if (menu == null) {

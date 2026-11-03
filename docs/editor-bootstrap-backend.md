@@ -170,6 +170,7 @@ interface PageBootstrapVO {
 
 4. **bootstrap 里的字典 / 变量 / 数据源引用解析（未实现）**
    这些引用仍需前端按 id 另行查询或本地匹配；当前 bootstrap 只聚合 `page/module/styleSets/componentConfigs/settings`。
+   外部渲染场景改用 `GET /api/pages/published`（见 §11），它一次返回模块全量资源。
 
 ## 9. 验收标准
 
@@ -189,4 +190,35 @@ interface PageBootstrapVO {
 - `settings`：free-page 通过 Nacos + Spring Cloud LoadBalancer 只读调用 free-system `GET /api/system`（连接/读取超时 500ms/1000ms），失败或非 0 code 时返回 `null`。
 - 降级策略与 §4.3 一致：仅 `page` 失败会让整个接口返回业务失败，其余字段失败只降级。
 - 主要代码：`PageBootstrapServiceImpl`、`PageBootstrapVO`、`SystemSettingsClient`、`RestTemplateConfig`。
+
+## 11. 外部渲染：匿名公开接口（`GET /api/pages/published`）
+
+编辑器 bootstrap 与公开阅读是**两条独立链路**，不要混用：
+
+| | 编辑器 bootstrap | 公开阅读 |
+|---|---|---|
+| 路径 | `GET /api/pages/bootstrap?id=` | `GET /api/pages/published?id=&env=` |
+| 鉴权 | 需要 token | **免 token**（网关白名单精确匹配） |
+| page 来源 | 工作副本 `page_schemas`（可能含未发布修改） | `dev` 读工作副本；`test`/`pre`/`prod` 读**发布快照** `page_schema_versions`（不可变） |
+| 资源范围 | `module` + `styleSets` + `componentConfigs` + `settings` | `module` + `styleSets` + `dicts` + `variables` + `dataSources` |
+
+- 环境：`?env=dev|test|pre|prod`（缺省 `prod`）。
+  `dev` **始终返回工作副本**，未发布 / 已下线也可读（用于开发预览）；`test` / `pre` / `prod`
+  只有 `pg_page_env` 里存在 `(pageId, env)` 指针、且指针指向的版本快照可读时才返回，
+  未部署到该环境 / 快照缺失统一 `code=1100`。`prod` 仅在**没有任何环境指针**时回落到旧语义
+  （`status=published` + `pg_page.version`）。四种环境都可匿名读取，与登录态无关。
+- `page` 结构与 `/detail` 同形；`pageName` / `moduleId` / `version` 用当前 `pg_page` 元数据补齐。
+- `module.envs` 只返回 `envs[env]` 这一个配置对象（**不再是按环境分组的 Map**），
+  严格匹配环境名，缺失时返回 `{}`；`module.interceptors` 与数据源 `interceptors` 会把
+  `valueByEnv[env]` 解析进 `value` 并删除 `valueByEnv`，没有该环境覆盖时保留原 `value` 兜底。
+- 拦截器条目（包括 token / authorization 等敏感请求头）按当前 `env` 解析后**原样返回，不做丢弃**；
+  其余 `envs` / `interceptors` 字段照常做敏感键脱敏。若某环境的默认 `value` 是真实凭据，
+  它会随公开接口下发，请避免在拦截器默认值里存放可用凭据。
+- `dicts` / `variables` / `dataSources` 是页面所属模块的**全量实时资源**（按 `pg_module_*`
+  关系表取，不分页，也不按页面实际引用裁剪）；变量与数据源仅 `status=1`。
+  它们不随发布版本冻结，修改后立即对外生效。
+- 变量 `value`、数据源 `params` / `body` / `result` / `mockData` 原样返回——不要把凭据放在这些字段里。
+- 主要代码：`PageController#published`、`PagePublicServiceImpl`、`PageAggregationSupport`、
+  `PageEnvSupport`、`PublicPayloadSanitizer`、`PublishedPageVO` / `Public*VO`。
+
 

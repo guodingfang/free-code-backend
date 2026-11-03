@@ -49,7 +49,9 @@ public class AuthGlobalFilter implements GlobalFilter, Ordered {
             "/api/auth/logout",
             "/api/auth/exchange",
             "/api/demo",
-            "/api/demo/**"
+            "/api/demo/**",
+            // 匿名读取已发布页面：必须精确匹配，禁止写成 /api/pages/**（否则 /detail 会泄露草稿）
+            "/api/pages/published"
     );
 
     @Override
@@ -62,9 +64,11 @@ public class AuthGlobalFilter implements GlobalFilter, Ordered {
         ServerHttpRequest request = exchange.getRequest();
         String path = request.getURI().getPath();
 
-        // 白名单放行
+        // 白名单放行，但仍尽力解析可选登录态：
+        // /api/pages/published?env=test 需要登录，匿名只能读 prod。
+        // 同时必须先剥离客户端伪造的 X-User-Id 等身份头。
         if (isWhiteListed(path)) {
-            return chain.filter(exchange);
+            return passWithOptionalIdentity(exchange, chain);
         }
 
         // 取 Authorization 头
@@ -115,6 +119,58 @@ public class AuthGlobalFilter implements GlobalFilter, Ordered {
 
     private boolean isWhiteListed(String path) {
         return WHITE_LIST.stream().anyMatch(pattern -> pathMatcher.match(pattern, path));
+    }
+
+    /**
+     * 白名单路径的「可选鉴权」：
+     * <ul>
+     *   <li>始终剥离入站身份头，防止客户端伪造 X-User-Id；</li>
+     *   <li>带有效 Bearer token 时注入真实身份（供测试环境页面等场景使用）；</li>
+     *   <li>token 缺失、无效、已拉黑或 Redis 异常时按匿名放行，不影响公开接口可用性。</li>
+     * </ul>
+     */
+    private Mono<Void> passWithOptionalIdentity(ServerWebExchange exchange, GatewayFilterChain chain) {
+        ServerHttpRequest anonymousRequest = stripIdentityHeaders(exchange.getRequest());
+        String authHeader = anonymousRequest.getHeaders().getFirst(HttpHeaders.AUTHORIZATION);
+        if (authHeader == null || !authHeader.startsWith("Bearer ")) {
+            return chain.filter(exchange.mutate().request(anonymousRequest).build());
+        }
+
+        DecodedJWT jwt;
+        try {
+            jwt = jwtUtil.verify(authHeader.substring(7));
+        } catch (JWTVerificationException e) {
+            return chain.filter(exchange.mutate().request(anonymousRequest).build());
+        }
+
+        String jti = jwtUtil.getJti(jwt);
+        return redisTemplate.hasKey("auth:token:blacklist:" + jti)
+                .onErrorResume(e -> {
+                    // Redis 故障时按匿名放行：宁可不注入身份，也不让公开接口不可用
+                    log.warn("白名单请求校验黑名单失败，按匿名放行: {}", e.getMessage());
+                    return reactor.core.publisher.Mono.just(true);
+                })
+                .flatMap(isBlacklisted -> {
+                    ServerHttpRequest request = anonymousRequest;
+                    if (!Boolean.TRUE.equals(isBlacklisted)) {
+                        request = anonymousRequest.mutate()
+                                .header("X-User-Id", jwtUtil.getUserId(jwt))
+                                .header("X-Username", jwtUtil.getUsername(jwt))
+                                .header("X-Token-Jti", jti)
+                                .build();
+                    }
+                    return chain.filter(exchange.mutate().request(request).build());
+                });
+    }
+
+    private ServerHttpRequest stripIdentityHeaders(ServerHttpRequest request) {
+        return request.mutate()
+                .headers(h -> {
+                    h.remove("X-User-Id");
+                    h.remove("X-Username");
+                    h.remove("X-Token-Jti");
+                })
+                .build();
     }
 
     private Mono<Void> unauthorized(ServerWebExchange exchange, String message) {

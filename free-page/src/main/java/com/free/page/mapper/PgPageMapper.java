@@ -27,12 +27,16 @@ public interface PgPageMapper extends BaseMapper<PgPage> {
             <if test="status != null and status != ''">
                 AND status = #{status}
             </if>
+            <if test="moduleId != null">
+                AND module_id = #{moduleId}
+            </if>
             ORDER BY updated_at DESC
             </script>
             """)
     IPage<PgPage> selectDeletedPage(IPage<PgPage> page,
                                     @Param("keyword") String keyword,
-                                    @Param("status") String status);
+                                    @Param("status") String status,
+                                    @Param("moduleId") Long moduleId);
 
     /**
      * 按 id 查询（含已逻辑删除的行）。

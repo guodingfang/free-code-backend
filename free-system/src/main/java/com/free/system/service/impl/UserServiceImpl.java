@@ -5,6 +5,7 @@ import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.free.common.constant.ResultCode;
 import com.free.common.core.PageResult;
 import com.free.common.exception.BusinessException;
+import com.free.system.aspect.AuditLog;
 import com.free.system.mapper.SysUserMapper;
 import com.free.system.mapper.SysUserRoleMapper;
 import com.free.system.model.dto.ResetPwdDTO;
@@ -62,6 +63,8 @@ public class UserServiceImpl implements UserService {
 
     @Override
     @Transactional
+    @AuditLog(action = "CREATE_USER", actionLabel = "创建用户", targetType = "user",
+            targetId = "#result.id", detail = "#dto.username")
     public UserVO create(UserCreateDTO dto) {
         // 检查用户名是否已存在
         Long count = userMapper.selectCount(
@@ -105,6 +108,8 @@ public class UserServiceImpl implements UserService {
 
     @Override
     @Transactional
+    @AuditLog(action = "UPDATE_USER", actionLabel = "更新用户", targetType = "user",
+            targetId = "#id", detail = "#dto.username")
     public UserVO update(Long id, UserCreateDTO dto) {
         SysUser user = userMapper.selectById(id);
         if (user == null) {
@@ -136,6 +141,7 @@ public class UserServiceImpl implements UserService {
     }
 
     @Override
+    @AuditLog(action = "DELETE_USER", actionLabel = "删除用户", targetType = "user", targetId = "#id")
     public void delete(Long id) {
         SysUser user = userMapper.selectById(id);
         if (user == null) {
@@ -145,6 +151,7 @@ public class UserServiceImpl implements UserService {
     }
 
     @Override
+    @AuditLog(action = "RESET_PASSWORD", actionLabel = "重置密码", targetType = "user", targetId = "#id")
     public void resetPassword(Long id, ResetPwdDTO dto) {
         SysUser user = userMapper.selectById(id);
         if (user == null) {

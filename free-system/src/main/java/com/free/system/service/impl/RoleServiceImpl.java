@@ -3,6 +3,7 @@ package com.free.system.service.impl;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.free.common.constant.ResultCode;
 import com.free.common.exception.BusinessException;
+import com.free.system.aspect.AuditLog;
 import com.free.system.mapper.SysMenuMapper;
 import com.free.system.mapper.SysRoleMapper;
 import com.free.system.mapper.SysRoleMenuMapper;
@@ -44,6 +45,8 @@ public class RoleServiceImpl implements RoleService {
 
     @Override
     @Transactional
+    @AuditLog(action = "CREATE_ROLE", actionLabel = "创建角色", targetType = "role",
+            targetId = "#result.id", detail = "#dto.name")
     public RoleVO create(RoleCreateDTO dto) {
         // 检查编码是否已存在
         Long count = roleMapper.selectCount(
@@ -79,6 +82,8 @@ public class RoleServiceImpl implements RoleService {
 
     @Override
     @Transactional
+    @AuditLog(action = "UPDATE_ROLE", actionLabel = "更新角色", targetType = "role",
+            targetId = "#id", detail = "#dto.name")
     public RoleVO update(Long id, RoleCreateDTO dto) {
         SysRole role = roleMapper.selectById(id);
         if (role == null) {
@@ -103,6 +108,7 @@ public class RoleServiceImpl implements RoleService {
 
     @Override
     @Transactional
+    @AuditLog(action = "DELETE_ROLE", actionLabel = "删除角色", targetType = "role", targetId = "#id")
     public void delete(Long id) {
         SysRole role = roleMapper.selectById(id);
         if (role == null) {

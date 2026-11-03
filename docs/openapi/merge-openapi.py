@@ -23,6 +23,7 @@ PUBLIC_EXACT = {
     "/api/auth/refresh",
     "/api/auth/logout",
     "/api/auth/exchange",
+    "/api/pages/published",
 }
 PUBLIC_PREFIX = ("/api/demo",)
 

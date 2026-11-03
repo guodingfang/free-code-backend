@@ -7,6 +7,7 @@ import com.free.common.security.UserContext;
 import com.free.page.model.dto.PageActionDTO;
 import com.free.page.model.dto.PageCopyDTO;
 import com.free.page.model.dto.PageCreateDTO;
+import com.free.page.model.dto.PageDeployDTO;
 import com.free.page.model.dto.PageListDTO;
 import com.free.page.model.dto.PageModuleDTO;
 import com.free.page.model.dto.PageRollbackDTO;
@@ -14,11 +15,15 @@ import com.free.page.model.dto.PageTemplateDTO;
 import com.free.page.model.dto.PageUpdateDTO;
 import com.free.page.model.dto.PageVersionsDTO;
 import com.free.page.model.vo.PageBootstrapVO;
+import com.free.page.model.vo.PageEnvVO;
 import com.free.page.model.vo.PageMetaVO;
 import com.free.page.model.vo.PageVersionVO;
+import com.free.page.model.vo.PublishedPageVO;
 import com.free.page.service.PageBootstrapService;
+import com.free.page.service.PagePublicService;
 import com.free.page.service.PageService;
 import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.security.SecurityRequirements;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
@@ -40,11 +45,13 @@ public class PageController {
 
     private final PageService pageService;
     private final PageBootstrapService pageBootstrapService;
+    private final PagePublicService pagePublicService;
 
-    @Operation(summary = "页面列表", description = "分页查询页面列表，支持按名称/状态筛选")
+    @Operation(summary = "页面列表", description = "分页查询页面列表，支持按名称/状态/模块筛选")
     @PostMapping("/list")
     public R<PageResult<PageMetaVO>> list(@RequestBody PageListDTO dto) {
-        return R.ok(pageService.list(dto.getPage(), dto.getPageSize(), dto.getKeyword(), dto.getStatus(), dto.getDeleted()));
+        return R.ok(pageService.list(dto.getPage(), dto.getPageSize(), dto.getKeyword(),
+                dto.getStatus(), dto.getModuleId(), dto.getDeleted()));
     }
 
     @Operation(summary = "新建页面", description = "创建新页面，同时初始化空 schema 文档")
@@ -66,6 +73,17 @@ public class PageController {
         return R.ok(pageBootstrapService.bootstrap(id));
     }
 
+    @Operation(summary = "读取页面（聚合）",
+            description = "按环境读取页面内容，同时返回页面所属模块的样式集、字典、变量、数据源。"
+                    + "env 缺省 prod，支持 dev / test / pre / prod：dev 始终返回工作副本（未发布也可读）；"
+                    + "test / pre / prod 只读发布快照，要求该环境已部署，未部署或快照缺失返回 1100。")
+    @SecurityRequirements
+    @GetMapping("/published")
+    public R<PublishedPageVO> published(@RequestParam Long id,
+                                        @RequestParam(required = false) String env) {
+        return R.ok(pagePublicService.published(id, env));
+    }
+
     @Operation(summary = "保存页面", description = "保存编辑器工作副本到 MongoDB，不产生版本快照")
     @PostMapping("/update")
     public R<PageMetaVO> saveSchema(@Valid @RequestBody PageUpdateDTO dto) {
@@ -80,16 +98,23 @@ public class PageController {
         return R.ok();
     }
 
-    @Operation(summary = "发布页面", description = "页面状态变为已发布，版本号+1，写入版本快照")
+    @Operation(summary = "发布页面", description = "生成新版本快照并部署到目标环境（env 缺省 prod）")
     @PostMapping("/publish")
     public R<PageMetaVO> publish(@Valid @RequestBody PageActionDTO dto) {
-        return R.ok(pageService.publish(dto.getId(), UserContext.getUsername()));
+        return R.ok(pageService.publish(dto.getId(), dto.getEnv(), UserContext.getUsername()));
     }
 
-    @Operation(summary = "下线页面", description = "页面状态变为已下线")
+    @Operation(summary = "下线页面", description = "env 为空时下线全部环境；指定 env 时只移除该环境部署指针")
     @PostMapping("/offline")
     public R<PageMetaVO> offline(@Valid @RequestBody PageActionDTO dto) {
-        return R.ok(pageService.offline(dto.getId()));
+        return R.ok(pageService.offline(dto.getId(), dto.getEnv()));
+    }
+
+    @Operation(summary = "部署版本到环境", description = "把已有版本绑定到 test / pre / prod，不产生新版本")
+    @PostMapping("/deploy")
+    public R<PageEnvVO> deploy(@Valid @RequestBody PageDeployDTO dto) {
+        return R.ok(pageService.deploy(dto.getId(), dto.getVersion(), dto.getEnv(),
+                UserContext.getUsername()));
     }
 
     @Operation(summary = "恢复页面", description = "恢复已删除的页面")
@@ -124,7 +149,7 @@ public class PageController {
         return R.ok(pageService.setModule(dto.getId(), dto.getModuleId()));
     }
 
-    @Operation(summary = "版本列表", description = "查询页面的历史版本记录")
+    @Operation(summary = "版本列表", description = "查询页面的历史版本记录，envs 表示当前指向该版本的环境")
     @PostMapping("/versions")
     public R<List<PageVersionVO>> versions(@Valid @RequestBody PageVersionsDTO dto) {
         return R.ok(pageService.versions(dto.getId()));

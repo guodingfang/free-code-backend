@@ -48,12 +48,12 @@ ai:
   scenes:
     page_generate:
       # max_tokens 包含 reasoning token；完整 PageSchema 体积大，需留足余量
-      max-tokens: 65536
+      max-tokens: 131072
       temperature: 0.2
       json-mode: true
     page_modify:
       # 修改场景要回吐整份 PageSchema，输出上限过低会截断成非法 JSON
-      max-tokens: 65536
+      max-tokens: 131072
       temperature: 0.2
       json-mode: true
     # 10 个轻量结构化场景：code 取前端清单中的第一个候选值
