@@ -20,9 +20,6 @@ public class TemplateCreateDTO {
     @Schema(description = "预览图URL")
     private String previewImg;
 
-    @Schema(description = "作者")
-    private String author;
-
     @Schema(description = "页面Schema结构")
     private Map<String, Object> schema;
 }

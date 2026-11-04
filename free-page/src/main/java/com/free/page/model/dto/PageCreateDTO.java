@@ -14,7 +14,4 @@ public class PageCreateDTO {
 
     @Schema(description = "页面描述")
     private String description;
-
-    @Schema(description = "作者", example = "admin")
-    private String author;
 }

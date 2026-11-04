@@ -37,7 +37,7 @@ public class UserController {
     }
 
     @Operation(summary = "新建用户", description = "创建新用户并关联角色")
-    @PostMapping
+    @PostMapping("/create")
     public R<UserVO> create(@Valid @RequestBody UserCreateDTO dto) {
         return R.ok(userService.create(dto));
     }

@@ -14,7 +14,4 @@ public class PageCopyDTO {
 
     @Schema(description = "新页面名称")
     private String name;
-
-    @Schema(description = "作者")
-    private String author;
 }

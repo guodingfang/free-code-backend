@@ -1,9 +1,9 @@
 # 需求文档 → 页面 → 指标 → 数据源：AI 动态搭建的差距分析与落地路线
 
-> 状态：**架构与选型分析（尚未实现，本轮不改代码）**
+> 状态：**架构与选型分析 · 组件层主体已落地（catalog/契约派生待做），知识层/检索层/生成层待开工**
 > 涉及服务：新增 `free-knowledge`（8084），增量改动 `free-page` / `free-ai`
-> 已确认前提：文档先以 **Markdown / 纯文本** 进入；AI 交互采用 **先规划、确认后再生成 PageSchema**；本期只做分析与选型。
-> 最后更新：2026-11-03
+> 已确认前提：文档先以 **Markdown / 纯文本** 进入；AI 交互采用 **先规划、确认后再生成 PageSchema**；执行顺序：P0 知识底座 → P1 向量与规划 → P2 治理。
+> 最后更新：2026-11-04（组件契约进度更新，见 §0.3）
 
 ## Context
 
@@ -21,7 +21,7 @@
 
 ### 0.1 最短回答
 
-要完成这条链路，当前项目缺 **3 层、8 项能力**：
+要完成这条链路，当前项目缺 **3 层、8 项能力**（其中组件契约 ⑥ 已基本补齐，见 §0.3）：
 
 | 层 | 缺什么 | 现状 | 后果 |
 | --- | --- | --- | --- |
@@ -30,7 +30,7 @@
 | | ③ 页面逻辑的可检索索引 | PageSchema 是后端不透明 JSON，没有摘要/绑定索引 | 「已实现页面逻辑」检索不到 |
 | **检索层** | ④ 文档入库 / 切块 / embedding 管道 | 无上传、无解析、无切块、无异步任务 | 知识库为空 |
 | | ⑤ 向量 + 混合检索 | 无向量库、无 embedding 配置；Mongo community 无 Atlas Vector Search，Redis 是 plain 7 无 RediSearch | 只能 LIKE，语义召回不可用 |
-| | ⑥ 组件机器可读契约 | `pg_component_config` 只有 type/group/childTypes/defaultConfig，没有 props/事件/示例 | 模型只能照抄模板，无法可靠组装新页面 |
+| | ⑥ 组件机器可读契约 | `pg_component` 注册元数据（type/group/childTypes/icon）+ `schema_ref` 已齐；54 个 system 组件的完整描述符（attrs/config/events/slots）已入库，`GET /api/components/detail` 可懒加载；仍缺语义契约（semanticDesc/useWhen/propsSchema）与 catalog 精简目录 | 模型已能拿到真实组件目录与默认 props，但缺「何时用/怎么配」的语义，组件选型仍偏模板化 |
 | **生成层** | ⑦ Agent 编排（先规划后生成） | 单轮 `ChatRequest`，无 `tools`，`delta.tool_calls` 被丢弃；MCP 仅是设计稿 | 不能先查再写，也不能分步规划 |
 | | ⑧ 生成结果校验与修复 | `ResultParser` 只解析，恒 `validated=false` | 生成结果大量悬空引用/不存在的组件 |
 
@@ -46,8 +46,27 @@
 | 文档存储 | 元数据/版本指针/chunk 文本进 MySQL；原始 Markdown 与解析块进 Mongo |
 | 关键词检索 | MySQL 8 InnoDB FULLTEXT + `ngram` 解析器（中文可用，无需 ES） |
 | 向量库 | **Qdrant**（P1 引入）；P0 可先只做关键词检索 |
-| 组件契约 | 扩展 `pg_component_config`（props/events/examples），前端 registry 导出 + 存量 Schema 反推 |
+| 组件契约 | **描述符已入库**：54 个 system 组件 + 1 个 composite 已有 Mongo 描述符/结构；剩余 catalog 精简目录与读时派生的 props 契约 |
 | 校验 | free-ai 新增 `PageSchemaValidator`；`ResultParser` 保持只解析 |
+
+### 0.3 进度快照（2026-11-04）
+
+针对 §0.1 的 8 项能力，当前实际状态：
+
+| # | 能力 | 状态 | 落地内容 / 剩余缺口 |
+| --- | --- | --- | --- |
+| ① | 组件注册元数据统一 | ✅ 完成 | `pg_component` 单表，`type=system/composite/business`，含 `groupName` / `icon` / `sort` / `childTypes`；`uk_code_active` 函数唯一索引已建 |
+| ② | 组件描述符入库 | ✅ 完成（当前注册表） | 54 个 system 组件有 `schema_ref`，Mongo `component_schemas` 54 份，含 `attrs/config/events/slots`；1 个 composite 有 `content_ref`。当前库 55 个组件、54 个启用（system），覆盖率 100% |
+| ③ | 组件导入 / CRUD | ✅ 完成 | `POST /api/components/import` 按 `code` upsert、整批同一事务；list / detail / create / update / delete 统一走 `/api/components/*` |
+| ④ | 编辑器组件面板 | ✅ 完成 | bootstrap `componentConfigs` 含 `category` / `groupName` / `icon` / `defaultConfig`；整份描述符走详情接口懒加载 |
+| ⑤ | catalog 精简目录 | ⬜ 待做 | `GET /api/components/catalog?moduleId=&withSchema=` 尚未实现，P1 规划阶段需要 |
+| ⑥ | 机器可读契约派生 | ⬜ 待做 | `semanticDesc` / `useWhen` / `propsSchema` / `examples` 尚未从 `schema.attrs` 读时派生 |
+| ⑦ | 组件能力同步 | ⬜ 待做 | `rq_component_capability` 依赖 free-knowledge，当前服务与库都不存在 |
+| ⑧ | 资源 code 唯一性 | 🟡 部分 | 当前重复 code = 0；`pg_component.code` 已有函数唯一索引；`pg_data_source.code` / `pg_variable.code` / `pg_dict.dict_type` 尚无 |
+| ⑨ | 知识域 / 检索 / 规划 | ⬜ 未开始 | 无 `free-knowledge` 模块、无 `free_knowledge` 库、无 FULLTEXT、无 Qdrant |
+| ⑩ | free-ai 规划场景 / 校验 | ⬜ 未开始 | 仍是 12 个单轮场景，无 `tools`、无 `KnowledgeClient`、`ResultParser` 恒 `validated=false` |
+
+**结论**：组件侧已不再是阻塞项，可以直接从「P0 知识底座」开工；组件剩余工作（catalog + 契约派生）可与 P0 并行，在 P1 规划场景上线前完成即可。
 
 ---
 
@@ -59,7 +78,7 @@
 - **模块级资源关联**：`pg_module_dict` / `pg_module_variable` / `pg_module_data_source`，是「页面 → 资源」的第一层桥梁。
 - **free-ai 基础设施**：SSE、心跳、DeltaPacer、配额/流锁、Mongo 会话、12 个场景、prompt 装配、`ResultParser`、`SceneRegistry` 可插拔场景。
 - **MCP 设计稿**：`docs/MCP工具调用设计文档.md`，已设计好工具轮、SSE `tool` 事件、失败降级，可作为 P2 参考。
-- **组件清单接口**：`POST /api/component-configs/list` 已有 type/source/name/group/childTypes/defaultConfig。
+- **组件资产与描述符（已就绪）**：`pg_component` 统一注册元数据（`type` 类别 + `groupName` / `icon` / `sort` / `childTypes`，分页列表 `POST /api/components/list`）；54 个 system 组件的整份描述符存于 Mongo `component_schemas`，经 `GET /api/components/detail?id=` 懒加载；`POST /api/components/import` 支持按 `code` 批量 upsert。
 
 ### 1.2 明确的「不存在」
 
@@ -69,7 +88,7 @@
 - 无 Kafka/RabbitMQ；无 `@Scheduled`/`@Async`/任务表。
 - 无跨资源统一搜索；各列表只有 `keyword LIKE`。
 - free-ai 无 MySQL、无 LoadBalancer/Feign，**不能直接读业务库**。
-- `pg_data_source.code`、`pg_variable.code`、`pg_dict.dict_type`、`pg_component.code` 均无唯一约束。
+- `pg_data_source.code`、`pg_variable.code`、`pg_dict.dict_type` 无唯一约束（`pg_component.code` 已有 `uk_code_active`；当前三类资源的重复 code 均为 0）。
 
 ---
 
@@ -125,12 +144,12 @@ free-ai           Mongo free_ai + Redis                会话/配额/场景
 | `rq_document` | code, title, doc_type(markdown/text), source_type(upload/manual/api), module_id, status(draft/active/archived), sensitivity, owner_id, tags JSON, current_version | `uk_code`, `idx_module_status`, `idx_owner` |
 | `rq_document_version` | document_id, version, content_ref(Mongo), content_hash, char_count, heading_count, parser_version, ingest_status(pending/chunked/embedded/failed), operator_id | `uk_document_version`, `idx_hash`, `idx_ingest_status` |
 | `rq_chunk` | document_id, version, chunk_no, chunk_type(requirement/metric_def/acceptance/table/narrative), heading_path, text, text_len, module_id, page_ids JSON, metric_codes JSON, tags JSON, content_hash, embedding_status, embedding_model/dim, vector_id | `FULLTEXT(heading_path,text) WITH PARSER ngram`, `idx_doc_version`, `idx_module`, `idx_embedding_status` |
-| `rq_metric` | code, name, definition, unit, calc_formula, granularity, dimensions JSON, module_id, owner_id, status | `uk_metric_code`, `FULLTEXT(name,definition) WITH PARSER ngram`, `idx_module` |
-| `rq_metric_datasource` | metric_id, data_source_id, data_source_code, field_mapping JSON, env(test/pre/prod), priority, status | `uk_metric_ds_env`, `idx_ds` |
+| `rq_metric` | code, name, definition, unit, calc_formula, **calc_mode(remote/local/metric_service)**, **formula_ref**, **formula_version**, granularity, dimensions JSON, module_id, owner_id, status | `uk_metric_code`, `FULLTEXT(name,definition) WITH PARSER ngram`, `idx_module` |
+| `rq_metric_datasource` | metric_id, data_source_id, data_source_code, **source_type(data_source/metric_api)**, **provider_id**, field_mapping JSON, env(test/pre/prod), priority, status | `uk_metric_ds_env`, `idx_ds` |
 | `rq_doc_page_link` | document_id, doc_version, page_id, page_version, relation_type(implements/mentions/affects), confidence, source(manual/auto) | `uk_doc_page_rel`, `idx_page`, `idx_doc` |
 | `rq_doc_metric_link` | document_id, doc_version, metric_id, relation_type(defines/uses/acceptance), evidence_chunk_id | `uk_doc_metric_rel`, `idx_metric`, `idx_chunk` |
 | `rq_page_index` | page_id, page_name, module_id, published_version, schema_ref, schema_hash, summary, element_types JSON, api_codes JSON, dict_types JSON, variable_codes JSON, data_source_codes JSON, component_count, last_indexed_at | `uk_page`, `FULLTEXT(summary,page_name) WITH PARSER ngram`, `idx_module`, `idx_schema_hash` |
-| `rq_component_capability` | type, name, group_name, source, semantic_desc, use_when, props_schema JSON, events_schema JSON, slots_schema JSON, binding_schema JSON, child_types JSON, default_props JSON, examples JSON, schema_version, confidence, synced_at | `uk_type`, `FULLTEXT(name,semantic_desc,use_when) WITH PARSER ngram`, `idx_group` |
+| `rq_component_capability` | type, component_id, component_code, category, name, group_name, semantic_desc, use_when, props_schema JSON, events_schema JSON, slots_schema JSON, binding_schema JSON, child_types JSON, default_props JSON, examples JSON, schema_version, schema_source, confidence, synced_at | `uk_type`, `FULLTEXT(name,semantic_desc,use_when) WITH PARSER ngram`, `idx_group` |
 | `rq_job` | job_type(ingest/embed/page_index/plan/generate/repair), biz_id, status(queued/running/waiting_confirm/succeeded/failed), stage, user_id, module_id, page_id, input_ref, output_ref, error_code/msg, attempts, token_in/out, latency_ms, started_at/finished_at | `idx_type_status`, `idx_user_time` |
 | `rq_plan` | job_id, plan_no, status(draft/confirmed/rejected), plan_ref(Mongo), schema_ref(Mongo), confirmed_by/at | `uk_job_plan`, `idx_status` |
 | `rq_doc_acl`（P2） | document_id, subject_type(user/role/all), subject_id, permission | `uk_document_subject` |
@@ -147,16 +166,23 @@ free-ai           Mongo free_ai + Redis                会话/配额/场景
 
 ### 3.3 free-page 增量改动
 
-1. **组件契约列**：`pg_component_config` 增加可空列 `props_schema`、`events_schema`、`slots_schema`、`binding_schema`、`examples`、`semantic_desc`、`use_when`、`schema_version`、`schema_source`（JSON/VARCHAR）。现有 list 不变。
-2. **catalog 接口**：新增 `GET /api/component-configs/catalog?moduleId=&withSchema=`，返回精简目录；只有 Plan 选中的组件才下发完整 props_schema。
-3. **发布回调**：free-page 在 publish/deploy 事务提交后调用 free-knowledge `POST /internal/knowledge/pages/index`，失败只告警（fail-open）；提供手工重建接口。
-4. **资源 code 唯一性**（P0 前置）：先清洗重复，再加函数唯一索引（兼容软删）：
+1. **组件描述符（事实源：MySQL `pg_component` + MongoDB `component_schemas`；V6 起 `pg_component_config` 已并入）**：
+   - system / business 组件把前端提供的整份 `*Schema.ts`（`attrs` / `config` / `events` / `slots`）存 Mongo `component_schemas`，`pg_component.schema_ref` 引用；composite 组件只存组合结构到 `component_contents`，`pg_component.content_ref` 引用；
+   - 机器可读契约（`semantic_desc` / `use_when` / `props_schema` 等）后续可在 `component_schemas.schema` 内扩展，或另加 Mongo 字段，不必改动 MySQL 列；
+   - `pg_component.code` 是 PageSchema `elementsMap[*].type` 的**唯一注册键**（`uk_code_active` 函数唯一索引），系统 / 组合 / 业务组件都必须在其中有且仅有一行，用 `type` 区分类别；
+   - 列表接口保持精简，整份描述符通过 `GET /api/components/detail?id=` 懒加载；
+   - 注册元数据已含 `groupName`（面板分组）与 `icon`（图标名 / URL，V7 新增），编辑器面板直接可用。
+2. **组件批量导入（已实现，当前数据已齐）**：`POST /api/components/import`（`{items:[{code,name,type,groupName,icon,description,status,disabled,sort,version,childTypes,schema,content}]}`，按 `code` upsert：system/business 写 `component_schemas`，composite 写 `component_contents`），供前端一次性导出或管理端表单写入。**现状：54 个 system 组件已有描述符、1 个 composite 已有结构，当前注册表覆盖率 100%。**
+3. **catalog 接口（待实现）**：`GET /api/components/catalog?moduleId=&withSchema=`，返回精简目录；只有 Plan 选中的组件才下发完整 `schema`（或从 `schema.attrs` 派生的 props 契约）。
+4. **组件变更同步（待做）**：组件配置 / 资产变更后回调 free-knowledge `POST /internal/knowledge/components/index`，重建 `rq_component_capability`；失败只告警。P0 可先按需拉取 + 短缓存，P1 再改成回调 + 定时对账。**当前 free-knowledge 未建，暂不实现。**
+5. **发布回调**：free-page 在 publish/deploy 事务提交后调用 free-knowledge `POST /internal/knowledge/pages/index`，失败只告警（fail-open）；提供手工重建接口。
+6. **资源 code 唯一性**（P0 前置，🟡 部分完成）：先清洗重复，再加函数唯一索引（兼容软删）：
    ```sql
    ALTER TABLE pg_data_source
      ADD UNIQUE KEY uk_code_active ((IF(deleted = 0, code, NULL)));
    ```
-   对 `pg_variable.code`、`pg_dict.dict_type`、`pg_component.code` 同理。生成与校验优先用 id，code 只用于展示。
-5. **内部只读接口**（不经网关）：`GET /internal/pages/{id}/summary?version=`、`GET /internal/catalog?moduleId=`。
+   对 `pg_variable.code`、`pg_dict.dict_type`、`pg_component.code` 同理。**现状：三类资源重复 code 均为 0；`pg_component.code` 已有 `uk_code_active`，`pg_data_source` / `pg_variable` / `pg_dict` 的唯一索引仍待加。** 生成与校验优先用 id，code 只用于展示。
+7. **内部只读接口**（不经网关）：`GET /internal/pages/{id}/summary?version=`、`GET /internal/catalog?moduleId=`。**待 free-knowledge 建立后实现。**
 
 ### 3.4 free-ai 增量改动
 
@@ -200,6 +226,52 @@ free-ai           Mongo free_ai + Redis                会话/配额/场景
 
 - `POST /internal/knowledge/retrieve`、`POST /internal/knowledge/plans`、`GET /internal/knowledge/catalog`
 - `POST /internal/knowledge/pages/index`（free-page 回调）
+
+### 3.6 指标与公式服务的预留口子（本期不实现）
+
+**决策**：本期只做「指标定义 + 绑定 + 静态字段校验」。指标值的实际获取仍由浏览器按 `pg_data_source` 调用三方接口；独立的指标 / 公式远程服务后期接入，**不阻塞 P0/P1**。
+
+三层解耦：
+
+| 层 | 本期 | 后期 |
+| --- | --- | --- |
+| 定义层 `rq_metric` | 口径、单位、`calc_formula` 文本 | 公式版本化、公式 DSL |
+| 绑定层 `rq_metric_datasource` | `data_source` + `field_mapping` | 增加 `source_type=metric_api` / `provider_id` |
+| 执行层 | 浏览器直连三方 | 后端指标代理、公式引擎、指标服务 |
+
+**字段预留（现在建表就加上，默认值保证现有逻辑不变）**：
+
+- `rq_metric.calc_mode`：`remote`（默认，三方算好返回）/ `local`（平台算，本期不执行）/ `metric_service`（走指标服务）
+- `rq_metric.formula_ref`：公式正文或外部引用，本期只作文本展示与检索
+- `rq_metric.formula_version`：口径版本，供后续漂移检测
+- `rq_metric_datasource.source_type`：`data_source`（默认）/ `metric_api`
+- `rq_metric_datasource.provider_id`：后期指标服务 / 供应商 id，可空
+
+**执行层 SPI（后期加，不改调用方）**：
+
+```java
+public interface MetricValueProvider {
+    String type();                          // data_source | metric_api | formula
+    MetricValue resolve(MetricQuery query); // metricCode + env + timeRange + dimensions
+}
+```
+
+- 本期只有 `DataSourceWebMetricProvider`：返回「去哪个数据源、取哪个字段」，**不代取**；
+- 后期加 `MetricServiceProvider`（HTTP 调指标服务）与 `FormulaMetricProvider`（安全表达式引擎）；
+- 公式引擎**禁止用 SpEL / Groovy 直接执行用户公式**，必须白名单函数 + 超时 + 无 I/O。
+
+**推荐的接入方式：把指标服务注册成 data source**
+
+- `pg_data_source.sourceType = metric-service`，URL 指向指标服务或后端代理；
+- PageSchema 的 `apis` 仍绑 `dataSourceId`，**生成、校验、渲染零迁移**；
+- 凭据留在服务端，公开页面只下发脱敏后的配置。
+
+**校验演进**：
+
+- 本期：静态校验 `field_mapping` 字段是否在 `pg_data_source.result` 中声明，缺失为 warning；
+- 后期：指标服务提供 `/internal/metrics/describe`，校验升级为探测调用——属于增强，不破坏契约。
+
+**明确不改**：PageSchema 的 `apis` / `dataSources` 结构、PagePlan 契约、free-ai 场景与 `ResultParser`。若后期确实需要页面直接绑定指标，只新增 `data.mode="metric"` 枚举值，不改 `dataSourceId` 的语义。
 
 ---
 
@@ -399,45 +471,74 @@ curl -s -X POST http://192.168.9.188:13000/v1/embeddings \
 
 ### 6.1 组件契约（P1 前置）
 
-没有它，Agent 只能照抄模板。最小契约：
+> **进度（2026-11-04）：描述符入库已完成（P1 前置的主路径已打通）。** 54 个 system 组件已通过 `POST /api/components/import` 写入 Mongo `component_schemas`（`attrs` / `config` / `events` / `slots`），1 个 composite 写入 `component_contents`；`GET /api/components/detail?id=` 可懒加载整份描述符。**剩余：catalog 精简目录、读时派生 `propsSchema` / `semanticDesc`、同步 `rq_component_capability`（依赖 free-knowledge）。**
+
+**事实源：MySQL `pg_component`（注册元数据）+ MongoDB `component_schemas`（描述符）。** V6 起 `pg_component_config` 已并入 `pg_component`。前端不在每次生成请求里临时上传组件目录；`rq_component_capability` 只是从这两处同步出的**可检索只读副本**，生成校验读 free-page 的详情接口。
+
+存储分工（按组件类别）：
+
+| 组件类别 | `pg_component` | 描述符存储 | `schema_ref` / `content_ref` |
+| --- | --- | --- | --- |
+| system | 一行，`type='system'` | 整份前端 `*_Schema.ts`（`attrs` / `config` / `events` / `slots`）存 Mongo `component_schemas.schema` | `schema_ref` → `component_schemas._id` |
+| business | 一行，`type='business'` | 同上，前端提供 schema 文件 | `schema_ref` |
+| composite | 一行，`type='composite'` | 不含 schema，只存由 system/business 组件搭建出的结构 | `content_ref` → `component_contents._id` |
+
+各列职责：
+
+| 列 | 用途 |
+| --- | --- |
+| `code` | 组件注册键，唯一，是 PageSchema 元素类型的唯一来源（原 `pg_component_config.type`） |
+| `type` | 组件类别 system / composite / business（原 `source` 扩展为三分类） |
+| `name` / `group_name` / `sort` / `child_types` | 面板展示与可组合约束 |
+| `status` | 0 停用 / 1 启用 / 2 下线 / 3 废弃（原 `disabled` 折算） |
+| `schema_ref` | system / business 的整份描述符，指向 Mongo `component_schemas` |
+| `content_ref` | composite 的子树结构，指向 Mongo `component_contents` |
+
+关系约束：
+
+- 所有组件（系统 / 组合 / 业务）都只有一行，不再有「资产表 + 注册表」双写；
+- `pg_component.code` 是 PageSchema 的 `type`；
+- `pg_component.code` 已有 `uk_code_active` 函数唯一索引（见 V6）；
+- `type` 不可跨类转换（composite ↔ system/business 返回 1200），`code` 创建后不可改。
+
+描述符文档（`component_schemas.schema` 原样保存前端默认导出）：
 
 ```json
 {
-  "componentType": "line-chart",
-  "groupName": "图表",
-  "semanticDesc": "折线图，用于时间序列趋势",
-  "useWhen": "需要展示指标随时间变化，且维度为时间",
-  "propsSchema": {
-    "type": "object",
-    "required": ["xField", "yField"],
-    "properties": {
-      "xField": {"type": "string"},
-      "yField": {"type": "string"},
-      "series": {"type": "array", "items": {"type": "string"}}
-    }
-  },
-  "eventsSchema": {"click": {"payload": ["seriesName", "value"]}},
-  "childTypes": [],
-  "examples": [{"props": {"xField": "month", "yField": "value"}}],
-  "schemaVersion": "1.0",
-  "confidence": 0.9
+  "attrs": { "xField": {"type": "string", "label": "X 轴字段"}, "smooth": {"type": "boolean", "default": false} },
+  "config": { "props": {"smooth": true}, "style": {} },
+  "events": [{"value": "click", "name": "点击"}],
+  "slots": [{"name": "default", "virtual": false, "props": {}}]
 }
 ```
 
+机器可读契约（给 AI 用的 `semanticDesc` / `useWhen` / `propsSchema` / `examples` / `schemaVersion` / `schemaSource`）：
+
+- 短期：从 `component_schemas.schema.attrs` / `events` / `slots` **读时派生**，不额外落列；
+- 长期：作为 `component_schemas.schema` 的额外键（如 `schema.semanticDesc`）随描述符一起演进，或另加 Mongo 字段——**都不改 MySQL 列**。
+
 三条补齐路径（按优先级）：
 
-1. **前端 registry 导出（最可靠）**：前端写一次性脚本遍历组件注册表，输出 `component-catalog.json`，经管理接口导入 `pg_component_config` 新列；不改渲染器。
-2. **存量 PageSchema 反推（最快覆盖）**：扫描 Mongo `page_schemas.elements/elementsMap`，按 type 聚合 prop key/值类型/频率，结合 `default_config` 生成 draft JSON Schema，标 `schema_source=derived`、低 confidence，人工审核转正。
-3. **自定义组件启发式提取（P2）**：从 `component_contents.content` 提取默认 props/子树，只作建议。
+1. **主路径：前端导出 + 批量导入（已实现，当前覆盖率 100%）**。system/business 组件由前端提供 schema 文件，经 `POST /api/components/import`（`items[]` 按 `code` upsert，整批同一事务）或单条 `POST /api/components/create` 写入 `component_schemas`；composite 的 `content` 写入 `component_contents`。**现状：54 个 system 组件描述符已入库、1 个 composite 结构已入库，当前注册表无缺失。**
+2. **存量 PageSchema 反推（兜底）**：扫描 Mongo `page_schemas.elements/elementsMap`，按 type 聚合 prop key/值类型/频率，结合 `component_schemas.schema.config` 生成 draft 契约，低 confidence，人工审核转正。
+3. **composite 启发式提取（P2）**：从 `component_contents.content` 提取默认 props/子树，只作建议。
 
-覆盖率门槛：有 `props_schema` 的组件占实际使用组件的比例 <80% 时，生成结果标 `catalogCoverage=low`，校验器对未知 props 只告警。
+同步与读取：
+
+- 列表接口保持精简：`POST /api/components/list` 只返回注册元数据（不含 `schema` / `content`），整份描述符不进列表 / bootstrap；编辑器面板的 `defaultConfig` 由 `GET /api/pages/bootstrap` 的 `componentConfigs` 提供；
+- 整份描述符按需懒加载：`GET /api/components/detail?id=`；
+- 未来 catalog 接口可在此基础上加 `?moduleId=&withSchema=`，Plan 阶段只下发精简目录；
+- free-knowledge 的 `rq_component_capability` 通过回调 / 定时对账同步，用于 FULLTEXT 与向量召回；
+- 生成校验直接读 free-page 的启用项（`status=1`），**不读同步副本**，避免同步延迟导致校验失真。
+
+覆盖率门槛：有派生 `propsSchema` 的组件占实际使用组件的比例 <80% 时，生成结果标 `catalogCoverage=low`，校验器对未知 props 只告警。**当前注册表 54/54 个 system 组件已有完整 schema（100%），门槛已满足；待 catalog 与派生逻辑落地后即可直接用于校验。**
 
 ### 6.2 确定性校验规则（服务端必做）
 
 | 类别 | 规则 |
 | --- | --- |
 | 结构 | 根对象；`elements` 数组、`elementsMap` 对象；双向一致（无孤儿）；id 唯一且 `^[A-Za-z0-9_-]{1,64}$`；parentId 一致、DFS 无环；schema 字节数 ≤ `ai.limits.max-schema-bytes` |
-| 组件 | `type` ∈ 启用的 component-configs（`disabled=0`）或可见自定义组件；`childTypes` 约束；`props` 按 propsSchema 校验 type/required/enum；未知 props 先告警 |
+| 组件 | `type` ∈ 启用的 `pg_component`（`status=1`）且 `code` 存在于注册表；`childTypes` 约束；`props` 按 schema `attrs` 派生契约校验 type/required/enum；未知 props 先告警 |
 | 绑定 | 元素引用的 `apis` key 存在；`dictType` 存在且启用；`variable code` 存在；`dataSourceId/code` 存在、未删除、属于当前 module；code 重复报 `E_AMBIGUOUS_RESOURCE` 并要求用 id |
 | 指标 | `rq_metric_datasource` 映射存在；字段映射字段在数据源 result 中出现（能做则做，P2） |
 | Plan 一致性 | 确认版 Plan 的每个 `section.elementId` 在 PageSchema 中存在且组件类型一致；不允许 Plan 外新 section（除非 `user_added`）；dataSourceId 与 Plan 一致 |
@@ -470,16 +571,16 @@ scene/PageRepairScene.java
 
 ### P0（后端 3–5 人周，前端 1–2 人周）：知识底座
 
-**目标**：不做 Agent，也能导入需求、建立关联、按关键词找到依据，并让现有页面生成用上真实组件目录。
+**目标**：不做 Agent，先完成知识管理：导入需求、建立关联、按关键词找到依据。**组件契约已不再阻塞本期**（描述符已全部入库）；P0 唯一前置只剩三类资源 code 唯一索引。
 
 交付物：
 
 - 新建 `free-knowledge`：MySQL `free_knowledge` + Mongo `free_knowledge`，统一 `R`、Knife4j、雪花 id/软删。
-- 表：`rq_document/version/chunk/metric/metric_datasource/doc_page_link/doc_metric_link/page_index/component_capability/job`。
+- 表：`rq_document/version/chunk/metric/metric_datasource/doc_page_link/doc_metric_link/page_index/job`（`component_capability` 建表保留，暂不填充）。
 - Markdown 导入 + 同步解析/切块 + `FULLTEXT ngram` 索引；`POST /api/knowledge/search` 关键词检索。
 - 关联 API：需求↔页面、需求↔指标、指标↔数据源。
+- 指标预留字段：`calc_mode` / `source_type` / `provider_id` / `formula_ref` / `formula_version` 建表即带上，默认 `remote` / `data_source`；本期只做静态字段校验，不实现执行（见 §3.6）。
 - 页面索引：解析 PageSchema 的 `apis/dicts/variables/elements` → `rq_page_index`；发布后回调重建。
-- 组件契约：扩展 `pg_component_config` + catalog 接口；前端 registry 导出 + 存量 Schema 反推。
 - **前置**：资源 code 清洗 + 唯一索引。
 - 基础设施：网关 `/api/knowledge/** → lb://free-knowledge`（60s），compose `expose: 8084`，Nacos 配置。
 
@@ -487,8 +588,10 @@ scene/PageRepairScene.java
 
 - 上传一份真实 Markdown 需求，5 分钟内可检索到「中长期」相关章节；
 - 能把需求链接到一个已发布页面和两个指标，并看到指标对应的数据源；
-- 编辑器生成时拿到真实组件目录，抽样 20 次不再出现不存在的组件类型；
+- 检索支持模块/文档类型过滤，空结果有明确提示；
 - 重复 code 清单为 0。
+
+> 组件契约：**描述符已全部入库**（54 个 system 组件 + 1 个 composite），`POST /api/components/import` 已实现；P0 不再被组件阻塞。P1 前置只剩 `catalog` 接口与读时派生的 props 契约（见 §6.1）。
 
 ### P1（后端 4–6 人周，前端 2–3 人周）：向量 + 先规划后生成 + 校验
 
@@ -499,6 +602,7 @@ scene/PageRepairScene.java
 - 混合检索 + RRF + 引用；`/internal/knowledge/retrieve`。
 - free-ai 三个场景：`page_plan`、`page_generate_from_plan`、`page_repair`；`KnowledgeClient`。
 - Plan 持久化 + 确认/驳回 API；候选 schema 存 `ai_page_drafts`。
+- **组件契约（P1 前置，🟡 主路径已完成）**：system/business 的整份描述符已写入 Mongo `component_schemas`（`pg_component.schema_ref`），composite 结构已写入 `component_contents`（`content_ref`），当前注册表 100% 覆盖；`import` 与 `create` 已可用。**剩余：`catalog` 接口、从 `schema.attrs` 读时派生 `propsSchema` / `semanticDesc`、变更同步 `rq_component_capability`；存量 Schema 反推可降级为兜底（当前无缺失）。** 详见 §6.1。
 - `PageSchemaValidator`；SSE `validation` 事件。
 - 评测集：30 条查询 + 20 个页面黄金样例；记录 recall@5、Plan 章节匹配率、校验通过率、修复轮数、时延、token。
 
@@ -517,6 +621,7 @@ scene/PageRepairScene.java
 - 权限与审计：`rq_doc_acl`、`rq_audit_log`、密级与脱敏；confidential 文档默认不进 LLM。
 - 评测与可观测：`docs/knowledge-eval/*.jsonl`、回归 runner、成本/时延看板。
 - 可选：MCP tool calling 用于开放式探索；PDF/Word/Confluence 解析器 SPI。
+- 指标 / 公式服务接入：实现 `MetricValueProvider`（`metric_api` / `formula`），可选 `FormulaMetricProvider`（白名单表达式引擎）；指标服务提供 `/internal/metrics/describe` 后，把字段校验升级为探测调用（见 §3.6）。
 - 生成质量：组件示例库、同模块页面 few-shot、Plan 模板复用。
 
 验收：漂移告警可见；ACL 生效；任务可重试可观测；评测基线可回归。
@@ -557,11 +662,12 @@ scene/PageRepairScene.java
 
 ## 10. 建议的下一步
 
-1. 先做 §4.4 的 embedding 探测与 §5.3 的 tools 探测（半天到一天，决定选型）；
-2. 确认 §4.6 的存储选型（推荐 Qdrant；PG+pgvector 作兜底），再冻结 §3 表结构；
-3. 用 2–3 份真实需求 Markdown 手工走一遍 §4.1 切块与 §5.2 PagePlan，校准契约；
-4. 先做资源 code 清洗与唯一索引，再开工 P0；
-5. P0 交付后再评估是否把检索以 MCP 暴露给 free-ai，避免一开始就上工具调用。
+1. **组件侧收尾（可与 P0 并行）**：补 `GET /api/components/catalog`，并从 `schema.attrs` 读时派生 `propsSchema` / `semanticDesc` / `useWhen`；`rq_component_capability` 等 free-knowledge 就绪后再同步。
+2. **资源 code 唯一索引**：当前重复 code 为 0，可直接给 `pg_data_source` / `pg_variable` / `pg_dict` 加函数唯一索引，解除 P0 最后前置。
+3. **开工 P0 知识底座**：新建 `free-knowledge`（8084）模块、`free_knowledge` MySQL/Mongo 库、Markdown 导入 + 切块 + FULLTEXT ngram 检索、文档/需求/指标/关联 API。
+4. 同时做 §4.4 的 embedding 探测与 §5.3 的 tools 探测（半天到一天，决定 P1 选型；不影响 P0）。
+5. 用 2–3 份真实需求 Markdown 手工走一遍 §4.1 切块与 §5.2 PagePlan，校准契约后再冻结表结构。
+6. P0 交付后再评估是否把检索以 MCP 暴露给 free-ai，避免一开始就上工具调用。
 
 ---
 
@@ -570,6 +676,7 @@ scene/PageRepairScene.java
 - 不做全自动 MCP Agent / 多 Agent 协作 / 自动发布页面。
 - 不引 Milvus、Elasticsearch、Kafka/RabbitMQ、MinIO/S3、图数据库。
 - 不自研向量索引、Markdown 解析器、JSON Schema 校验器。
+- 不实现指标计算引擎 / 公式执行（本期只留 `calc_mode` / `source_type` / `MetricValueProvider` 口子，见 §3.6）。
 - 不做 PDF/OCR/Confluence（先把 Markdown 跑通）。
 - 不做多租户（可在新表预留 `tenant_id DEFAULT 0`，不实现逻辑）。
 - 不做微调、实时协作编辑、组件 DSL 重写。

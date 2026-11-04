@@ -55,9 +55,9 @@ public class PageController {
     }
 
     @Operation(summary = "新建页面", description = "创建新页面，同时初始化空 schema 文档")
-    @PostMapping
+    @PostMapping("/create")
     public R<PageMetaVO> create(@Valid @RequestBody PageCreateDTO dto) {
-        return R.ok(pageService.create(dto));
+        return R.ok(pageService.create(dto, UserContext.getUserId(), UserContext.getUsername()));
     }
 
     @Operation(summary = "获取页面 Schema", description = "打开页面编辑器，返回完整的 PageSchema 工作副本")
@@ -87,8 +87,7 @@ public class PageController {
     @Operation(summary = "保存页面", description = "保存编辑器工作副本到 MongoDB，不产生版本快照")
     @PostMapping("/update")
     public R<PageMetaVO> saveSchema(@Valid @RequestBody PageUpdateDTO dto) {
-        String operator = dto.getOperator() != null ? dto.getOperator() : UserContext.getUsername();
-        return R.ok(pageService.saveSchema(dto.getId(), dto.getSchema(), operator));
+        return R.ok(pageService.saveSchema(dto.getId(), dto.getSchema()));
     }
 
     @Operation(summary = "删除页面", description = "逻辑删除页面")
@@ -101,7 +100,8 @@ public class PageController {
     @Operation(summary = "发布页面", description = "生成新版本快照并部署到目标环境（env 缺省 prod）")
     @PostMapping("/publish")
     public R<PageMetaVO> publish(@Valid @RequestBody PageActionDTO dto) {
-        return R.ok(pageService.publish(dto.getId(), dto.getEnv(), UserContext.getUsername()));
+        return R.ok(pageService.publish(dto.getId(), dto.getEnv(),
+                UserContext.getUserId(), UserContext.getUsername()));
     }
 
     @Operation(summary = "下线页面", description = "env 为空时下线全部环境；指定 env 时只移除该环境部署指针")
@@ -114,7 +114,7 @@ public class PageController {
     @PostMapping("/deploy")
     public R<PageEnvVO> deploy(@Valid @RequestBody PageDeployDTO dto) {
         return R.ok(pageService.deploy(dto.getId(), dto.getVersion(), dto.getEnv(),
-                UserContext.getUsername()));
+                UserContext.getUserId(), UserContext.getUsername()));
     }
 
     @Operation(summary = "恢复页面", description = "恢复已删除的页面")
@@ -132,15 +132,15 @@ public class PageController {
     @Operation(summary = "复制页面", description = "深拷贝页面及其 schema，生成新页面")
     @PostMapping("/copy")
     public R<PageMetaVO> copy(@Valid @RequestBody PageCopyDTO dto) {
-        String author = dto.getAuthor() != null ? dto.getAuthor() : UserContext.getUsername();
-        return R.ok(pageService.copy(dto.getId(), dto.getName(), author));
+        return R.ok(pageService.copy(dto.getId(), dto.getName(),
+                UserContext.getUserId(), UserContext.getUsername()));
     }
 
     @Operation(summary = "存为模板", description = "将页面保存为可复用模板")
     @PostMapping("/template")
     public R<Map<String, Object>> saveAsTemplate(@Valid @RequestBody PageTemplateDTO dto) {
-        String author = dto.getAuthor() != null ? dto.getAuthor() : UserContext.getUsername();
-        return R.ok(pageService.saveAsTemplate(dto.getId(), dto.getName(), dto.getDescription(), author));
+        return R.ok(pageService.saveAsTemplate(dto.getId(), dto.getName(), dto.getDescription(),
+                UserContext.getUserId(), UserContext.getUsername()));
     }
 
     @Operation(summary = "设置模块", description = "将页面归属到指定模块")

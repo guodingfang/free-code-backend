@@ -4,6 +4,7 @@ import lombok.Builder;
 import lombok.Data;
 
 import java.time.LocalDateTime;
+import java.util.List;
 
 /**
  * 页面元数据视图对象（对齐前端 PageMeta）
@@ -16,12 +17,20 @@ public class PageMetaVO {
     private String name;
     private String description;
     private String status;
+    /** 工作副本当前版本号（pg_page.version） */
     private Integer version;
+    /** 创建者用户 ID（字符串化，前端按字符串处理） */
+    private String authorId;
     private String author;
     private String previewImg;
     private String moduleId;
     private String moduleName;
     private Integer deleted;
+    /**
+     * 各环境当前部署指针，顺序固定 test → pre → prod；未部署的环境不返回。
+     * 仅列表接口填充（单页操作返回的 PageMeta 该字段为 null）。
+     */
+    private List<PageEnvVO> envs;
     private LocalDateTime createdAt;
     private LocalDateTime updatedAt;
 }

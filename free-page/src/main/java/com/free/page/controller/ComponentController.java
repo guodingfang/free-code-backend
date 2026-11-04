@@ -3,11 +3,14 @@ package com.free.page.controller;
 import com.free.common.core.PageResult;
 import com.free.common.core.R;
 import com.free.common.dto.IdDTO;
+import com.free.common.security.UserContext;
 import com.free.common.validation.UpdateGroup;
 import com.free.page.model.dto.ComponentCreateDTO;
+import com.free.page.model.dto.ComponentImportDTO;
 import com.free.page.model.dto.ComponentListDTO;
 import com.free.page.model.dto.ComponentUpdateDTO;
 import com.free.page.model.entity.PgComponent;
+import com.free.page.model.vo.ComponentImportResultVO;
 import com.free.page.service.ComponentService;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
@@ -30,17 +33,27 @@ public class ComponentController {
     private final ComponentService service;
 
     @Operation(summary = "组件列表",
-            description = "分页查询组件资产，支持按模块、状态筛选；includeContent=1 时返回 content 子树快照")
+            description = "分页查询组件。type 支持 system/composite/business 精确筛选，不传返回全部类别；"
+                    + "groupName 按面板分组精确筛选；status 支持草稿/发布等状态；"
+                    + "includeContent=1 时返回 composite 的 content 子树快照")
     @PostMapping("/list")
     public R<PageResult<PgComponent>> list(@RequestBody ComponentListDTO dto) {
-        return R.ok(service.list(dto.getPage(), dto.getPageSize(), dto.getKeyword(), dto.getModuleId(),
-                dto.getStatus(), dto.getIncludeContent()));
+        return R.ok(service.list(dto.getPage(), dto.getPageSize(), dto.getKeyword(), dto.getType(),
+                dto.getGroupName(), dto.getStatus(), dto.getIncludeContent()));
+    }
+
+    @Operation(summary = "批量导入组件",
+            description = "按 code upsert；system/business 必须带 schema（整份前端描述符），"
+                    + "composite 可带 content。整批在同一事务内，任一项失败全部回滚")
+    @PostMapping("/import")
+    public R<ComponentImportResultVO> importComponents(@Valid @RequestBody ComponentImportDTO dto) {
+        return R.ok(service.importComponents(dto, UserContext.getUserId(), UserContext.getUsername()));
     }
 
     @Operation(summary = "新建组件", description = "注册新组件资产")
-    @PostMapping
+    @PostMapping("/create")
     public R<PgComponent> create(@Valid @RequestBody ComponentCreateDTO dto) {
-        return R.ok(service.create(dto));
+        return R.ok(service.create(dto, UserContext.getUserId(), UserContext.getUsername()));
     }
 
     @Operation(summary = "组件详情", description = "根据 ID 查询组件详情")

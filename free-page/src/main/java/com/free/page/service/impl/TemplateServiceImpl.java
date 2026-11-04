@@ -5,6 +5,7 @@ import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.free.common.constant.ResultCode;
 import com.free.common.core.PageResult;
 import com.free.common.exception.BusinessException;
+import com.free.page.client.UserNameClient;
 import com.free.page.mapper.PgPageMapper;
 import com.free.page.mapper.PgTemplateMapper;
 import com.free.page.model.document.TemplateSchemaDoc;
@@ -24,6 +25,8 @@ import org.springframework.util.StringUtils;
 
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
+import java.util.Set;
 import java.util.stream.Collectors;
 
 @Service
@@ -34,6 +37,7 @@ public class TemplateServiceImpl implements TemplateService {
     private final TemplateSchemaRepository templateSchemaRepository;
     private final PgPageMapper pageMapper;
     private final PageService pageService;
+    private final UserNameClient userNameClient;
 
     @Override
     public PageResult<TemplateVO> list(Integer page, Integer pageSize, String keyword) {
@@ -43,13 +47,25 @@ public class TemplateServiceImpl implements TemplateService {
                 .orderByDesc(PgTemplate::getUpdatedAt);
 
         Page<PgTemplate> result = templateMapper.selectPage(pageParam, wrapper);
-        List<TemplateVO> voList = result.getRecords().stream().map(this::toVO).collect(Collectors.toList());
+        // 批量解析作者现名；查不到时保留 author 快照
+        Map<Long, String> authorNames = loadAuthorNames(result.getRecords());
+        List<TemplateVO> voList = result.getRecords().stream()
+                .map(template -> {
+                    TemplateVO vo = toVO(template);
+                    Long authorId = template.getAuthorId();
+                    String currentAuthor = authorId != null ? authorNames.get(authorId) : null;
+                    if (currentAuthor != null) {
+                        vo.setAuthor(currentAuthor);
+                    }
+                    return vo;
+                })
+                .collect(Collectors.toList());
         return PageResult.of(voList, result.getTotal());
     }
 
     @Override
     @Transactional
-    public TemplateVO create(TemplateCreateDTO dto) {
+    public TemplateVO create(TemplateCreateDTO dto, Long authorId, String author) {
         // 保存 schema 到 Mongo
         TemplateSchemaDoc schemaDoc = new TemplateSchemaDoc();
         schemaDoc.setSchema(dto.getSchema() != null ? dto.getSchema() : Map.of());
@@ -59,7 +75,8 @@ public class TemplateServiceImpl implements TemplateService {
         template.setName(dto.getName());
         template.setDescription(dto.getDescription());
         template.setPreviewImg(dto.getPreviewImg());
-        template.setAuthor(dto.getAuthor());
+        template.setAuthorId(authorId);
+        template.setAuthor(author);
         template.setSchemaRef(schemaDoc.getId());
         templateMapper.insert(template);
 
@@ -72,7 +89,15 @@ public class TemplateServiceImpl implements TemplateService {
         if (template == null) {
             throw new BusinessException(ResultCode.NOT_FOUND, "模板不存在");
         }
-        return toVO(template);
+        TemplateVO vo = toVO(template);
+        if (template.getAuthorId() != null) {
+            String currentAuthor = userNameClient.resolveNames(Set.of(template.getAuthorId()))
+                    .get(template.getAuthorId());
+            if (currentAuthor != null) {
+                vo.setAuthor(currentAuthor);
+            }
+        }
+        return vo;
     }
 
     @Override
@@ -85,7 +110,7 @@ public class TemplateServiceImpl implements TemplateService {
         if (dto.getName() != null) template.setName(dto.getName());
         if (dto.getDescription() != null) template.setDescription(dto.getDescription());
         if (dto.getPreviewImg() != null) template.setPreviewImg(dto.getPreviewImg());
-        if (dto.getAuthor() != null) template.setAuthor(dto.getAuthor());
+        // author 是创建者快照，更新模板时不改
         templateMapper.updateById(template);
 
         // 更新 schema
@@ -115,7 +140,7 @@ public class TemplateServiceImpl implements TemplateService {
 
     @Override
     @Transactional
-    public PageMetaVO createPage(Long id, String name, String author) {
+    public PageMetaVO createPage(Long id, String name, Long authorId, String author) {
         PgTemplate template = templateMapper.selectById(id);
         if (template == null) {
             throw new BusinessException(ResultCode.NOT_FOUND, "模板不存在");
@@ -124,17 +149,24 @@ public class TemplateServiceImpl implements TemplateService {
         // 从模板创建页面
         PageCreateDTO dto = new PageCreateDTO();
         dto.setName(name);
-        dto.setAuthor(author);
-        PageMetaVO page = pageService.create(dto);
+        PageMetaVO page = pageService.create(dto, authorId, author);
 
         // 将模板 schema 复制到页面
         if (template.getSchemaRef() != null) {
             templateSchemaRepository.findById(template.getSchemaRef()).ifPresent(doc -> {
-                pageService.saveSchema(Long.valueOf(page.getId()), doc.getSchema(), author);
+                pageService.saveSchema(Long.valueOf(page.getId()), doc.getSchema());
             });
         }
 
         return page;
+    }
+
+    private Map<Long, String> loadAuthorNames(List<PgTemplate> templates) {
+        Set<Long> authorIds = templates.stream()
+                .map(PgTemplate::getAuthorId)
+                .filter(Objects::nonNull)
+                .collect(Collectors.toSet());
+        return userNameClient.resolveNames(authorIds);
     }
 
     private TemplateVO toVO(PgTemplate template) {
@@ -149,6 +181,7 @@ public class TemplateServiceImpl implements TemplateService {
                 .name(template.getName())
                 .description(template.getDescription())
                 .previewImg(template.getPreviewImg())
+                .authorId(template.getAuthorId() != null ? String.valueOf(template.getAuthorId()) : null)
                 .author(template.getAuthor())
                 .schema(schema)
                 .createdAt(template.getCreatedAt())

@@ -36,7 +36,7 @@ public class ModuleController {
     }
 
     @Operation(summary = "新建模块", description = "创建新模块")
-    @PostMapping
+    @PostMapping("/create")
     public R<ModuleVO> create(@Valid @RequestBody ModuleCreateDTO dto) {
         return R.ok(moduleService.create(dto));
     }

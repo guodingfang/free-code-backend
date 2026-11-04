@@ -99,25 +99,19 @@ public class RouteConfig {
                         .filters(f -> f.stripPrefix(0))
                         .uri("lb://free-page"))
 
-                // 14. /api/component-configs/** → free-page
-                .route("componentConfigs", r -> r
-                        .path("/api/component-configs/**")
-                        .filters(f -> f.stripPrefix(0))
-                        .uri("lb://free-page"))
-
-                // 15. /api/dicts/** → free-page
+                // 14. /api/dicts/** → free-page
                 .route("dicts", r -> r
                         .path("/api/dicts/**")
                         .filters(f -> f.stripPrefix(0))
                         .uri("lb://free-page"))
 
-                // 16. /api/styleSets/** → free-page
+                // 15. /api/styleSets/** → free-page
                 .route("styleSets", r -> r
                         .path("/api/styleSets/**")
                         .filters(f -> f.stripPrefix(0))
                         .uri("lb://free-page"))
 
-                // 17. /api/demo → free-page（白名单，免鉴权）
+                // 16. /api/demo → free-page（白名单，免鉴权）
                 .route("demo", r -> r
                         .path("/api/demo", "/api/demo/**")
                         .filters(f -> f.stripPrefix(0))
@@ -125,7 +119,7 @@ public class RouteConfig {
 
                 // ===== free-ai 路由 =====
 
-                // 18. /api/ai/** → free-ai（必须过 JWT，不加入白名单）
+                // 17. /api/ai/** → free-ai（必须过 JWT，不加入白名单）
                 //     SSE 单条连接可能持续几分钟，路由级超时只放宽 AI，不影响其它服务。
                 .route("ai", r -> r
                         .path("/api/ai/**")

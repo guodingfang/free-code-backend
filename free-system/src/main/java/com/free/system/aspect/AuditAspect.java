@@ -38,6 +38,7 @@ public class AuditAspect {
 
         try {
             SysLog sysLog = new SysLog();
+            sysLog.setOperatorId(UserContext.getUserId());
             sysLog.setOperator(UserContext.getUsername());
             sysLog.setAction(auditLog.action());
             sysLog.setActionLabel(auditLog.actionLabel());

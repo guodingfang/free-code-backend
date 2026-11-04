@@ -38,7 +38,7 @@ public class DictController {
     }
 
     @Operation(summary = "新建字典", description = "创建新字典")
-    @PostMapping
+    @PostMapping("/create")
     public R<DictVO> create(@Valid @RequestBody DictCreateDTO dto) {
         return R.ok(service.create(dto));
     }

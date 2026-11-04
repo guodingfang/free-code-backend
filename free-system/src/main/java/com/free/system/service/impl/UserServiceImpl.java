@@ -13,6 +13,7 @@ import com.free.system.model.dto.UserCreateDTO;
 import com.free.system.model.dto.UserUpdateDTO;
 import com.free.system.model.entity.SysUser;
 import com.free.system.model.entity.SysUserRole;
+import com.free.system.model.vo.UserNameVO;
 import com.free.system.model.vo.UserVO;
 import com.free.system.service.UserService;
 import lombok.RequiredArgsConstructor;
@@ -21,6 +22,7 @@ import org.springframework.transaction.annotation.Transactional;
 import org.springframework.util.StringUtils;
 
 import java.util.List;
+import java.util.Objects;
 import java.util.stream.Collectors;
 
 @Service
@@ -160,6 +162,29 @@ public class UserServiceImpl implements UserService {
         user.setPassword(org.springframework.security.crypto.bcrypt.BCrypt.hashpw(dto.getNewPassword(),
                 org.springframework.security.crypto.bcrypt.BCrypt.gensalt()));
         userMapper.updateById(user);
+    }
+
+    @Override
+    public List<UserNameVO> namesByIds(List<Long> ids) {
+        if (ids == null || ids.isEmpty()) {
+            return List.of();
+        }
+        // 去重并限制上限；@TableLogic 会自动过滤已删除用户，调用方回退到名称快照
+        List<Long> distinctIds = ids.stream()
+                .filter(Objects::nonNull)
+                .distinct()
+                .limit(200)
+                .collect(Collectors.toList());
+        if (distinctIds.isEmpty()) {
+            return List.of();
+        }
+        return userMapper.selectBatchIds(distinctIds).stream()
+                .map(user -> UserNameVO.builder()
+                        .id(String.valueOf(user.getId()))
+                        .username(user.getUsername())
+                        .nickname(user.getNickname())
+                        .build())
+                .collect(Collectors.toList());
     }
 
     private UserVO toVO(SysUser user) {

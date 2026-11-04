@@ -16,6 +16,8 @@ public class PgPageVersion extends BaseEntity {
     private Long pageId;
     private Integer version;
     private String operator;
+    /** 操作人用户 ID（逻辑引用 free_system.sys_user.id） */
+    private Long operatorId;
     private String remark;
     private String schemaRef;
 }

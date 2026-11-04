@@ -171,7 +171,7 @@ com.free.page
 ### 网关路由表（`RouteConfig`，顺序即优先级，精确路径在前）
 
 `/api/auth|users|roles|menus|logs|system|dashboard/**` → free-system；
-`/api/pages|templates|modules|dataSources|variables|components|component-configs|dicts|styleSets/**` → free-page；
+`/api/pages|templates|modules|dataSources|variables|components|dicts|styleSets/**` → free-page；
 `/api/ai/**` → free-ai（必须过 JWT，路由级 `response-timeout` 放宽到 240s，支持长 SSE）；
 `/api/demo` → free-page（白名单）。
 
@@ -226,6 +226,9 @@ com.free.page
     （从 Mongo 补 `content`，列表默认不返回）；`POST /api/dicts/list` 支持 `dictType`
     （`code` 为同义别名，二者都传以 `dictType` 为准）。
   - `GET /api/xxx/detail?id=1` —— 按 ID 取单条详情，id 走 **query param**。
+  - `POST /api/xxx/create` —— 所有资源的新建统一走 `/create`（users / roles / menus / pages /
+    templates / modules / components / dataSources / dicts / variables / styleSets）。
+    不要再用裸 `POST /api/xxx`。例外：`POST /api/system` 是系统设置更新，不是新建。
   - `POST /api/xxx/update` / `delete` / `<action>` —— 写操作与业务动作（`publish`/`offline`/`rollback`/
     `copy`/`template`/`module`/`reset-password` 等），id 与参数一律在**请求体**（如 `PageActionDTO`）。
   - 少数单例 / 计算型读取保持 GET（`GET /api/auth/user`、`GET /api/system`、`GET /api/dashboard/*`）。
@@ -258,7 +261,9 @@ com.free.page
   必须走自定义 SQL（见 `PgPageMapper.selectDeletedPage` 的注释）。
 - **存储分工**：结构化元数据进 MySQL（`pg_page`、`sys_user`…）；页面 / 模板 / 组件的
   大 JSON Schema 进 MongoDB（`page_schemas`、`page_schema_versions`、`template_schemas`、
-  `component_contents`），Mongo 库名同为 `free_page`。**AI 会话另用 Mongo 库 `free_ai`**
+  `component_schemas`、`component_contents`），Mongo 库名同为 `free_page`。
+  `pg_component` 只存注册元数据：system/business 组件整份前端 Schema 存 `component_schemas`
+  （`schema_ref` 引用），composite 组件结构存 `component_contents`（`content_ref` 引用）。**AI 会话另用 Mongo 库 `free_ai`**
   （`ai_conversations` / `ai_messages`），不新增 MySQL 表，会话按网关注入的 userId 隔离。
 - **环境部署用指针表 `pg_page_env`**（`page_id + env → version`，写侧 env 是 `test` / `pre` / `prod`）：
   同一版本可被两个环境同时指向，`POST /api/pages/deploy` 只改指针、不建版本；`publish` 建新版本

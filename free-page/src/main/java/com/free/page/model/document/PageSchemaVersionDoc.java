@@ -20,6 +20,8 @@ public class PageSchemaVersionDoc {
     private Integer version;
     private Map<String, Object> schema;
     private String operator;
+    /** 操作人用户 ID（逻辑引用 free_system.sys_user.id） */
+    private Long operatorId;
     private String remark;
     private LocalDateTime createdAt;
 }

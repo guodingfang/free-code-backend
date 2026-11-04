@@ -124,7 +124,8 @@
 | ------------------------------------------------------- | ---------------------------- | ------------------------ |
 | 用户/角色/菜单/页面元数据/模板元数据/模块/数据源/组件元数据/字典/样式集/日志/设置          | MySQL                        | 关系、事务、分页查询、外键约束          |
 | PageSchema（elements + elementsMap + apis/events/config） | MongoDB `page_schemas`       | 大型嵌套 JSON，结构可演进，避免宽表/反范式 |
-| 组件 content（自定义组件子树）                                     | MongoDB `component_contents` | 同 PageSchema，大 JSON 文档   |
+| 组件 schema（system/business 描述符）                               | MongoDB `component_schemas` | attrs/config/events/slots 整份存储 |
+| 组件 content（composite 组合结构）                                  | MongoDB `component_contents` | 同 PageSchema，大 JSON 文档   |
 | 页面 Schema 热读（渲染器）                                       | Redis                        | 缓存发布版 schema，降低 DB 压力    |
 | AI 会话 / 消息（free-ai）                                    | MongoDB `free_ai` 库          | 会话历史、模型输出、用量；独立库，不与页面库混用 |
 | AI 日配额 / 单用户流锁                                        | Redis                        | 跨实例计数与互斥，TTL 自动清理       |
@@ -349,38 +350,38 @@
 | deleted | TINYINT | DEFAULT 0（逻辑删除） |
 | created_at / updated_at | DATETIME | |
 
-**pg_component（组件资产）** — 对齐 `ComponentAsset`
+**pg_component（统一组件表：注册表 + 组件资产）**
+
+> V6 起 `pg_component_config` 已并入本表。所有组件（系统基础 / 组合自定义 / 业务）都在这里，
+> 用 `type` 区分类别；`code` 对应 PageSchema 的 `element.type`。
 
 | 列 | 类型 | 说明 |
 | --- | --- | --- |
 | id | BIGINT | PK |
-| code | VARCHAR(100) | |
-| name | VARCHAR(100) | NOT NULL |
-| module_id | BIGINT | |
+| code | VARCHAR(100) | 组件类型编码，未删除记录唯一（函数唯一索引 `IF(deleted=0, code, NULL)`） |
+| type | VARCHAR(20) | 组件类别：system / composite / business |
+| name | VARCHAR(100) | NOT NULL，展示名 |
+| group_name | VARCHAR(50) | 编辑器组件面板分组（Layouts/FormItems/…） |
+| icon | VARCHAR(255) | 组件图标：图标名或 URL（V7 新增，可空） |
 | description | VARCHAR(255) | |
-| status | TINYINT | |
-| visibility | VARCHAR(20) | public / private |
+| status | TINYINT | 0 停用 / 1 启用 / 2 下线 / 3 废弃 |
+| sort | INT | 面板排序 |
 | version | VARCHAR(20) | 版本号 |
-| author | VARCHAR(50) | |
-| content_ref | VARCHAR(100) | Mongo content _id（组件子树 JSON） |
+| child_types | JSON | 可含子组件类型列表 |
+| schema_ref | VARCHAR(100) | MongoDB `component_schemas._id`：system / business 的组件描述符 |
+| content_ref | VARCHAR(100) | MongoDB `component_contents._id`：composite 的组合结构 |
+| author / author_id | VARCHAR(50) / BIGINT | 创建者名称快照 + 稳定 ID |
 | deleted | TINYINT | DEFAULT 0（逻辑删除） |
 | created_at / updated_at | DATETIME | |
 
-**pg_component_config（组件注册表/组件配置项）** — 对齐 `ComponentConfigItem`
+内容分工（二选一，由 `type` 决定）：
 
-| 列 | 类型 | 说明 |
-| --- | --- | --- |
-| id | BIGINT | PK |
-| type | VARCHAR(100) | UK，组件 type |
-| source | VARCHAR(20) | system / custom |
-| name | VARCHAR(100) | 展示名 |
-| group_name | VARCHAR(50) | 分组（Layouts/FormItems/…）|
-| sort | INT | |
-| disabled | TINYINT | |
-| child_types | JSON | 可含子组件 type 列表 |
-| default_config | JSON | 默认 config（可选，前端仍可内置） |
-| deleted | TINYINT | DEFAULT 0（逻辑删除） |
-| created_at / updated_at | DATETIME | |
+- `system` / `business`：整份前端组件描述符（`*Schema.ts` 的 `{attrs, config, events, slots}`）存 Mongo `component_schemas`，`schema_ref` 引用；不存组合结构。
+- `composite`：只存由基础组件搭出的结构（同 PageSchema 的子树快照），存 Mongo `component_contents`，`content_ref` 引用；没有 `attrs` 描述符。
+
+> 旧 `/api/component-configs/*` 已移除：组件管理统一走 `/api/components/*`（详情返回整份 `schema`）；
+> 编辑器组件面板改由 `GET /api/pages/bootstrap` 的 `componentConfigs` 提供（投影字段：`type`=code、
+> `source`=system/custom、`disabled`=status≠1、`defaultConfig`=Mongo `schema.config`，另返回 `category`）。
 
 **pg_dict（字典）** — 对齐 `DictItem`
 
@@ -461,13 +462,29 @@
 }
 ```
 
-**component_contents** — 自定义组件子树
+**component_contents** — composite 组件的组合结构
 
 ```js
 {
   _id: ObjectId,
   componentId: String,
-  content: { ... }       // 组件子树 JSON
+  content: { ... }       // 由基础组件搭出的结构（同 PageSchema 子树）
+}
+```
+
+**component_schemas** — system / business 组件的描述符
+
+```js
+{
+  _id: ObjectId,
+  componentId: String,   // UK
+  schema: {              // 整份前端 *Schema.ts 默认导出
+    attrs: [ ... ],      // 属性面板控件描述
+    config: { props, style },  // 默认属性与样式
+    events: [ { value, name } ],
+    slots: [ { name, virtual, props } ]
+  },
+  createdAt, updatedAt
 }
 ```
 
@@ -549,15 +566,15 @@
 
 **主线二 · 页面域 module 聚合（free-page 库内）**
 
-- `pg_module` 为模块级聚合根：`pg_page` / `pg_component` 挂 `module_id`（多对一，可空=全局/未归属）；`pg_data_source` / `pg_variable` / `pg_dict` 通过 `pg_module_data_source` / `pg_module_variable` / `pg_module_dict` 与模块多对多（关联表物理删除）；`pg_module.style_set_ids`（JSON 数组）内嵌引用 `pg_style_set`。
+- `pg_module` 为模块级聚合根：`pg_page` 挂 `module_id`（多对一，可空=全局/未归属）；`pg_component` 不归属模块（组件是全局注册表）；`pg_data_source` / `pg_variable` / `pg_dict` 通过 `pg_module_data_source` / `pg_module_variable` / `pg_module_dict` 与模块多对多（关联表物理删除）；`pg_module.style_set_ids`（JSON 数组）内嵌引用 `pg_style_set`。
 - `pg_page_version.page_id` 1:N 关联 `pg_page`。
-- `pg_template` / `pg_component_config` / `pg_style_set` 为独立主数据，被页面 schema 经 type/code 字符串引用（非外键）。
+- `pg_template` / `pg_component` / `pg_style_set` 为独立主数据，被页面 schema 经 type/code 字符串引用（非外键）。
 
 **主线三 · 页面 schema 分存与版本（MySQL ↔ MongoDB）**
 
 - `pg_page`(MySQL 元数据) ↔ `page_schemas`(Mongo 工作副本) 经 `pageId` 1:1。
 - `pg_page` ↔ `page_schema_versions`(Mongo 快照) 经 `pageId` 1:N；`pg_page_version`(MySQL) 经 `schema_ref` / `(page_id,version)` 与快照对齐。
-- `pg_template` ↔ `templates`、`pg_component` ↔ `component_contents` 分别经 `schema_ref` / `content_ref` 1:1。
+- `pg_template` ↔ `templates`、`pg_component` ↔ `component_schemas`（system/business）/ `component_contents`（composite）分别经 `schema_ref` / `content_ref` 1:1。
 - 操作语义：编辑保存=覆写 `page_schemas` + 更新 `pg_page.updatedAt`（不记版本）；发布=`pg_page.version+1` + 深拷贝进 `page_schema_versions` + 写 `pg_page_version` + 清 Redis；回滚=从快照取回写 `page_schemas`；存模板=`pg_page→pg_template`（反向可由模板建页）。
 
 **主线四 · 跨库弱关联（system → page，无外键）**
@@ -597,7 +614,7 @@ erDiagram
 
 ### 4.1 通用约定
 
-- **HTTP 方法约定**：本系统接口**仅使用 GET 与 POST 两种方法**，且**路由（path）上不携带任何参数**（路径变量一律改为 query / body）；语义映射为 **GET = 仅「按 ID 获取单条详情」**，**POST = 所有列表查询（参数放请求体）+ 所有写操作（新增 / 更新 / 删除 / 状态变更 / 动作）**。不使用 PUT / DELETE / PATCH。细化规则：① 列表接口统一以 `POST /api/xxx/list` 暴露，分页 / 筛选条件写在请求体（不挂 query）；② 按 ID 取详情用 `GET /api/xxx/detail`，目标 id 及其他条件走 **query params**（如 `GET /api/users/detail?id=1`、`GET /api/pages/detail?id=1` 打开工作副本）；③ 非列表、非按 ID 详情的单例 / 计算型读取（如 `auth/me`、`system` 设置读取、`dashboard` 统计与趋势）维持 GET 不变。理由：统一方法便于网关路由与前端封装；列表改用 POST + body 可承载复杂筛选、规避 URL 长度限制与 GET 缓存歧义。前端 `src/api/*` 函数签名不变，仅内部统一以 POST 发送写请求与列表请求（列表参数走 body）。④ 更新 / 删除 / 业务动作接口**均不带路径参数**：更新 `POST /api/xxx/update`、删除 `POST /api/xxx/delete`、动作 `POST /api/xxx/action`（如 `publish`/`offline`/`rollback`/`copy`/`template`/`module`/`reset-password`/`create-page`），id 与各参数一律写在**请求体**。
+- **HTTP 方法约定**：本系统接口**仅使用 GET 与 POST 两种方法**，且**路由（path）上不携带任何参数**（路径变量一律改为 query / body）；语义映射为 **GET = 仅「按 ID 获取单条详情」**，**POST = 所有列表查询（参数放请求体）+ 所有写操作（新增 / 更新 / 删除 / 状态变更 / 动作）**。不使用 PUT / DELETE / PATCH。细化规则：① 列表接口统一以 `POST /api/xxx/list` 暴露，分页 / 筛选条件写在请求体（不挂 query）；② 按 ID 取详情用 `GET /api/xxx/detail`，目标 id 及其他条件走 **query params**（如 `GET /api/users/detail?id=1`、`GET /api/pages/detail?id=1` 打开工作副本）；③ 非列表、非按 ID 详情的单例 / 计算型读取（如 `auth/me`、`system` 设置读取、`dashboard` 统计与趋势）维持 GET 不变。理由：统一方法便于网关路由与前端封装；列表改用 POST + body 可承载复杂筛选、规避 URL 长度限制与 GET 缓存歧义。前端 `src/api/*` 函数签名不变，仅内部统一以 POST 发送写请求与列表请求（列表参数走 body）。④ 更新 / 删除 / 业务动作接口**均不带路径参数**：更新 `POST /api/xxx/update`、删除 `POST /api/xxx/delete`、动作 `POST /api/xxx/action`（如 `publish`/`offline`/`rollback`/`copy`/`template`/`module`/`reset-password`/`create-page`），id 与各参数一律写在**请求体**；⑤ **新建统一 `POST /api/xxx/create`**（users / roles / menus / pages / templates / modules / components / dataSources / dicts / variables / styleSets），不再使用裸 `POST /api/xxx`。例外：`POST /api/system` 是系统设置更新，不是新建。
 - **删除约定**：**所有删除默认走软删除（逻辑删除）**，统一通过 `deleted` TINYINT（0=正常，1=已删）标记，系统域与页面域一致，MyBatis-Plus 全局配置自动生效；列表默认过滤已删除项（body 传 `deleted: 1` 查回收站）。不提供常规物理删除接口（仅运维 `force=true` 例外，谨慎启用）。
 - **Base Path**：全部接口挂 `/api`，前端各应用 baseURL 不变（默认 `/api`），由网关按**有序路由表**转发（精确路径优先、首匹配生效）：
 
@@ -616,11 +633,10 @@ erDiagram
   | 11 | `/api/dataSources/**` | free-page |
   | 12 | `/api/variables/**` | free-page |
   | 13 | `/api/components/**` | free-page |
-  | 14 | `/api/component-configs/**` | free-page |
-  | 15 | `/api/dicts/**` | free-page |
-  | 16 | `/api/styleSets/**` | free-page |
-  | 17 | `/api/demo` | free-page（白名单，免鉴权） |
-  | 18 | `/api/ai/**` | free-ai（必须过 JWT，路由级超时放宽到 240s） |
+  | 14 | `/api/dicts/**` | free-page |
+  | 15 | `/api/styleSets/**` | free-page |
+  | 16 | `/api/demo` | free-page（白名单，免鉴权） |
+  | 17 | `/api/ai/**` | free-ai（必须过 JWT，路由级超时放宽到 240s） |
 
   > ⚠️ 切勿写成 `/api/system/** → free-system` + `/api/** → free-page` 的兜底式路由——`/api/users`、`/api/roles` 等并不在 `/api/system/**` 下，会被错误兜底到 free-page。必须按上表逐路径显式声明，且精确路径排在兜底之前。
 - **统一响应**：`ApiResponse<T> = { code: number, data: T | null, message: string }`。`code=0` 成功；非 0 失败（业务码见 4.9）。
@@ -650,7 +666,7 @@ erDiagram
 | 方法/路径                                 | 说明     | 请求                                                   | 响应 data                   |
 | ------------------------------------- | ------ | ---------------------------------------------------- | ------------------------- |
 | POST `/api/users/list`                | 列表     | body: `page?, pageSize?, keyword?, status?, roleId?` | `{ rows: User[], total }` |
-| POST `/api/users`                     | 新建     | `{ username, nickname, password, roleIds, status }`  | User                      |
+| POST `/api/users/create`              | 新建     | `{ username, nickname, password, roleIds, status }`  | User                      |
 | GET `/api/users/detail`            | 详情     | params: `id`                                                    | User（无 password）          |
 | POST `/api/users/update`              | 更新     | body: `{ id, ...Partial<User> }`                     | User                      |
 | POST `/api/users/delete`              | 删除（软删） | body: `{ id }`                                       | null                      |
@@ -663,7 +679,7 @@ erDiagram
 | 方法/路径 | 说明 | 请求 | 响应 data |
 | --- | --- | --- | --- |
 | POST `/api/roles/list` | 列表 | body: `{ keyword? }` | Role[] |
-| POST `/api/roles` | 新建 | `{ code, name, description?, menuCodes }` | Role |
+| POST `/api/roles/create` | 新建 | `{ code, name, description?, menuCodes }` | Role |
 | GET `/api/roles/detail` | 详情 | params: `id` | Role |
 | POST `/api/roles/update` | 更新 | body: `{ id, ...Partial<Role> }` | Role |
 | POST `/api/roles/delete` | 删除（软删） | body: `{ id }` | null（被引用则拒绝）|
@@ -675,7 +691,7 @@ erDiagram
 | 方法/路径 | 说明 | 请求 | 响应 data |
 | --- | --- | --- | --- |
 | POST `/api/menus/list` | 菜单树 | body: `{}`(可带 `roleId?`) | Menu[] |
-| POST `/api/menus` | 新建 | `{ parentId?, code, label, icon?, path?, sort?, visible? }` | Menu |
+| POST `/api/menus/create` | 新建 | `{ parentId?, code, label, icon?, path?, sort?, visible? }` | Menu |
 | GET `/api/menus/detail` | 详情 | params: `id` | Menu |
 | POST `/api/menus/update` | 更新 | body: `{ id, ...Partial<Menu> }` | Menu |
 | POST `/api/menus/delete` | 删除（软删） | body: `{ id }` | null |
@@ -697,20 +713,20 @@ erDiagram
 
 | 方法/路径                           | 说明          | 响应 data / 说明                                                                                             |
 | ------------------------------- | ----------- | -------------------------------------------------------------------------------------------------------- |
-| POST `/api/pages/list`                | 列表          | body: `page?, pageSize?, keyword?, status?, moduleId?, deleted?`；返回 `{ list: PageMeta[], total }`；按 updatedAt 倒序 |
-| POST `/api/pages`               | 新建          | `{ name, description?, author }`；建 meta（draft, version=1）+ 空 schema → PageMeta                           |
+| POST `/api/pages/list`                | 列表          | body: `page?, pageSize?, keyword?, status?, moduleId?, deleted?`；返回 `{ list: PageMeta[], total }`；按 updatedAt 倒序。每项额外带 `envs: PageEnvVO[]`（test→pre→prod 顺序，未部署的环境不出现），用于列表展示各环境版本 |
+| POST `/api/pages/create`        | 新建          | `{ name, description? }`；建 meta（draft, version=1）+ 空 schema → PageMeta                           |
 | GET `/api/pages/detail`       | 打开页面（取工作副本） | params: `id`；直接返回 **PageSchema**（含 elements/elementsMap/config/apis/events…）                                          |
 | GET `/api/pages/bootstrap`    | 编辑器启动聚合 | params: `id`；返回 `{ page, module, styleSets, componentConfigs, settings }`。`page` 与 `/detail` 完全一致；page 取不到则整体失败，其余子资源失败分别降级为 `null/[]/[]/null` |
 | GET `/api/pages/published`    | 页面内容聚合（支持环境） | params: `id`、`env?`（`dev`/`test`/`pre`/`prod`，缺省 `prod`）；返回 `{ page, module, styleSets, dicts, variables, dataSources }`。`dev` 返回**工作副本**（未发布 / 已下线也可读）；`test`/`pre`/`prod` 返回**发布快照**，要求该环境存在部署指针，否则 1100；均可**匿名读取**。其余为页面所属模块的实时资源。`module.envs` / `interceptors` 与数据源 `interceptors` 按当前 `env` 解析（详见下方 published 聚合说明） |
-| POST `/api/pages/update`      | 保存工作副本      | body `{ id, schema: PageSchema, operator? }`；同步 meta.name=pageName、updatedAt → PageMeta；**不记版本**             |
+| POST `/api/pages/update`      | 保存工作副本      | body `{ id, schema: PageSchema }`；同步 meta.name=pageName、updatedAt → PageMeta；**不记版本**             |
 | POST `/api/pages/delete`   | 删除（软删）      | 置 deleted=1；body `{ id, force?: boolean }`；`force=true` 运维物理删除（禁连带 schema/版本清理，谨慎）→ null                                                  |
 | POST `/api/pages/publish`  | 发布          | body `{ id, env? }`；env 缺省 `prod`；状态→published、version+1、写版本快照、把目标环境指针指向新版本 → PageMeta                                                          |
 | POST `/api/pages/offline`  | 下线          | body `{ id, env? }`；指定 `env` 只移除该环境指针（另一环境不受影响；若已无任何环境指针则同时把状态置为 offline，防止旧回落语义复活）；不传 `env` 移除全部指针并把状态→offline → PageMeta                                                                                    |
 | POST `/api/pages/deploy`   | 部署已有版本到环境 | body `{ id, version, env }`；把已有版本绑定到 `test`/`pre`/`prod`，**不产生新版本、不改工作副本** → PageEnv                                                                   |
 | POST `/api/pages/restore`  | 恢复          | body `{ id }`；置 deleted=0 → PageMeta                                                                                   |
 | POST `/api/pages/rollback` | 回滚          | body `{ id, version }`；从快照恢复 schema → schema                                                                      |
-| POST `/api/pages/copy`     | 复制          | body `{ id, name?, author }`；深拷贝+新 id → PageMeta                                                                  |
-| POST `/api/pages/template` | 存为模板        | body `{ id, name, description?, author }` → TemplateItem                                                          |
+| POST `/api/pages/copy`     | 复制          | body `{ id, name? }`；深拷贝+新 id → PageMeta                                                                  |
+| POST `/api/pages/template` | 存为模板        | body `{ id, name, description? }` → TemplateItem                                                          |
 | POST `/api/pages/module`   | 归属模块        | body `{ id, moduleId }` → PageMeta                                                                                |
 | POST `/api/pages/versions`  | 版本列表 | body: `{ id, page?, pageSize? }` | PageVersionRecord[]；每项 `envs` 表示当前指向该版本的环境（`["test"]` / `["test","prod"]` / `[]`）                                                      |
 
@@ -724,23 +740,29 @@ erDiagram
 
 > **编码约定**：所有 `@RequestBody` 参数均使用有意义的 DTO 类（`XxxCreateDTO` / `XxxUpdateDTO`），不使用 `Map<String, Object>`。`UpdateDTO extends CreateDTO`，仅增加 `@NotNull Long id` 字段。DTO 类带 `@Schema` 中文描述和 `@NotBlank`/`@NotNull` 校验注解。
 
-**模板 /api/templates**：列表(`POST /list`，`GenericListDTO` 含 page/pageSize/keyword/moduleId)、新建(`POST`，`TemplateCreateDTO` 含 name/author/schema)、详情(`GET /detail`，params 含 id，含 schema)、更新(`POST /update`，`TemplateUpdateDTO`)、删除(`POST /delete`，`IdDTO`)、`POST /create-page`（`TemplateCreatePageDTO` 含 id/name/author → PageMeta）。
+**模板 /api/templates**：列表(`POST /list`，`GenericListDTO` 含 page/pageSize/keyword/moduleId)、新建(`POST /create`，`TemplateCreateDTO` 含 name/schema)、详情(`GET /detail`，params 含 id，含 schema)、更新(`POST /update`，`TemplateUpdateDTO`)、删除(`POST /delete`，`IdDTO`)、`POST /create-page`（`TemplateCreatePageDTO` 含 id/name → PageMeta）。
 
-**模块 /api/modules**：列表(`POST /list`)、新建(`POST`，`ModuleCreateDTO`)、详情(`GET /detail`，params 含 id)、更新(`POST /update`，`ModuleUpdateDTO`)、删除(`POST /delete`，`IdDTO`)。字段含 `envs/styleSetIds/defaultDictScopes`。
+**模块 /api/modules**：列表(`POST /list`)、新建(`POST /create`，`ModuleCreateDTO`)、详情(`GET /detail`，params 含 id)、更新(`POST /update`，`ModuleUpdateDTO`)、删除(`POST /delete`，`IdDTO`)。字段含 `envs/styleSetIds/defaultDictScopes`。
 
-**数据源 /api/dataSources**：列表(`POST /list`，`GenericListDTO` 含 page/pageSize/keyword/moduleId/moduleIds)、新建(`POST`，`DataSourceCreateDTO` 含 code/name/moduleIds/sourceType/url/method/headers/params/body/result/mockData/interceptors)、详情(`GET /detail`，params 含 id)、更新(`POST /update`，`DataSourceUpdateDTO`)、删除(`POST /delete`，`IdDTO`)。
+**数据源 /api/dataSources**：列表(`POST /list`，`GenericListDTO` 含 page/pageSize/keyword/moduleId/moduleIds)、新建(`POST /create`，`DataSourceCreateDTO` 含 code/name/moduleIds/sourceType/url/method/headers/params/body/result/mockData/interceptors)、详情(`GET /detail`，params 含 id)、更新(`POST /update`，`DataSourceUpdateDTO`)、删除(`POST /delete`，`IdDTO`)。
 
-**变量 /api/variables**：列表(`POST /list`，`GenericListDTO` 含 page/pageSize/keyword/moduleId/moduleIds)、新建(`POST`，`VariableCreateDTO` 含 code/name/moduleIds/valueType/value/description/status)、详情(`GET /detail`，params 含 id)、更新(`POST /update`，`VariableUpdateDTO`)、删除(`POST /delete`，`IdDTO`)。
+**变量 /api/variables**：列表(`POST /list`，`GenericListDTO` 含 page/pageSize/keyword/moduleId/moduleIds)、新建(`POST /create`，`VariableCreateDTO` 含 code/name/moduleIds/valueType/value/description/status)、详情(`GET /detail`，params 含 id)、更新(`POST /update`，`VariableUpdateDTO`)、删除(`POST /delete`，`IdDTO`)。
 
-**组件资产 /api/components**：列表(`POST /list`，`ComponentListDTO` 含 page/pageSize/keyword/moduleId/status/includeContent)、新建(`POST`，`ComponentCreateDTO` 含 code/name/moduleId/content/description/status/visibility/version/author)、详情(`GET /detail`，params 含 id)、更新(`POST /update`，`ComponentUpdateDTO`)、删除(`POST /delete`，`IdDTO`)。content 大 JSON 存 Mongo。
-列表 `status` 接受 `draft`/`published`/`offline`/`deprecated` 或 `0`–`3`（映射 0 草稿/1 已发布/2 已下线/3 已废弃，其它值 1001）；`includeContent=1` 时才从 Mongo 批量补 `content`，详情始终返回。
+**组件 /api/components**：统一组件表 `pg_component` 的 CRUD。列表(`POST /list`，`ComponentListDTO` 含 page/pageSize/keyword/type/groupName/status/includeContent)、新建(`POST /create`，`ComponentCreateDTO` 含 code/name/type/groupName/icon/description/status/sort/version/childTypes/schema/content)、详情(`GET /detail`，params 含 id)、更新(`POST /update`，`ComponentUpdateDTO`)、删除(`POST /delete`，`IdDTO`)。
+`type` 为组件类别 system/composite/business（缺省 composite）；列表 `type` 三选一精确过滤，不传则返回全部类别（前端通常按类别分页签展示）；`code` 在未删除记录中唯一，重复返回 1101，更新时不允许修改 code，也不允许在 composite 与 system/business 之间转换。
+内容按类别二选一：system/business 必须提供 `schema`（整份前端描述符，存 Mongo `component_schemas`，返回 `schemaRef`）；composite 使用 `content`（组合结构，存 Mongo `component_contents`，返回 `contentRef`）。二者混传返回 1001。
+列表 `status` 接受 `draft`/`published`/`offline`/`deprecated` 或 `0`–`3`（映射 0 草稿/1 已发布/2 已下线/3 已废弃，其它值 1001）；`includeContent=1` 时才从 Mongo 批量补 `content`，详情额外返回 `schema`。
 
-**组件配置 /api/component-configs**：列表(`POST /list`)、更新(`POST /update`，body 含 id)。存系统组件注册表项（type/source/name/groupName/sort/disabled/childTypes）。
+**组件批量导入 /api/components/import**：`ComponentImportDTO.items[]` 含 code/name/type/groupName/description/status/disabled/sort/version/childTypes/schema/content，按 code upsert（system/business 写 `component_schemas`，composite 写 `component_contents`），返回 `{total,created,updated,items[]}`，整批同一事务。
 
-**字典 /api/dicts**：列表(`POST /list`，`DictListDTO` 含 page/pageSize/keyword/moduleId/moduleIds/dictType/code)、新建(`POST`，`DictCreateDTO` 含 dictType/dictTypeName/moduleIds/items/remark)、详情(`GET /detail`，params 含 id)、更新(`POST /update`，`DictUpdateDTO`)、删除(`POST /delete`，`IdDTO`)。
+> 旧的 `/api/component-configs/*` 已移除，网关也不再路由该前缀。组件管理统一走 `/api/components/*`；
+> 编辑器组件面板由 `GET /api/pages/bootstrap` 的 `componentConfigs` 提供（`type`=组件 code、
+> `source`=system/custom、`category`=system/composite/business、`disabled`=status≠1、`defaultConfig`=Mongo `schema.config`）。
+
+**字典 /api/dicts**：列表(`POST /list`，`DictListDTO` 含 page/pageSize/keyword/moduleId/moduleIds/dictType/code)、新建(`POST /create`，`DictCreateDTO` 含 dictType/dictTypeName/moduleIds/items/remark)、详情(`GET /detail`，params 含 id)、更新(`POST /update`，`DictUpdateDTO`)、删除(`POST /delete`，`IdDTO`)。
 列表 `dictType` 精确匹配；`code` 为同义别名，二者都传时以 `dictType` 为准。
 
-**样式集 /api/styleSets**：列表(`POST /list`)、新建(`POST`，`StyleSetCreateDTO` 含 code/name/description/status/tokens)、详情(`POST /detail`，`IdDTO`)、更新(`POST /update`，`StyleSetUpdateDTO`)、删除(`POST /delete`，`IdDTO`)。
+**样式集 /api/styleSets**：列表(`POST /list`)、新建(`POST /create`，`StyleSetCreateDTO` 含 code/name/description/status/tokens)、详情(`POST /detail`，`IdDTO`)、更新(`POST /update`，`StyleSetUpdateDTO`)、删除(`POST /delete`，`IdDTO`)。
 
 **演示 /api/demo**：`GET` → 完整 PageSchema（编辑器默认 mock 页）。
 

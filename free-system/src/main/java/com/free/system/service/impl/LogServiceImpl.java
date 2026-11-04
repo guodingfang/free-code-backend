@@ -36,6 +36,7 @@ public class LogServiceImpl implements LogService {
 
         List<LogVO> voList = result.getRecords().stream().map(log -> LogVO.builder()
                 .id(String.valueOf(log.getId()))
+                .operatorId(log.getOperatorId() != null ? String.valueOf(log.getOperatorId()) : null)
                 .operator(log.getOperator())
                 .action(log.getAction())
                 .actionLabel(log.getActionLabel())

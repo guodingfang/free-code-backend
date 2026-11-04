@@ -20,14 +20,13 @@
 | 组合/业务组件页签各拉一次 `POST /components/list` | 懒加载，不点开不请求；首次点开 1 条 |
 | 组件配置 / 系统设置重挂载重拉 | 进程内缓存 |
 
-编辑器启动时仍然会发、且**可以合并进聚合接口**的 5 条：
+编辑器启动时仍然会发、且**可以合并进聚合接口**的 4 条：
 
 | 请求 | 用途 | 是否阻塞首屏 |
 | --- | --- | --- |
 | `GET /pages/detail?id=` | 页面工作副本（schema） | 是 |
 | `GET /modules/detail?id=` | 页面归属模块：`envs`（地址映射）、`interceptors`（L1）、`name`、`styleSetIds` | 是（必须在 `setPageData` 之前） |
 | `POST /styleSets/list` | 样式集目录（主题 token） | 否（只影响主题） |
-| `POST /component-configs/list` | 组件配置（分组 / 禁用 / 子组件限制） | 否 |
 | `GET /system` | 站点名称 / 主题 / 语言 | 否 |
 
 **不建议**塞进聚合接口的：
@@ -53,7 +52,7 @@ interface PageBootstrapVO {
   page: PageSchema;                  // 同 GET /pages/detail 的返回值
   module: ModuleVO | null;           // 同 GET /modules/detail 的返回值
   styleSets: PgStyleSet[];           // 页面归属模块关联的样式集，按 module.styleSetIds 顺序
-  componentConfigs: PgComponentConfig[];  // 同 POST /component-configs/list
+  componentConfigs: ComponentConfigVO[];  // 组件面板视图，字段见 §10
   settings: SysSettings | null;      // 同 GET /system
 }
 ```
@@ -65,7 +64,7 @@ interface PageBootstrapVO {
 | `page` | 是 | 与 `GET /pages/detail` **完全一致**（含 `pageId`、`pageName`、`moduleId`、`schema` 等）。`schema` 是后端不透明 JSON，原样返回，不要在聚合接口里解析或裁剪。 |
 | `module` | 是（可为 `null`） | 页面归属模块详情。`page.moduleId` 为空（未关联模块）、模块已删除时返回 `null`，前端按「无模块」处理。必须包含 `envs`、`interceptors`、`styleSetIds`、`name`。 |
 | `styleSets` | 是（可为空数组） | 只返回 `module.styleSetIds` 里存在的样式集，**顺序与 `module.styleSetIds` 一致**；不存在的 id 跳过；`status` 停用的也要返回（前端叠加 token 时会自己跳过停用项）。`module` 为 `null` 时返回 `[]`。 |
-| `componentConfigs` | 是（可为空数组） | 全量组件配置，字段与 `POST /component-configs/list` 一致，不做筛选。 |
+| `componentConfigs` | 是（可为空数组） | 全量组件面板（分组 / 禁用 / 子组件限制 / defaultConfig），字段见 §10，不做筛选。 |
 | `settings` | 是（可为 `null`） | 与 `GET /system` 一致。取不到时返回 `null`，前端保留默认值。 |
 
 示例：
@@ -95,7 +94,7 @@ interface PageBootstrapVO {
       { "id": 5, "code": "compact", "name": "紧凑密度", "status": 1, "tokens": {} }
     ],
     "componentConfigs": [
-      { "id": 1, "type": "Card", "source": "system", "name": "卡片", "sort": 10, "disabled": 0, "childTypes": null }
+      { "id": "1", "type": "Card", "category": "system", "source": "system", "name": "卡片", "icon": "icon-card", "sort": 10, "disabled": 0, "childTypes": null }
     ],
     "settings": { "siteName": "示例站点", "theme": "light", "language": "zh-CN" }
   },
@@ -159,7 +158,8 @@ interface PageBootstrapVO {
    | `deprecated` | 3 | 已废弃 |
 
    也接受 `"0"`–`"3"`；其它值返回 `1001`。列表默认不返回 `content`（避免列表过大），
-   `includeContent=1` 时从 Mongo `component_contents` 批量补；详情接口始终返回 `content`。
+   `includeContent=1` 时从 Mongo `component_contents` 批量补；详情接口按类别返回 `content`
+   （composite）或整份 `schema` 描述符（system/business，来自 `component_schemas`）。
 
 2. **`/dicts/list` 支持 `dictType` 过滤（已实现）**
    请求体可传 `dictType`（精确匹配）或 `code`（同义别名），二者都传时以 `dictType` 为准。
@@ -186,7 +186,7 @@ interface PageBootstrapVO {
 - `page`：直接复用 `GET /api/pages/detail` 的返回值（扁平原样，不额外包一层 `schema`），保证与现有编辑器 `setPageData` 完全兼容。
 - `module`：按 `page.moduleId` 查询；未关联或模块已删除返回 `null`。
 - `styleSets`：`StyleSetService.listByIds` 一次 `selectBatchIds` 取回，再按 `module.styleSetIds` 顺序重排；保留重复项、跳过不存在的 id。
-- `componentConfigs`：复用 `ComponentConfigService.list()` 全量返回。
+- `componentConfigs`：复用 `ComponentConfigService.list()` 全量返回；数据来自统一组件表 `pg_component`（`pg_component_config` 已并入），`defaultConfig` 由 Mongo `component_schemas.schema.config` 批量补齐。响应字段保持旧契约：`type`=组件 code、`source`=system/custom、`category`=system/composite/business、`icon`=组件图标、`disabled`=status≠1。整份描述符（attrs/config/events/slots）不进 bootstrap，选中组件时再调 `GET /api/components/detail?id=` 懒加载。
 - `settings`：free-page 通过 Nacos + Spring Cloud LoadBalancer 只读调用 free-system `GET /api/system`（连接/读取超时 500ms/1000ms），失败或非 0 code 时返回 `null`。
 - 降级策略与 §4.3 一致：仅 `page` 失败会让整个接口返回业务失败，其余字段失败只降级。
 - 主要代码：`PageBootstrapServiceImpl`、`PageBootstrapVO`、`SystemSettingsClient`、`RestTemplateConfig`。

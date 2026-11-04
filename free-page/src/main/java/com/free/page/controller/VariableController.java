@@ -36,7 +36,7 @@ public class VariableController {
     }
 
     @Operation(summary = "新建变量", description = "创建新变量")
-    @PostMapping
+    @PostMapping("/create")
     public R<VariableVO> create(@Valid @RequestBody VariableCreateDTO dto) {
         return R.ok(service.create(dto));
     }

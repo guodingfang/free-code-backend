@@ -9,6 +9,12 @@ import lombok.EqualsAndHashCode;
 @Schema(description = "组件列表查询参数")
 public class ComponentListDTO extends GenericListDTO {
 
+    @Schema(description = "组件类别筛选：system/composite/business", example = "composite")
+    private String type;
+
+    @Schema(description = "组件面板分组筛选，精确匹配（如 Charts / FormItems）", example = "Charts")
+    private String groupName;
+
     @Schema(description = "状态筛选：draft/published/offline/deprecated，也兼容 0/1/2/3",
             example = "published")
     private String status;

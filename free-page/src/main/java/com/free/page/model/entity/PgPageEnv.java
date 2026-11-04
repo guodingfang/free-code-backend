@@ -30,5 +30,8 @@ public class PgPageEnv extends BaseEntity {
 
     private String operator;
 
+    /** 部署人用户 ID（逻辑引用 free_system.sys_user.id） */
+    private Long operatorId;
+
     private LocalDateTime deployedAt;
 }

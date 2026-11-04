@@ -34,7 +34,7 @@ public class StyleSetController {
     }
 
     @Operation(summary = "新建样式集", description = "创建新样式集")
-    @PostMapping
+    @PostMapping("/create")
     public R<PgStyleSet> create(@Valid @RequestBody StyleSetCreateDTO dto) {
         return R.ok(service.create(dto));
     }

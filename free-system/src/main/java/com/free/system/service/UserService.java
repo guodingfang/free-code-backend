@@ -4,7 +4,10 @@ import com.free.common.core.PageResult;
 import com.free.system.model.dto.ResetPwdDTO;
 import com.free.system.model.dto.UserCreateDTO;
 import com.free.system.model.dto.UserUpdateDTO;
+import com.free.system.model.vo.UserNameVO;
 import com.free.system.model.vo.UserVO;
+
+import java.util.List;
 
 /**
  * 用户服务
@@ -40,4 +43,10 @@ public interface UserService {
      * 重置密码
      */
     void resetPassword(Long id, ResetPwdDTO dto);
+
+    /**
+     * 按用户 ID 批量查询展示名称（内部接口使用）。
+     * 已删除用户不返回，由调用方回退到名称快照。
+     */
+    List<UserNameVO> namesByIds(List<Long> ids);
 }

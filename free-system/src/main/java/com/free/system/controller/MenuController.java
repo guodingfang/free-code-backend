@@ -32,7 +32,7 @@ public class MenuController {
     }
 
     @Operation(summary = "新建菜单", description = "创建菜单或权限点")
-    @PostMapping
+    @PostMapping("/create")
     public R<MenuVO> create(@Valid @RequestBody MenuCreateDTO dto) {
         return R.ok(menuService.create(dto));
     }

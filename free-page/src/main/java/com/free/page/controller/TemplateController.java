@@ -39,9 +39,9 @@ public class TemplateController {
     }
 
     @Operation(summary = "新建模板", description = "创建新模板，可携带 schema")
-    @PostMapping
+    @PostMapping("/create")
     public R<TemplateVO> create(@Valid @RequestBody TemplateCreateDTO dto) {
-        return R.ok(templateService.create(dto));
+        return R.ok(templateService.create(dto, UserContext.getUserId(), UserContext.getUsername()));
     }
 
     @Operation(summary = "模板详情", description = "根据 ID 查询模板详情，含 schema")
@@ -66,7 +66,7 @@ public class TemplateController {
     @Operation(summary = "从模板创建页面", description = "基于模板 schema 创建新页面")
     @PostMapping("/create-page")
     public R<PageMetaVO> createPage(@Valid @RequestBody TemplateCreatePageDTO dto) {
-        String author = dto.getAuthor() != null ? dto.getAuthor() : UserContext.getUsername();
-        return R.ok(templateService.createPage(dto.getId(), dto.getName(), author));
+        return R.ok(templateService.createPage(dto.getId(), dto.getName(),
+                UserContext.getUserId(), UserContext.getUsername()));
     }
 }

@@ -49,10 +49,6 @@
       "description": "全局变量配置，支持多种值类型"
     },
     {
-      "name": "组件配置",
-      "description": "系统组件注册表项，控制组件在编辑器中的可用性"
-    },
-    {
       "name": "数据源管理",
       "description": "API 数据源配置，定义接口请求方式和响应映射"
     },
@@ -62,7 +58,7 @@
     },
     {
       "name": "组件资产管理",
-      "description": "自定义组件注册和配置，content 大 JSON 存 MongoDB"
+      "description": "统一组件表（system/composite/business）：组件注册、描述符、批量导入"
     },
     {
       "name": "页面管理",
@@ -86,38 +82,6 @@
     }
   ],
   "paths": {
-    "/api/users": {
-      "post": {
-        "tags": [
-          "用户管理"
-        ],
-        "summary": "新建用户",
-        "description": "创建新用户并关联角色",
-        "operationId": "create",
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/UserCreateDTO"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "description": "OK",
-            "content": {
-              "*/*": {
-                "schema": {
-                  "$ref": "#/components/schemas/RUserVO"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
     "/api/users/update": {
       "post": {
         "tags": [
@@ -298,38 +262,6 @@
         }
       }
     },
-    "/api/roles": {
-      "post": {
-        "tags": [
-          "角色管理"
-        ],
-        "summary": "新建角色",
-        "description": "创建新角色并关联菜单权限",
-        "operationId": "create_1",
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/RoleCreateDTO"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "description": "OK",
-            "content": {
-              "*/*": {
-                "schema": {
-                  "$ref": "#/components/schemas/RRoleVO"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
     "/api/roles/update": {
       "post": {
         "tags": [
@@ -419,38 +351,6 @@
               "*/*": {
                 "schema": {
                   "$ref": "#/components/schemas/RVoid"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "/api/menus": {
-      "post": {
-        "tags": [
-          "菜单管理"
-        ],
-        "summary": "新建菜单",
-        "description": "创建菜单或权限点",
-        "operationId": "create_2",
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/MenuCreateDTO"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "description": "OK",
-            "content": {
-              "*/*": {
-                "schema": {
-                  "$ref": "#/components/schemas/RMenuVO"
                 }
               }
             }
@@ -949,38 +849,6 @@
         }
       }
     },
-    "/api/variables": {
-      "post": {
-        "tags": [
-          "变量管理"
-        ],
-        "summary": "新建变量",
-        "description": "创建新变量",
-        "operationId": "create",
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/VariableCreateDTO"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "description": "OK",
-            "content": {
-              "*/*": {
-                "schema": {
-                  "$ref": "#/components/schemas/RVariableVO"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
     "/api/variables/update": {
       "post": {
         "tags": [
@@ -1070,38 +938,6 @@
               "*/*": {
                 "schema": {
                   "$ref": "#/components/schemas/RVoid"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "/api/templates": {
-      "post": {
-        "tags": [
-          "模板管理"
-        ],
-        "summary": "新建模板",
-        "description": "创建新模板，可携带 schema",
-        "operationId": "create_1",
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/TemplateCreateDTO"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "description": "OK",
-            "content": {
-              "*/*": {
-                "schema": {
-                  "$ref": "#/components/schemas/RTemplateVO"
                 }
               }
             }
@@ -1237,38 +1073,6 @@
         }
       }
     },
-    "/api/styleSets": {
-      "post": {
-        "tags": [
-          "样式集管理"
-        ],
-        "summary": "新建样式集",
-        "description": "创建新样式集",
-        "operationId": "create_2",
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/StyleSetCreateDTO"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "description": "OK",
-            "content": {
-              "*/*": {
-                "schema": {
-                  "$ref": "#/components/schemas/RPgStyleSet"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
     "/api/styleSets/update": {
       "post": {
         "tags": [
@@ -1380,38 +1184,6 @@
               "*/*": {
                 "schema": {
                   "$ref": "#/components/schemas/RVoid"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "/api/pages": {
-      "post": {
-        "tags": [
-          "页面管理"
-        ],
-        "summary": "新建页面",
-        "description": "创建新页面，同时初始化空 schema 文档",
-        "operationId": "create_3",
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/PageCreateDTO"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "description": "OK",
-            "content": {
-              "*/*": {
-                "schema": {
-                  "$ref": "#/components/schemas/RPageMetaVO"
                 }
               }
             }
@@ -1771,38 +1543,6 @@
         }
       }
     },
-    "/api/modules": {
-      "post": {
-        "tags": [
-          "模块管理"
-        ],
-        "summary": "新建模块",
-        "description": "创建新模块",
-        "operationId": "create_4",
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/ModuleCreateDTO"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "description": "OK",
-            "content": {
-              "*/*": {
-                "schema": {
-                  "$ref": "#/components/schemas/RModuleVO"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
     "/api/modules/update": {
       "post": {
         "tags": [
@@ -1882,38 +1622,6 @@
               "*/*": {
                 "schema": {
                   "$ref": "#/components/schemas/RVoid"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "/api/dicts": {
-      "post": {
-        "tags": [
-          "字典管理"
-        ],
-        "summary": "新建字典",
-        "description": "创建新字典",
-        "operationId": "create_5",
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/DictCreateDTO"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "description": "OK",
-            "content": {
-              "*/*": {
-                "schema": {
-                  "$ref": "#/components/schemas/RDictVO"
                 }
               }
             }
@@ -2017,38 +1725,6 @@
         }
       }
     },
-    "/api/dataSources": {
-      "post": {
-        "tags": [
-          "数据源管理"
-        ],
-        "summary": "新建数据源",
-        "description": "创建新数据源配置",
-        "operationId": "create_6",
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/DataSourceCreateDTO"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "description": "OK",
-            "content": {
-              "*/*": {
-                "schema": {
-                  "$ref": "#/components/schemas/RDataSourceVO"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
     "/api/dataSources/update": {
       "post": {
         "tags": [
@@ -2145,45 +1821,13 @@
         }
       }
     },
-    "/api/components": {
-      "post": {
-        "tags": [
-          "组件资产管理"
-        ],
-        "summary": "新建组件",
-        "description": "注册新组件资产",
-        "operationId": "create_7",
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/ComponentCreateDTO"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "description": "OK",
-            "content": {
-              "*/*": {
-                "schema": {
-                  "$ref": "#/components/schemas/RPgComponent"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
     "/api/components/update": {
       "post": {
         "tags": [
           "组件资产管理"
         ],
         "summary": "更新组件",
-        "description": "更新组件资产配置",
+        "description": "更新组件；code 不可修改，类别不可转换，schema/content 不传表示保留原内容",
         "operationId": "update_6",
         "requestBody": {
           "content": {
@@ -2215,7 +1859,7 @@
           "组件资产管理"
         ],
         "summary": "组件列表",
-        "description": "分页查询组件资产，支持按模块、状态筛选；includeContent=1 时返回 content 子树快照",
+        "description": "分页查询统一组件表，支持 type（system/composite/business）、groupName（面板分组，精确匹配）、status 筛选；includeContent=1 时返回 composite 的 content",
         "operationId": "list_7",
         "requestBody": {
           "content": {
@@ -2247,7 +1891,7 @@
           "组件资产管理"
         ],
         "summary": "删除组件",
-        "description": "逻辑删除组件资产",
+        "description": "逻辑删除组件，并物理清理 MongoDB 中对应的描述符 / 组合结构",
         "operationId": "delete_7",
         "requestBody": {
           "content": {
@@ -2266,60 +1910,6 @@
               "*/*": {
                 "schema": {
                   "$ref": "#/components/schemas/RVoid"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "/api/component-configs/update": {
-      "post": {
-        "tags": [
-          "组件配置"
-        ],
-        "summary": "更新组件配置",
-        "description": "更新组件的排序、禁用状态等配置",
-        "operationId": "update_7",
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/PgComponentConfig"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "description": "OK",
-            "content": {
-              "*/*": {
-                "schema": {
-                  "$ref": "#/components/schemas/RPgComponentConfig"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "/api/component-configs/list": {
-      "post": {
-        "tags": [
-          "组件配置"
-        ],
-        "summary": "组件配置列表",
-        "description": "查询所有组件配置",
-        "operationId": "list_8",
-        "responses": {
-          "200": {
-            "description": "OK",
-            "content": {
-              "*/*": {
-                "schema": {
-                  "$ref": "#/components/schemas/RListPgComponentConfig"
                 }
               }
             }
@@ -2619,7 +2209,7 @@
           "组件资产管理"
         ],
         "summary": "组件详情",
-        "description": "根据 ID 查询组件详情",
+        "description": "根据 ID 查询组件详情；system/business 返回 schema，composite 返回 content",
         "operationId": "getById_6",
         "parameters": [
           {
@@ -2820,6 +2410,390 @@
               "*/*": {
                 "schema": {
                   "$ref": "#/components/schemas/RAiConfigVO"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/components/import": {
+      "post": {
+        "tags": [
+          "组件资产管理"
+        ],
+        "summary": "批量导入组件",
+        "description": "按 code upsert；system/business 必须带 schema（整份前端描述符），composite 可带 content。整批在同一事务内，任一项失败全部回滚",
+        "operationId": "importComponents_1",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ComponentImportDTO"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "*/*": {
+                "schema": {
+                  "$ref": "#/components/schemas/RComponentImportResultVO"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/pages/create": {
+      "post": {
+        "tags": [
+          "页面管理"
+        ],
+        "summary": "新建页面",
+        "description": "创建新页面，同时初始化空 schema 文档",
+        "operationId": "create_3",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PageCreateDTO"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "*/*": {
+                "schema": {
+                  "$ref": "#/components/schemas/RPageMetaVO"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/templates/create": {
+      "post": {
+        "tags": [
+          "模板管理"
+        ],
+        "summary": "新建模板",
+        "description": "创建新模板，可携带 schema",
+        "operationId": "create_1",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TemplateCreateDTO"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "*/*": {
+                "schema": {
+                  "$ref": "#/components/schemas/RTemplateVO"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/modules/create": {
+      "post": {
+        "tags": [
+          "模块管理"
+        ],
+        "summary": "新建模块",
+        "description": "创建新模块",
+        "operationId": "create_4",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ModuleCreateDTO"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "*/*": {
+                "schema": {
+                  "$ref": "#/components/schemas/RModuleVO"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/dataSources/create": {
+      "post": {
+        "tags": [
+          "数据源管理"
+        ],
+        "summary": "新建数据源",
+        "description": "创建新数据源配置",
+        "operationId": "create_6",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DataSourceCreateDTO"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "*/*": {
+                "schema": {
+                  "$ref": "#/components/schemas/RDataSourceVO"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/variables/create": {
+      "post": {
+        "tags": [
+          "变量管理"
+        ],
+        "summary": "新建变量",
+        "description": "创建新变量",
+        "operationId": "create",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/VariableCreateDTO"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "*/*": {
+                "schema": {
+                  "$ref": "#/components/schemas/RVariableVO"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/components/create": {
+      "post": {
+        "tags": [
+          "组件资产管理"
+        ],
+        "summary": "新建组件",
+        "description": "新建组件资产；system/business 提交整份 schema 描述符，composite 提交 content；code 创建后不可修改",
+        "operationId": "create_7",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ComponentCreateDTO"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "*/*": {
+                "schema": {
+                  "$ref": "#/components/schemas/RPgComponent"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/dicts/create": {
+      "post": {
+        "tags": [
+          "字典管理"
+        ],
+        "summary": "新建字典",
+        "description": "创建新字典",
+        "operationId": "create_5",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DictCreateDTO"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "*/*": {
+                "schema": {
+                  "$ref": "#/components/schemas/RDictVO"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/styleSets/create": {
+      "post": {
+        "tags": [
+          "样式集管理"
+        ],
+        "summary": "新建样式集",
+        "description": "创建新样式集",
+        "operationId": "create_2",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/StyleSetCreateDTO"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "*/*": {
+                "schema": {
+                  "$ref": "#/components/schemas/RPgStyleSet"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/users/create": {
+      "post": {
+        "tags": [
+          "用户管理"
+        ],
+        "summary": "新建用户",
+        "description": "创建新用户并关联角色",
+        "operationId": "create",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UserCreateDTO"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "*/*": {
+                "schema": {
+                  "$ref": "#/components/schemas/RUserVO"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/roles/create": {
+      "post": {
+        "tags": [
+          "角色管理"
+        ],
+        "summary": "新建角色",
+        "description": "创建新角色并关联菜单权限",
+        "operationId": "create_1",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RoleCreateDTO"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "*/*": {
+                "schema": {
+                  "$ref": "#/components/schemas/RRoleVO"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/menus/create": {
+      "post": {
+        "tags": [
+          "菜单管理"
+        ],
+        "summary": "新建菜单",
+        "description": "创建菜单或权限点",
+        "operationId": "create_2",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MenuCreateDTO"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "*/*": {
+                "schema": {
+                  "$ref": "#/components/schemas/RMenuVO"
                 }
               }
             }
@@ -5573,7 +5547,7 @@
         "properties": {
           "code": {
             "type": "string",
-            "description": "组件编码",
+            "description": "组件类型编码（PageSchema element.type）",
             "example": "my-button"
           },
           "name": {
@@ -5581,10 +5555,20 @@
             "description": "组件名称",
             "example": "自定义按钮"
           },
-          "moduleId": {
-            "type": "integer",
-            "description": "所属模块ID",
-            "format": "int64"
+          "type": {
+            "type": "string",
+            "description": "组件类别：system/composite/business，缺省 composite",
+            "example": "composite"
+          },
+          "groupName": {
+            "type": "string",
+            "description": "编辑器组件面板分组",
+            "example": "FormItems"
+          },
+          "icon": {
+            "type": "string",
+            "description": "组件图标：图标名或 URL",
+            "example": "icon-line-chart"
           },
           "description": {
             "type": "string",
@@ -5592,31 +5576,37 @@
           },
           "status": {
             "type": "integer",
-            "description": "状态：1启用 0停用",
             "format": "int32",
+            "description": "状态：1启用 0停用",
             "example": 1
           },
-          "visibility": {
-            "type": "string",
-            "description": "可见性：public/private",
-            "example": "public"
+          "sort": {
+            "type": "integer",
+            "format": "int32",
+            "description": "面板排序",
+            "example": 10
           },
           "version": {
             "type": "string",
             "description": "版本号",
             "example": "1.0.0"
           },
-          "author": {
-            "type": "string",
-            "description": "作者"
+          "childTypes": {
+            "type": "array",
+            "description": "允许包含的子组件类型",
+            "items": {
+              "type": "string"
+            }
+          },
+          "schema": {
+            "type": "object",
+            "description": "system/business 组件描述符（整份前端 *Schema.ts：attrs/config/events/slots），存 MongoDB",
+            "additionalProperties": true
           },
           "content": {
             "type": "object",
-            "additionalProperties": {
-              "type": "object",
-              "description": "组件内容（大 JSON，存 MongoDB）"
-            },
-            "description": "组件内容（大 JSON，存 MongoDB）"
+            "description": "composite 组件的组合结构（由基础组件搭出的样式/结构），存 MongoDB",
+            "additionalProperties": true
           }
         },
         "description": "新建组件请求"
@@ -5637,24 +5627,37 @@
             "format": "date-time"
           },
           "code": {
-            "type": "string"
+            "type": "string",
+            "description": "组件类型编码，对应 PageSchema element.type"
+          },
+          "type": {
+            "type": "string",
+            "description": "组件类别：system/composite/business"
           },
           "name": {
             "type": "string"
           },
-          "moduleId": {
-            "type": "integer",
-            "format": "int64"
+          "groupName": {
+            "type": "string",
+            "description": "编辑器组件面板分组"
+          },
+          "icon": {
+            "type": "string",
+            "description": "组件图标：图标名或 URL",
+            "example": "icon-line-chart"
           },
           "description": {
             "type": "string"
           },
           "status": {
             "type": "integer",
-            "format": "int32"
+            "format": "int32",
+            "description": "0停用 1启用 2下线 3废弃"
           },
-          "visibility": {
-            "type": "string"
+          "sort": {
+            "type": "integer",
+            "format": "int32",
+            "description": "面板排序"
           },
           "version": {
             "type": "string"
@@ -5662,14 +5665,35 @@
           "author": {
             "type": "string"
           },
+          "authorId": {
+            "type": "integer",
+            "format": "int64",
+            "description": "创建者用户 ID"
+          },
+          "childTypes": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "允许包含的子组件类型"
+          },
+          "schemaRef": {
+            "type": "string",
+            "description": "system/business：MongoDB component_schemas._id"
+          },
           "contentRef": {
-            "type": "string"
+            "type": "string",
+            "description": "composite：MongoDB component_contents._id"
+          },
+          "schema": {
+            "type": "object",
+            "description": "仅详情返回；system/business 描述符",
+            "additionalProperties": true
           },
           "content": {
             "type": "object",
-            "additionalProperties": {
-              "type": "object"
-            }
+            "description": "仅详情或 includeContent=1；composite 组合结构",
+            "additionalProperties": true
           },
           "deleted": {
             "type": "integer",
@@ -5702,7 +5726,7 @@
         "properties": {
           "code": {
             "type": "string",
-            "description": "组件编码",
+            "description": "组件类型编码（PageSchema element.type）",
             "example": "my-button"
           },
           "name": {
@@ -5710,10 +5734,15 @@
             "description": "组件名称",
             "example": "自定义按钮"
           },
-          "moduleId": {
-            "type": "integer",
-            "description": "所属模块ID",
-            "format": "int64"
+          "type": {
+            "type": "string",
+            "description": "组件类别：system/composite/business，缺省 composite",
+            "example": "composite"
+          },
+          "groupName": {
+            "type": "string",
+            "description": "编辑器组件面板分组",
+            "example": "FormItems"
           },
           "description": {
             "type": "string",
@@ -5721,36 +5750,42 @@
           },
           "status": {
             "type": "integer",
-            "description": "状态：1启用 0停用",
             "format": "int32",
+            "description": "状态：1启用 0停用",
             "example": 1
           },
-          "visibility": {
-            "type": "string",
-            "description": "可见性：public/private",
-            "example": "public"
+          "sort": {
+            "type": "integer",
+            "format": "int32",
+            "description": "面板排序",
+            "example": 10
           },
           "version": {
             "type": "string",
             "description": "版本号",
             "example": "1.0.0"
           },
-          "author": {
-            "type": "string",
-            "description": "作者"
+          "childTypes": {
+            "type": "array",
+            "description": "允许包含的子组件类型",
+            "items": {
+              "type": "string"
+            }
+          },
+          "schema": {
+            "type": "object",
+            "description": "system/business 组件描述符（整份前端 *Schema.ts：attrs/config/events/slots），存 MongoDB",
+            "additionalProperties": true
           },
           "content": {
             "type": "object",
-            "additionalProperties": {
-              "type": "object",
-              "description": "组件内容（大 JSON，存 MongoDB）"
-            },
-            "description": "组件内容（大 JSON，存 MongoDB）"
+            "description": "composite 组件的组合结构（由基础组件搭出的样式/结构），存 MongoDB",
+            "additionalProperties": true
           },
           "id": {
             "type": "integer",
-            "description": "组件ID",
-            "format": "int64"
+            "format": "int64",
+            "description": "组件ID"
           }
         },
         "description": "更新组件请求"
@@ -5776,17 +5811,27 @@
           },
           "moduleId": {
             "type": "integer",
-            "description": "模块ID筛选（单模块，兼容旧参数）",
+            "description": "模块ID筛选（已失效：组件不再归属模块，传了会被忽略）",
             "format": "int64"
           },
           "moduleIds": {
             "type": "array",
-            "description": "模块ID列表筛选（多模块，取并集；与 moduleId 同时传时取交集）",
+            "description": "模块ID列表筛选（已失效：组件不再归属模块，传了会被忽略）",
             "items": {
               "type": "integer",
-              "description": "模块ID列表筛选（多模块，取并集；与 moduleId 同时传时取交集）",
+              "description": "模块ID列表筛选（已失效：组件不再归属模块，传了会被忽略）",
               "format": "int64"
             }
+          },
+          "type": {
+            "type": "string",
+            "description": "组件类别筛选：system/composite/business",
+            "example": "composite"
+          },
+          "groupName": {
+            "type": "string",
+            "description": "组件面板分组筛选，精确匹配（如 Charts / FormItems）",
+            "example": "Charts"
           },
           "status": {
             "type": "string",
@@ -5795,8 +5840,8 @@
           },
           "includeContent": {
             "type": "integer",
-            "description": "是否返回 content 子树：1=返回，0/不传=不返回",
             "format": "int32",
+            "description": "是否返回 content 子树：1=返回，0/不传=不返回",
             "example": 1
           }
         },
@@ -5826,89 +5871,6 @@
           },
           "data": {
             "$ref": "#/components/schemas/PageResultPgComponent"
-          },
-          "message": {
-            "type": "string"
-          }
-        }
-      },
-      "PgComponentConfig": {
-        "type": "object",
-        "properties": {
-          "id": {
-            "type": "integer",
-            "format": "int64"
-          },
-          "createdAt": {
-            "type": "string",
-            "format": "date-time"
-          },
-          "updatedAt": {
-            "type": "string",
-            "format": "date-time"
-          },
-          "type": {
-            "type": "string"
-          },
-          "source": {
-            "type": "string"
-          },
-          "name": {
-            "type": "string"
-          },
-          "groupName": {
-            "type": "string"
-          },
-          "sort": {
-            "type": "integer",
-            "format": "int32"
-          },
-          "disabled": {
-            "type": "integer",
-            "format": "int32"
-          },
-          "childTypes": {
-            "type": "array",
-            "items": {
-              "type": "string"
-            }
-          },
-          "defaultConfig": {
-            "type": "object"
-          },
-          "deleted": {
-            "type": "integer",
-            "format": "int32"
-          }
-        }
-      },
-      "RPgComponentConfig": {
-        "type": "object",
-        "properties": {
-          "code": {
-            "type": "integer",
-            "format": "int32"
-          },
-          "data": {
-            "$ref": "#/components/schemas/PgComponentConfig"
-          },
-          "message": {
-            "type": "string"
-          }
-        }
-      },
-      "RListPgComponentConfig": {
-        "type": "object",
-        "properties": {
-          "code": {
-            "type": "integer",
-            "format": "int32"
-          },
-          "data": {
-            "type": "array",
-            "items": {
-              "$ref": "#/components/schemas/PgComponentConfig"
-            }
           },
           "message": {
             "type": "string"
@@ -6130,7 +6092,7 @@
           "componentConfigs": {
             "type": "array",
             "items": {
-              "$ref": "#/components/schemas/PgComponentConfig"
+              "$ref": "#/components/schemas/ComponentConfigVO"
             }
           },
           "settings": {
@@ -6567,6 +6529,208 @@
           "maxExtraDelayMs": {
             "type": "integer",
             "format": "int64"
+          }
+        }
+      },
+      "ComponentConfigVO": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "type": {
+            "type": "string",
+            "description": "组件类型编码（PageSchema element.type），不是类别"
+          },
+          "category": {
+            "type": "string",
+            "description": "组件类别：system/composite/business"
+          },
+          "source": {
+            "type": "string",
+            "description": "兼容旧字段：system/custom"
+          },
+          "name": {
+            "type": "string"
+          },
+          "groupName": {
+            "type": "string"
+          },
+          "icon": {
+            "type": "string",
+            "description": "组件图标：图标名或 URL",
+            "example": "icon-line-chart"
+          },
+          "sort": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "disabled": {
+            "type": "integer",
+            "format": "int32",
+            "description": "0可用 1禁用（由 status 折算）"
+          },
+          "childTypes": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "defaultConfig": {
+            "type": "object",
+            "description": "默认配置（= MongoDB schema.config）",
+            "additionalProperties": true
+          }
+        }
+      },
+      "ComponentImportItemDTO": {
+        "required": [
+          "code",
+          "name"
+        ],
+        "type": "object",
+        "properties": {
+          "code": {
+            "type": "string",
+            "description": "组件编码（PageSchema element.type），导入时作为 upsert 键",
+            "example": "line-chart"
+          },
+          "name": {
+            "type": "string",
+            "description": "组件名称",
+            "example": "折线图"
+          },
+          "type": {
+            "type": "string",
+            "description": "组件类别：system/composite/business，缺省 composite",
+            "example": "system"
+          },
+          "groupName": {
+            "type": "string",
+            "description": "编辑器组件面板分组",
+            "example": "Charts"
+          },
+          "icon": {
+            "type": "string",
+            "description": "组件图标：图标名或 URL",
+            "example": "icon-line-chart"
+          },
+          "description": {
+            "type": "string",
+            "description": "组件描述"
+          },
+          "status": {
+            "type": "integer",
+            "format": "int32",
+            "description": "状态：1启用 0停用 2下线 3废弃；缺省 1",
+            "example": 1
+          },
+          "disabled": {
+            "type": "integer",
+            "format": "int32",
+            "description": "是否禁用（兼容旧注册表导出）：0可用 1禁用；status 优先",
+            "example": 0
+          },
+          "sort": {
+            "type": "integer",
+            "format": "int32",
+            "description": "面板排序",
+            "example": 10
+          },
+          "version": {
+            "type": "string",
+            "description": "版本号",
+            "example": "1.0.0"
+          },
+          "childTypes": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "允许包含的子组件类型"
+          },
+          "schema": {
+            "type": "object",
+            "description": "system/business 描述符（整份前端 *Schema.ts），存 MongoDB",
+            "additionalProperties": true
+          },
+          "content": {
+            "type": "object",
+            "description": "composite 的组合结构，存 MongoDB",
+            "additionalProperties": true
+          }
+        },
+        "description": "批量导入的单个组件"
+      },
+      "ComponentImportDTO": {
+        "required": [
+          "items"
+        ],
+        "type": "object",
+        "properties": {
+          "items": {
+            "type": "array",
+            "description": "组件列表，最多 1000 项",
+            "maxItems": 1000,
+            "items": {
+              "$ref": "#/components/schemas/ComponentImportItemDTO"
+            }
+          }
+        },
+        "description": "组件批量导入请求"
+      },
+      "ComponentImportResultItem": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "code": {
+            "type": "string"
+          },
+          "action": {
+            "type": "string",
+            "description": "created / updated",
+            "example": "created"
+          }
+        }
+      },
+      "ComponentImportResultVO": {
+        "type": "object",
+        "properties": {
+          "total": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "created": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "updated": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ComponentImportResultItem"
+            }
+          }
+        },
+        "description": "组件批量导入结果"
+      },
+      "RComponentImportResultVO": {
+        "type": "object",
+        "properties": {
+          "code": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "data": {
+            "$ref": "#/components/schemas/ComponentImportResultVO"
+          },
+          "message": {
+            "type": "string"
           }
         }
       }

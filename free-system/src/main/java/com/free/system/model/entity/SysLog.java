@@ -14,6 +14,8 @@ import lombok.EqualsAndHashCode;
 public class SysLog extends BaseEntity {
 
     private String operator;
+    /** 操作人用户 ID（逻辑引用 sys_user.id） */
+    private Long operatorId;
     private String action;
     private String actionLabel;
     private String targetType;

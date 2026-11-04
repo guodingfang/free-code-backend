@@ -16,7 +16,4 @@ public class TemplateCreatePageDTO {
     @Schema(description = "新页面名称", requiredMode = Schema.RequiredMode.REQUIRED, example = "我的页面")
     @NotBlank(message = "页面名不能为空")
     private String name;
-
-    @Schema(description = "作者")
-    private String author;
 }

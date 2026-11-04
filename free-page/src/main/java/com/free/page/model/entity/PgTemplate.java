@@ -15,6 +15,8 @@ public class PgTemplate extends BaseEntity {
     private String description;
     private String previewImg;
     private String author;
+    /** 创建者用户 ID（逻辑引用 free_system.sys_user.id） */
+    private Long authorId;
     private String schemaRef;
     @TableLogic
     private Integer deleted;

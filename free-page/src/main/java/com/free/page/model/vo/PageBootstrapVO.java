@@ -1,6 +1,5 @@
 package com.free.page.model.vo;
 
-import com.free.page.model.entity.PgComponentConfig;
 import com.free.page.model.entity.PgStyleSet;
 import lombok.Builder;
 import lombok.Data;
@@ -13,8 +12,8 @@ import java.util.Map;
  * <p>
  * 各字段分别与对应单接口的返回值保持一致：
  * page = GET /api/pages/detail，module = GET /api/modules/detail，
- * styleSets = POST /api/styleSets/list，componentConfigs = POST /api/component-configs/list，
- * settings = GET /api/system。
+ * styleSets = POST /api/styleSets/list，componentConfigs = ComponentConfigService.list()
+ * （组件面板投影，组件管理走 /api/components/*），settings = GET /api/system。
  */
 @Data
 @Builder
@@ -29,7 +28,8 @@ public class PageBootstrapVO {
     /** 按 module.styleSetIds 的顺序返回，缺失的 id 跳过 */
     private List<PgStyleSet> styleSets;
 
-    private List<PgComponentConfig> componentConfigs;
+    /** 组件面板视图（来自 pg_component + Mongo 描述符），供编辑器渲染组件列表 */
+    private List<ComponentConfigVO> componentConfigs;
 
     /** 与 GET /api/system 的 data 一致；读取失败时为 null */
     private Map<String, Object> settings;

@@ -19,7 +19,7 @@ public interface PageService {
                                 Long moduleId, Boolean deleted);
 
     /** 新建 */
-    PageMetaVO create(PageCreateDTO dto);
+    PageMetaVO create(PageCreateDTO dto, Long authorId, String author);
 
     /** 打开页面（返回完整 PageSchema） */
     Map<String, Object> getSchema(Long id);
@@ -38,19 +38,19 @@ public interface PageService {
     Map<String, Object> getPublishedSchema(Long id, String env);
 
     /** 保存工作副本 */
-    PageMetaVO saveSchema(Long id, Map<String, Object> schema, String operator);
+    PageMetaVO saveSchema(Long id, Map<String, Object> schema);
 
     /** 删除（软删） */
     void delete(Long id);
 
     /** 发布：生成新版本快照，并部署到指定环境（缺省 prod） */
-    PageMetaVO publish(Long id, String env, String operator);
+    PageMetaVO publish(Long id, String env, Long operatorId, String operator);
 
     /** 下线：指定环境只移除该环境指针；env 为空则移除全部指针并置页面为 offline */
     PageMetaVO offline(Long id, String env);
 
     /** 把已有版本绑定到指定环境（不产生新版本） */
-    PageEnvVO deploy(Long id, Integer version, String env, String operator);
+    PageEnvVO deploy(Long id, Integer version, String env, Long operatorId, String operator);
 
     /** 恢复 */
     PageMetaVO restore(Long id);
@@ -59,10 +59,10 @@ public interface PageService {
     Map<String, Object> rollback(Long id, Integer version);
 
     /** 复制 */
-    PageMetaVO copy(Long id, String name, String author);
+    PageMetaVO copy(Long id, String name, Long authorId, String author);
 
     /** 存为模板 */
-    Map<String, Object> saveAsTemplate(Long id, String name, String description, String author);
+    Map<String, Object> saveAsTemplate(Long id, String name, String description, Long authorId, String author);
 
     /** 归属模块 */
     PageMetaVO setModule(Long id, Long moduleId);

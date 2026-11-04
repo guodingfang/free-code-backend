@@ -9,7 +9,7 @@ public interface TemplateService {
 
     PageResult<TemplateVO> list(Integer page, Integer pageSize, String keyword);
 
-    TemplateVO create(TemplateCreateDTO dto);
+    TemplateVO create(TemplateCreateDTO dto, Long authorId, String author);
 
     TemplateVO getById(Long id);
 
@@ -17,5 +17,5 @@ public interface TemplateService {
 
     void delete(Long id);
 
-    PageMetaVO createPage(Long id, String name, String author);
+    PageMetaVO createPage(Long id, String name, Long authorId, String author);
 }

@@ -16,6 +16,8 @@ public class PgPage extends BaseEntity {
     private String status;
     private Integer version;
     private String author;
+    /** 创建者用户 ID（逻辑引用 free_system.sys_user.id） */
+    private Long authorId;
     private String previewImg;
     private Long moduleId;
     @TableLogic

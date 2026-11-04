@@ -16,6 +16,8 @@ public class PageVersionVO {
     private String id;
     private String pageId;
     private Integer version;
+    /** 操作人用户 ID（字符串化，前端按字符串处理） */
+    private String operatorId;
     private String operator;
     private String remark;
     private LocalDateTime createdAt;

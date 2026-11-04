@@ -37,7 +37,7 @@ public class RoleController {
     }
 
     @Operation(summary = "新建角色", description = "创建新角色并关联菜单权限")
-    @PostMapping
+    @PostMapping("/create")
     public R<RoleVO> create(@Valid @RequestBody RoleCreateDTO dto) {
         return R.ok(roleService.create(dto));
     }

@@ -6,6 +6,7 @@ import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.free.common.constant.ResultCode;
 import com.free.common.core.PageResult;
 import com.free.common.exception.BusinessException;
+import com.free.page.client.UserNameClient;
 import com.free.page.mapper.PgPageEnvMapper;
 import com.free.page.mapper.PgPageMapper;
 import com.free.page.mapper.PgPageVersionMapper;
@@ -38,6 +39,7 @@ import org.springframework.util.StringUtils;
 
 import java.time.LocalDateTime;
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -64,6 +66,7 @@ public class PageServiceImpl implements PageService {
     private final PageSchemaVersionRepository schemaVersionRepository;
     private final TemplateSchemaRepository templateSchemaRepository;
     private final MongoTemplate mongoTemplate;
+    private final UserNameClient userNameClient;
 
     @Override
     public PageResult<PageMetaVO> list(Integer page, Integer pageSize, String keyword, String status,
@@ -88,10 +91,20 @@ public class PageServiceImpl implements PageService {
 
         // 批量查模块名，避免逐行查询（N+1）
         Map<Long, String> moduleNames = loadModuleNames(result.getRecords());
+        // 批量解析作者现名；失败时回退 author 快照
+        Map<Long, String> authorNames = loadAuthorNames(result.getRecords());
+        // 各环境部署指针，列表中展示 test/pre/prod 的版本
+        Map<Long, List<PageEnvVO>> envsByPage = loadPageEnvs(result.getRecords());
         List<PageMetaVO> voList = result.getRecords().stream()
                 .map(pageEntity -> {
                     PageMetaVO metaVO = toMetaVO(pageEntity);
                     metaVO.setModuleName(moduleNames.get(pageEntity.getModuleId()));
+                    metaVO.setEnvs(envsByPage.getOrDefault(pageEntity.getId(), List.of()));
+                    Long authorId = pageEntity.getAuthorId();
+                    String currentAuthor = authorId != null ? authorNames.get(authorId) : null;
+                    if (currentAuthor != null) {
+                        metaVO.setAuthor(currentAuthor);
+                    }
                     return metaVO;
                 })
                 .collect(Collectors.toList());
@@ -100,11 +113,12 @@ public class PageServiceImpl implements PageService {
 
     @Override
     @Transactional
-    public PageMetaVO create(PageCreateDTO dto) {
+    public PageMetaVO create(PageCreateDTO dto, Long authorId, String author) {
         PgPage page = new PgPage();
         page.setName(dto.getName());
         page.setDescription(dto.getDescription());
-        page.setAuthor(dto.getAuthor());
+        page.setAuthorId(authorId);
+        page.setAuthor(author);
         page.setStatus("draft");
         page.setVersion(1);
         pageMapper.insert(page);
@@ -302,7 +316,7 @@ public class PageServiceImpl implements PageService {
 
     @Override
     @Transactional
-    public PageMetaVO saveSchema(Long id, Map<String, Object> schemaData, String operator) {
+    public PageMetaVO saveSchema(Long id, Map<String, Object> schemaData) {
         PgPage page = pageMapper.selectById(id);
         if (page == null) {
             throw new BusinessException(ResultCode.NOT_FOUND, "页面不存在");
@@ -345,7 +359,7 @@ public class PageServiceImpl implements PageService {
 
     @Override
     @Transactional
-    public PageMetaVO publish(Long id, String env, String operator) {
+    public PageMetaVO publish(Long id, String env, Long operatorId, String operator) {
         String targetEnv = PageEnvSupport.requireDeployable(env);
         PgPage page = pageMapper.selectById(id);
         if (page == null) {
@@ -365,6 +379,7 @@ public class PageServiceImpl implements PageService {
             versionDoc.setPageId(String.valueOf(id));
             versionDoc.setVersion(newVersion);
             versionDoc.setSchema(cloneSchema(schema));
+            versionDoc.setOperatorId(operatorId);
             versionDoc.setOperator(operator);
             versionDoc.setCreatedAt(LocalDateTime.now());
             schemaVersionRepository.save(versionDoc);
@@ -373,6 +388,7 @@ public class PageServiceImpl implements PageService {
             PgPageVersion pageVersion = new PgPageVersion();
             pageVersion.setPageId(id);
             pageVersion.setVersion(newVersion);
+            pageVersion.setOperatorId(operatorId);
             pageVersion.setOperator(operator);
             pageVersion.setSchemaRef(versionDoc.getId());
             pageVersionMapper.insert(pageVersion);
@@ -382,7 +398,7 @@ public class PageServiceImpl implements PageService {
             schemaRepository.save(schema);
 
             // 发布即部署到目标环境（缺省 prod，保持原有语义）
-            upsertEnvPointer(id, targetEnv, newVersion, versionDoc.getId(), operator);
+            upsertEnvPointer(id, targetEnv, newVersion, versionDoc.getId(), operatorId, operator);
         }
 
         return toMetaVO(page);
@@ -420,7 +436,7 @@ public class PageServiceImpl implements PageService {
 
     @Override
     @Transactional
-    public PageEnvVO deploy(Long id, Integer version, String env, String operator) {
+    public PageEnvVO deploy(Long id, Integer version, String env, Long operatorId, String operator) {
         PgPage page = pageMapper.selectById(id);
         if (page == null) {
             throw new BusinessException(ResultCode.NOT_FOUND, "页面不存在");
@@ -436,14 +452,15 @@ public class PageServiceImpl implements PageService {
             throw new BusinessException(ResultCode.NOT_FOUND, "版本快照不存在");
         }
 
-        PgPageEnv pointer = upsertEnvPointer(id, targetEnv, version, versionRecord.getSchemaRef(), operator);
+        PgPageEnv pointer = upsertEnvPointer(id, targetEnv, version, versionRecord.getSchemaRef(), operatorId, operator);
         return toEnvVO(pointer);
     }
 
     /**
      * 把页面在指定环境的指针指向某个版本；不存在则创建，存在则更新。
      */
-    private PgPageEnv upsertEnvPointer(Long pageId, String env, Integer version, String schemaRef, String operator) {
+    private PgPageEnv upsertEnvPointer(Long pageId, String env, Integer version, String schemaRef,
+                                       Long operatorId, String operator) {
         PgPageEnv pointer = pageEnvMapper.selectOne(new LambdaQueryWrapper<PgPageEnv>()
                 .eq(PgPageEnv::getPageId, pageId)
                 .eq(PgPageEnv::getEnv, env)
@@ -455,12 +472,14 @@ public class PageServiceImpl implements PageService {
             pointer.setEnv(env);
             pointer.setVersion(version);
             pointer.setSchemaRef(schemaRef);
+            pointer.setOperatorId(operatorId);
             pointer.setOperator(operator);
             pointer.setDeployedAt(now);
             pageEnvMapper.insert(pointer);
         } else {
             pointer.setVersion(version);
             pointer.setSchemaRef(schemaRef);
+            pointer.setOperatorId(operatorId);
             pointer.setOperator(operator);
             pointer.setDeployedAt(now);
             pageEnvMapper.updateById(pointer);
@@ -473,6 +492,7 @@ public class PageServiceImpl implements PageService {
                 .pageId(String.valueOf(pointer.getPageId()))
                 .env(pointer.getEnv())
                 .version(pointer.getVersion())
+                .operatorId(pointer.getOperatorId() != null ? String.valueOf(pointer.getOperatorId()) : null)
                 .operator(pointer.getOperator())
                 .deployedAt(pointer.getDeployedAt())
                 .build();
@@ -537,7 +557,7 @@ public class PageServiceImpl implements PageService {
 
     @Override
     @Transactional
-    public PageMetaVO copy(Long id, String name, String author) {
+    public PageMetaVO copy(Long id, String name, Long authorId, String author) {
         PgPage source = pageMapper.selectById(id);
         if (source == null) {
             throw new BusinessException(ResultCode.NOT_FOUND, "页面不存在");
@@ -547,6 +567,7 @@ public class PageServiceImpl implements PageService {
         PgPage newPage = new PgPage();
         newPage.setName(name != null ? name : source.getName() + " - 副本");
         newPage.setDescription(source.getDescription());
+        newPage.setAuthorId(authorId);
         newPage.setAuthor(author);
         newPage.setStatus("draft");
         newPage.setVersion(1);
@@ -577,7 +598,8 @@ public class PageServiceImpl implements PageService {
 
     @Override
     @Transactional
-    public Map<String, Object> saveAsTemplate(Long id, String name, String description, String author) {
+    public Map<String, Object> saveAsTemplate(Long id, String name, String description,
+                                              Long authorId, String author) {
         PgPage page = pageMapper.selectById(id);
         if (page == null) {
             throw new BusinessException(ResultCode.NOT_FOUND, "页面不存在");
@@ -590,6 +612,7 @@ public class PageServiceImpl implements PageService {
         PgTemplate template = new PgTemplate();
         template.setName(StringUtils.hasText(name) ? name : page.getName());
         template.setDescription(description);
+        template.setAuthorId(authorId);
         template.setAuthor(author);
         templateMapper.insert(template);
 
@@ -643,6 +666,7 @@ public class PageServiceImpl implements PageService {
                 .id(String.valueOf(v.getId()))
                 .pageId(String.valueOf(v.getPageId()))
                 .version(v.getVersion())
+                .operatorId(v.getOperatorId() != null ? String.valueOf(v.getOperatorId()) : null)
                 .operator(v.getOperator())
                 .remark(v.getRemark())
                 .createdAt(v.getCreatedAt())
@@ -678,6 +702,7 @@ public class PageServiceImpl implements PageService {
                 .description(page.getDescription())
                 .status(page.getStatus())
                 .version(page.getVersion())
+                .authorId(page.getAuthorId() != null ? String.valueOf(page.getAuthorId()) : null)
                 .author(page.getAuthor())
                 .previewImg(page.getPreviewImg())
                 .moduleId(page.getModuleId() != null ? String.valueOf(page.getModuleId()) : null)
@@ -703,6 +728,47 @@ public class PageServiceImpl implements PageService {
             names.put(module.getId(), module.getName());
         }
         return names;
+    }
+
+    /**
+     * 批量解析作者的当前用户名；查不到（用户已删/服务异常）时由调用方回退到 author 快照。
+     */
+    private Map<Long, String> loadAuthorNames(List<PgPage> pages) {
+        Set<Long> authorIds = pages.stream()
+                .map(PgPage::getAuthorId)
+                .filter(Objects::nonNull)
+                .collect(Collectors.toSet());
+        return userNameClient.resolveNames(authorIds);
+    }
+
+    /**
+     * 批量查询页面的环境部署指针，按 test → pre → prod 排序后按 pageId 分组。
+     * 一次 in 查询，避免列表逐页查询（N+1）。
+     */
+    private Map<Long, List<PageEnvVO>> loadPageEnvs(List<PgPage> pages) {
+        Set<Long> pageIds = pages.stream()
+                .map(PgPage::getId)
+                .filter(Objects::nonNull)
+                .collect(Collectors.toSet());
+        if (pageIds.isEmpty()) {
+            return Map.of();
+        }
+        List<PgPageEnv> pointers = pageEnvMapper.selectList(
+                new LambdaQueryWrapper<PgPageEnv>().in(PgPageEnv::getPageId, pageIds));
+        // selectList 返回顺序不保证；固定展示顺序，未知环境放最后
+        pointers.sort(Comparator.comparingInt(pointer -> envRank(pointer.getEnv())));
+        return pointers.stream().collect(Collectors.groupingBy(
+                PgPageEnv::getPageId,
+                Collectors.mapping(this::toEnvVO, Collectors.toList())));
+    }
+
+    private int envRank(String env) {
+        return switch (env) {
+            case ENV_TEST -> 0;
+            case ENV_PRE -> 1;
+            case ENV_PROD -> 2;
+            default -> 3;
+        };
     }
 
     @SuppressWarnings("unchecked")

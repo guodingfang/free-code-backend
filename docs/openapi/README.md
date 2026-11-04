@@ -38,7 +38,7 @@
 http://localhost:8080
 ```
 
-规格里的路径**已经包含 `/api` 前缀**，直接拼接即可，例如 `http://localhost:8080/api/pages`。
+规格里的路径**已经包含 `/api` 前缀**，直接拼接即可，例如 `http://localhost:8080/api/pages/list`。
 
 > 网关按 `/api/xxx/**` 前缀分流到 free-system / free-page / free-ai 三个服务，前端无需关心具体是哪个服务提供的能力。
 

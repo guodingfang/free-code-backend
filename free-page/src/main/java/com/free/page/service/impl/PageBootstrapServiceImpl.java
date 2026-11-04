@@ -1,7 +1,7 @@
 package com.free.page.service.impl;
 
 import com.free.page.client.SystemSettingsClient;
-import com.free.page.model.entity.PgComponentConfig;
+import com.free.page.model.vo.ComponentConfigVO;
 import com.free.page.model.vo.ModuleVO;
 import com.free.page.model.vo.PageBootstrapVO;
 import com.free.page.service.ComponentConfigService;
@@ -47,7 +47,7 @@ public class PageBootstrapServiceImpl implements PageBootstrapService {
                 .build();
     }
 
-    private List<PgComponentConfig> loadComponentConfigs() {
+    private List<ComponentConfigVO> loadComponentConfigs() {
         try {
             return componentConfigService.list();
         } catch (Exception e) {

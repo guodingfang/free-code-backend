@@ -19,7 +19,4 @@ public class PageTemplateDTO {
 
     @Schema(description = "模板描述")
     private String description;
-
-    @Schema(description = "作者")
-    private String author;
 }

@@ -36,7 +36,7 @@ public class DataSourceController {
     }
 
     @Operation(summary = "新建数据源", description = "创建新数据源配置")
-    @PostMapping
+    @PostMapping("/create")
     public R<DataSourceVO> create(@Valid @RequestBody DataSourceCreateDTO dto) {
         return R.ok(service.create(dto));
     }
