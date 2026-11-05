@@ -6,6 +6,7 @@ import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.free.common.constant.ResultCode;
 import com.free.common.core.PageResult;
 import com.free.common.exception.BusinessException;
+import com.free.knowledge.convert.JobConverter;
 import com.free.knowledge.mapper.RqJobMapper;
 import com.free.knowledge.model.dto.JobListDTO;
 import com.free.knowledge.model.entity.RqJob;
@@ -34,6 +35,7 @@ import java.util.Locale;
 public class JobServiceImpl implements JobService {
 
     private final RqJobMapper jobMapper;
+    private final JobConverter jobConverter;
 
     @Override
     @Transactional(propagation = Propagation.REQUIRES_NEW)
@@ -91,7 +93,7 @@ public class JobServiceImpl implements JobService {
                 .orderByDesc(RqJob::getId);
 
         Page<RqJob> result = jobMapper.selectPage(new Page<>(pageNo, pageSize), wrapper);
-        List<JobVO> list = result.getRecords().stream().map(this::toVO).toList();
+        List<JobVO> list = result.getRecords().stream().map(jobConverter::toVO).toList();
         return PageResult.of(list, result.getTotal());
     }
 
@@ -101,7 +103,7 @@ public class JobServiceImpl implements JobService {
         if (job == null) {
             throw new BusinessException(ResultCode.NOT_FOUND, "任务不存在");
         }
-        return toVO(job);
+        return jobConverter.toVO(job);
     }
 
     private String trimToNull(String value) {
@@ -109,31 +111,6 @@ public class JobServiceImpl implements JobService {
             return null;
         }
         return value.trim();
-    }
-
-    private JobVO toVO(RqJob job) {
-        JobVO vo = new JobVO();
-        vo.setId(job.getId());
-        vo.setJobType(job.getJobType());
-        vo.setBizId(job.getBizId());
-        vo.setStatus(job.getStatus());
-        vo.setStage(job.getStage());
-        vo.setUserId(job.getUserId());
-        vo.setUsername(job.getUsername());
-        vo.setModuleId(job.getModuleId());
-        vo.setPageId(job.getPageId());
-        vo.setInputRef(job.getInputRef());
-        vo.setOutputRef(job.getOutputRef());
-        vo.setErrorCode(job.getErrorCode());
-        vo.setErrorMessage(job.getErrorMessage());
-        vo.setAttempts(job.getAttempts());
-        vo.setTokenIn(job.getTokenIn());
-        vo.setTokenOut(job.getTokenOut());
-        vo.setLatencyMs(job.getLatencyMs());
-        vo.setStartedAt(job.getStartedAt());
-        vo.setFinishedAt(job.getFinishedAt());
-        vo.setCreatedAt(job.getCreatedAt());
-        return vo;
     }
 
     private void finish(Long jobId, String status, String stage, String errorCode,

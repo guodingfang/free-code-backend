@@ -4,7 +4,7 @@
 # 密钥只从环境变量注入，禁止把真实密钥写进本文件
 
 server:
-  port: 8083
+  port: ${SERVER_PORT:8083}
 
 spring:
   main:

@@ -2,6 +2,7 @@ package com.free.page.client;
 
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.HttpEntity;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
@@ -43,6 +44,10 @@ public class UserNameClient {
 
     private final RestTemplate loadBalancedRestTemplate;
     private final Map<Long, CacheEntry> cache = new ConcurrentHashMap<>();
+
+    /** free-system /internal/** 的调用凭证；未配置时调用会被拒绝，按降级返回快照处理。 */
+    @Value("${internal.token:}")
+    private String internalToken;
 
     /**
      * 返回 id → 当前用户名。查询不到的用户不会出现在结果中，调用方应回退 author 快照。
@@ -95,6 +100,9 @@ public class UserNameClient {
         try {
             HttpHeaders headers = new HttpHeaders();
             headers.setContentType(MediaType.APPLICATION_JSON);
+            if (internalToken != null && !internalToken.isBlank()) {
+                headers.set("X-Internal-Token", internalToken);
+            }
             Map<String, Object> request = Map.of("ids", ids);
             Map<String, Object> body = loadBalancedRestTemplate.postForObject(
                     USER_NAMES_URL, new HttpEntity<>(request, headers), Map.class);

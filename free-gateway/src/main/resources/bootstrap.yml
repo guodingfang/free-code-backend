@@ -1,0 +1,17 @@
+# ===== bootstrap 阶段配置 =====
+# 本服务依赖 spring-cloud-starter-bootstrap（marker 类在类路径上即启用 bootstrap 上下文）。
+# Nacos Config 在 bootstrap 阶段拉取，此时只读 bootstrap.yml / bootstrap.properties，
+# 因此服务名与 nacos 地址必须放在这里；写在 application.yml 里不会生效（远端配置永远拉不到）。
+spring:
+  application:
+    name: free-gateway
+  cloud:
+    nacos:
+      discovery:
+        server-addr: ${NACOS_ADDR:127.0.0.1:8848}
+        namespace: ${NACOS_NAMESPACE:1406c240-110c-4b5a-834b-91e9d1f18450}
+      config:
+        # 远端 Data ID 默认取 ${spring.application.name}.${file-extension} = free-gateway.yml
+        server-addr: ${NACOS_ADDR:127.0.0.1:8848}
+        namespace: ${NACOS_NAMESPACE:1406c240-110c-4b5a-834b-91e9d1f18450}
+        file-extension: yml

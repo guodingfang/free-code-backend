@@ -3,6 +3,7 @@ package com.free.page.service.impl;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.free.common.constant.ResultCode;
 import com.free.common.exception.BusinessException;
+import com.free.page.convert.ModuleConverter;
 import com.free.page.mapper.PgModuleDataSourceMapper;
 import com.free.page.mapper.PgModuleDictMapper;
 import com.free.page.mapper.PgModuleMapper;
@@ -29,6 +30,7 @@ public class ModuleServiceImpl implements ModuleService {
     private final PgModuleVariableMapper moduleVariableMapper;
     private final PgModuleDataSourceMapper moduleDataSourceMapper;
     private final PgModuleDictMapper moduleDictMapper;
+    private final ModuleConverter moduleConverter;
 
     @Override
     public List<ModuleVO> list() {
@@ -36,7 +38,7 @@ public class ModuleServiceImpl implements ModuleService {
                 new LambdaQueryWrapper<PgModule>()
                         .orderByAsc(PgModule::getId)
         );
-        return modules.stream().map(this::toVO).collect(Collectors.toList());
+        return modules.stream().map(moduleConverter::toVO).collect(Collectors.toList());
     }
 
     @Override
@@ -61,7 +63,7 @@ public class ModuleServiceImpl implements ModuleService {
         module.setInterceptors(dto.getInterceptors());
         moduleMapper.insert(module);
 
-        return toVO(module);
+        return moduleConverter.toVO(module);
     }
 
     @Override
@@ -79,7 +81,7 @@ public class ModuleServiceImpl implements ModuleService {
             return null;
         }
         PgModule module = moduleMapper.selectById(id);
-        return module != null ? toVO(module) : null;
+        return module != null ? moduleConverter.toVO(module) : null;
     }
 
     @Override
@@ -100,7 +102,7 @@ public class ModuleServiceImpl implements ModuleService {
         if (dto.getInterceptors() != null) module.setInterceptors(dto.getInterceptors());
         moduleMapper.updateById(module);
 
-        return toVO(module);
+        return moduleConverter.toVO(module);
     }
 
     @Override
@@ -118,23 +120,5 @@ public class ModuleServiceImpl implements ModuleService {
         moduleDictMapper.delete(new LambdaQueryWrapper<PgModuleDict>()
                 .eq(PgModuleDict::getModuleId, id));
         moduleMapper.deleteById(id);
-    }
-
-    private ModuleVO toVO(PgModule m) {
-        return ModuleVO.builder()
-                .id(String.valueOf(m.getId()))
-                .code(m.getCode())
-                .name(m.getName())
-                .description(m.getDescription())
-                .status(m.getStatus())
-                .leader(m.getLeader())
-                .icon(m.getIcon())
-                .envs(m.getEnvs())
-                .styleSetIds(m.getStyleSetIds())
-                .defaultDictScopes(m.getDefaultDictScopes())
-                .interceptors(m.getInterceptors())
-                .createdAt(m.getCreatedAt())
-                .updatedAt(m.getUpdatedAt())
-                .build();
     }
 }

@@ -4,6 +4,7 @@ import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.free.common.constant.ResultCode;
 import com.free.common.exception.BusinessException;
 import com.free.system.aspect.AuditLog;
+import com.free.system.convert.RoleConverter;
 import com.free.system.mapper.SysMenuMapper;
 import com.free.system.mapper.SysRoleMapper;
 import com.free.system.mapper.SysRoleMenuMapper;
@@ -30,6 +31,7 @@ public class RoleServiceImpl implements RoleService {
     private final SysRoleMenuMapper roleMenuMapper;
     private final SysMenuMapper menuMapper;
     private final SysUserRoleMapper userRoleMapper;
+    private final RoleConverter roleConverter;
 
     @Override
     public List<RoleVO> list(String keyword) {
@@ -165,15 +167,8 @@ public class RoleServiceImpl implements RoleService {
             menuCodes = List.of();
         }
 
-        return RoleVO.builder()
-                .id(String.valueOf(role.getId()))
-                .code(role.getCode())
-                .name(role.getName())
-                .description(role.getDescription())
-                .isBuiltin(role.getIsBuiltin())
-                .menuCodes(menuCodes)
-                .createdAt(role.getCreatedAt())
-                .updatedAt(role.getUpdatedAt())
-                .build();
+        RoleVO vo = roleConverter.toVO(role);
+        vo.setMenuCodes(menuCodes);
+        return vo;
     }
 }

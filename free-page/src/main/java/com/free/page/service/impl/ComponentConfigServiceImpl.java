@@ -1,6 +1,7 @@
 package com.free.page.service.impl;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+import com.free.page.convert.ComponentConfigConverter;
 import com.free.page.mapper.PgComponentMapper;
 import com.free.page.model.document.ComponentSchemaDoc;
 import com.free.page.model.entity.PgComponent;
@@ -29,6 +30,7 @@ public class ComponentConfigServiceImpl implements ComponentConfigService {
 
     private final PgComponentMapper mapper;
     private final ComponentSchemaRepository schemaRepository;
+    private final ComponentConfigConverter componentConfigConverter;
 
     @Override
     public List<ComponentConfigVO> list() {
@@ -59,20 +61,9 @@ public class ComponentConfigServiceImpl implements ComponentConfigService {
     }
 
     private ComponentConfigVO toVO(PgComponent component, ComponentSchemaDoc schemaDoc) {
-        boolean system = "system".equals(component.getType());
+        ComponentConfigVO vo = componentConfigConverter.toVO(component);
         Map<String, Object> schema = schemaDoc != null ? schemaDoc.getSchema() : null;
-        return ComponentConfigVO.builder()
-                .id(String.valueOf(component.getId()))
-                .type(component.getCode())
-                .category(component.getType())
-                .source(system ? "system" : "custom")
-                .name(component.getName())
-                .groupName(component.getGroupName())
-                .icon(component.getIcon())
-                .sort(component.getSort())
-                .disabled(Integer.valueOf(1).equals(component.getStatus()) ? 0 : 1)
-                .childTypes(component.getChildTypes())
-                .defaultConfig(schema != null ? schema.get("config") : null)
-                .build();
+        vo.setDefaultConfig(schema != null ? schema.get("config") : null);
+        return vo;
     }
 }

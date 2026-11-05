@@ -1,6 +1,10 @@
 package com.free.page.service.impl;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+import com.free.page.convert.DataSourceConverter;
+import com.free.page.convert.DictConverter;
+import com.free.page.convert.ModuleConverter;
+import com.free.page.convert.VariableConverter;
 import com.free.page.mapper.PgDataSourceMapper;
 import com.free.page.mapper.PgDictMapper;
 import com.free.page.mapper.PgModuleDataSourceMapper;
@@ -55,6 +59,10 @@ public class PagePublicServiceImpl implements PagePublicService {
     private final PgDictMapper dictMapper;
     private final PgVariableMapper variableMapper;
     private final PgDataSourceMapper dataSourceMapper;
+    private final DictConverter dictConverter;
+    private final VariableConverter variableConverter;
+    private final DataSourceConverter dataSourceConverter;
+    private final ModuleConverter moduleConverter;
 
     @Override
     public PublishedPageVO published(Long pageId, String env) {
@@ -103,12 +111,7 @@ public class PagePublicServiceImpl implements PagePublicService {
         // selectBatchIds 自动过滤逻辑删除的字典
         return dictMapper.selectBatchIds(ids).stream()
                 .sorted(Comparator.comparing(dict -> dict.getDictType() != null ? dict.getDictType() : ""))
-                .map(dict -> PublicDictVO.builder()
-                        .id(String.valueOf(dict.getId()))
-                        .dictType(dict.getDictType())
-                        .dictTypeName(dict.getDictTypeName())
-                        .items(dict.getItems())
-                        .build())
+                .map(dictConverter::toPublicVO)
                 .toList();
     }
 
@@ -126,14 +129,7 @@ public class PagePublicServiceImpl implements PagePublicService {
         return variableMapper.selectBatchIds(ids).stream()
                 .filter(PagePublicServiceImpl::isEnabled)
                 .sorted(Comparator.comparing(variable -> variable.getCode() != null ? variable.getCode() : ""))
-                .map(variable -> PublicVariableVO.builder()
-                        .id(String.valueOf(variable.getId()))
-                        .code(variable.getCode())
-                        .name(variable.getName())
-                        .valueType(variable.getValueType())
-                        .value(variable.getValue())
-                        .status(variable.getStatus())
-                        .build())
+                .map(variableConverter::toPublicVO)
                 .toList();
     }
 
@@ -152,24 +148,15 @@ public class PagePublicServiceImpl implements PagePublicService {
         return dataSourceMapper.selectBatchIds(ids).stream()
                 .filter(PagePublicServiceImpl::isEnabled)
                 .sorted(Comparator.comparing(source -> source.getCode() != null ? source.getCode() : ""))
-                .map(source -> PublicDataSourceVO.builder()
-                        .id(String.valueOf(source.getId()))
-                        .code(source.getCode())
-                        .name(source.getName())
-                        .status(source.getStatus())
-                        .sourceType(source.getSourceType())
-                        .url(source.getUrl())
-                        .method(source.getMethod())
-                        // 只对 headers / interceptors 做敏感键脱敏
-                        .headers(PublicPayloadSanitizer.sanitizeMap(source.getHeaders()))
-                        .params(source.getParams())
-                        .body(source.getBody())
-                        .result(source.getResult())
-                        .mockData(source.getMockData())
-                        // 按当前环境解析 valueByEnv，只下发当前环境的拦截器配置
-                        .interceptors(PublicPayloadSanitizer.sanitize(
-                                PageEnvSupport.resolveInterceptors(source.getInterceptors(), env)))
-                        .build())
+                .map(source -> {
+                    PublicDataSourceVO vo = dataSourceConverter.toPublicVO(source);
+                    // 只对 headers / interceptors 做敏感键脱敏
+                    vo.setHeaders(PublicPayloadSanitizer.sanitizeMap(source.getHeaders()));
+                    // 按当前环境解析 valueByEnv，只下发当前环境的拦截器配置
+                    vo.setInterceptors(PublicPayloadSanitizer.sanitize(
+                            PageEnvSupport.resolveInterceptors(source.getInterceptors(), env)));
+                    return vo;
+                })
                 .toList();
     }
 
@@ -177,20 +164,14 @@ public class PagePublicServiceImpl implements PagePublicService {
         if (module == null) {
             return null;
         }
-        return PublicModuleVO.builder()
-                .id(module.getId())
-                .code(module.getCode())
-                .name(module.getName())
-                .status(module.getStatus())
-                .icon(module.getIcon())
-                // envs 只下发当前环境的配置对象（缺失为 {}），不再暴露其它环境
-                .envs(PublicPayloadSanitizer.sanitizeMap(
-                        PageEnvSupport.resolveEnvConfig(module.getEnvs(), env)))
-                .styleSetIds(module.getStyleSetIds())
-                // interceptors 按当前环境解析 valueByEnv，所有条目原样保留
-                .interceptors(PublicPayloadSanitizer.sanitize(
-                        PageEnvSupport.resolveInterceptors(module.getInterceptors(), env)))
-                .build();
+        PublicModuleVO vo = moduleConverter.toPublicVO(module);
+        // envs 只下发当前环境的配置对象（缺失为 {}），不再暴露其它环境
+        vo.setEnvs(PublicPayloadSanitizer.sanitizeMap(
+                PageEnvSupport.resolveEnvConfig(module.getEnvs(), env)));
+        // interceptors 按当前环境解析 valueByEnv，所有条目原样保留
+        vo.setInterceptors(PublicPayloadSanitizer.sanitize(
+                PageEnvSupport.resolveInterceptors(module.getInterceptors(), env)));
+        return vo;
     }
 
     private <T> List<T> loadSafely(String resourceName, Supplier<List<T>> supplier) {

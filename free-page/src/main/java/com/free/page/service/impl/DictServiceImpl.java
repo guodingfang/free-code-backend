@@ -5,6 +5,7 @@ import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.free.common.constant.ResultCode;
 import com.free.common.core.PageResult;
 import com.free.common.exception.BusinessException;
+import com.free.page.convert.DictConverter;
 import com.free.page.mapper.PgDictMapper;
 import com.free.page.mapper.PgModuleDictMapper;
 import com.free.page.mapper.PgModuleMapper;
@@ -36,6 +37,7 @@ public class DictServiceImpl implements DictService {
     private final PgDictMapper mapper;
     private final PgModuleDictMapper relationMapper;
     private final PgModuleMapper moduleMapper;
+    private final DictConverter dictConverter;
 
     @Override
     public PageResult<DictVO> list(Integer page, Integer pageSize, String keyword, Long moduleId,
@@ -59,7 +61,7 @@ public class DictServiceImpl implements DictService {
         Map<Long, List<Long>> moduleIdsByResource = loadModuleIdMap(
                 result.getRecords().stream().map(PgDict::getId).toList());
         List<DictVO> voList = result.getRecords().stream()
-                .map(e -> toVO(e, moduleIdsByResource.getOrDefault(e.getId(), List.of())))
+                .map(e -> dictConverter.toVO(e, moduleIdsByResource.getOrDefault(e.getId(), List.of())))
                 .collect(Collectors.toList());
         return PageResult.of(voList, result.getTotal());
     }
@@ -81,7 +83,7 @@ public class DictServiceImpl implements DictService {
 
         List<Long> moduleIds = normalizeModuleIds(dto.getModuleIds());
         insertRelations(entity.getId(), moduleIds);
-        return toVO(entity, moduleIds);
+        return dictConverter.toVO(entity, moduleIds);
     }
 
     @Override
@@ -89,7 +91,7 @@ public class DictServiceImpl implements DictService {
         PgDict entity = mapper.selectById(id);
         if (entity == null) throw new BusinessException(ResultCode.NOT_FOUND, "字典不存在");
         List<Long> moduleIds = loadModuleIdMap(List.of(id)).getOrDefault(id, List.of());
-        return toVO(entity, moduleIds);
+        return dictConverter.toVO(entity, moduleIds);
     }
 
     @Override
@@ -121,7 +123,7 @@ public class DictServiceImpl implements DictService {
         } else {
             moduleIds = loadModuleIdMap(List.of(entity.getId())).getOrDefault(entity.getId(), List.of());
         }
-        return toVO(entity, moduleIds);
+        return dictConverter.toVO(entity, moduleIds);
     }
 
     @Override
@@ -225,18 +227,5 @@ public class DictServiceImpl implements DictService {
             relation.setDictId(resourceId);
             relationMapper.insert(relation);
         }
-    }
-
-    private DictVO toVO(PgDict entity, List<Long> moduleIds) {
-        return DictVO.builder()
-                .id(String.valueOf(entity.getId()))
-                .dictType(entity.getDictType())
-                .dictTypeName(entity.getDictTypeName())
-                .moduleIds(moduleIds != null ? moduleIds : List.of())
-                .items(entity.getItems())
-                .remark(entity.getRemark())
-                .createdAt(entity.getCreatedAt())
-                .updatedAt(entity.getUpdatedAt())
-                .build();
     }
 }

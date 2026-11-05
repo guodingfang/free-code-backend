@@ -3,6 +3,7 @@ package com.free.system.service.impl;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.free.common.core.PageResult;
+import com.free.system.convert.LogConverter;
 import com.free.system.mapper.SysLogMapper;
 import com.free.system.model.entity.SysLog;
 import com.free.system.model.vo.LogVO;
@@ -19,6 +20,7 @@ import java.util.stream.Collectors;
 public class LogServiceImpl implements LogService {
 
     private final SysLogMapper logMapper;
+    private final LogConverter logConverter;
 
     @Override
     public PageResult<LogVO> list(Integer page, Integer pageSize, String keyword, String action) {
@@ -34,19 +36,9 @@ public class LogServiceImpl implements LogService {
 
         Page<SysLog> result = logMapper.selectPage(pageParam, wrapper);
 
-        List<LogVO> voList = result.getRecords().stream().map(log -> LogVO.builder()
-                .id(String.valueOf(log.getId()))
-                .operatorId(log.getOperatorId() != null ? String.valueOf(log.getOperatorId()) : null)
-                .operator(log.getOperator())
-                .action(log.getAction())
-                .actionLabel(log.getActionLabel())
-                .targetType(log.getTargetType())
-                .targetId(log.getTargetId())
-                .detail(log.getDetail())
-                .ip(log.getIp())
-                .createdAt(log.getCreatedAt())
-                .build()
-        ).collect(Collectors.toList());
+        List<LogVO> voList = result.getRecords().stream()
+                .map(logConverter::toVO)
+                .collect(Collectors.toList());
 
         return PageResult.of(voList, result.getTotal());
     }

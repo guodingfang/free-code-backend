@@ -4,6 +4,7 @@ import com.free.common.constant.ResultCode;
 import com.free.common.exception.BusinessException;
 import com.free.knowledge.client.DataSourceMetaClient;
 import com.free.knowledge.client.MetaResolution;
+import com.free.knowledge.convert.MetricConverter;
 import com.free.knowledge.mapper.RqMetricDataSourceMapper;
 import com.free.knowledge.mapper.RqMetricMapper;
 import com.free.knowledge.model.dto.MetricCreateDTO;
@@ -15,9 +16,11 @@ import com.free.knowledge.model.vo.MetricDataSourceVO;
 import com.free.knowledge.model.vo.MetricVO;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.mapstruct.factory.Mappers;
 import org.mockito.ArgumentCaptor;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
+import org.mockito.Spy;
 import org.mockito.junit.jupiter.MockitoExtension;
 
 import java.util.List;
@@ -42,6 +45,10 @@ class MetricServiceImplTest {
 
     @Mock
     private DataSourceMetaClient dataSourceMetaClient;
+
+    /** 用真实的 MapStruct 实现，断言仍需覆盖映射后的字段 */
+    @Spy
+    private MetricConverter metricConverter = Mappers.getMapper(MetricConverter.class);
 
     @InjectMocks
     private MetricServiceImpl metricService;

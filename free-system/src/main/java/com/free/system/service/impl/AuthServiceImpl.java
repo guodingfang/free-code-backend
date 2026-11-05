@@ -5,6 +5,7 @@ import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.free.common.constant.ResultCode;
 import com.free.common.exception.BusinessException;
 import com.free.system.aspect.AuditLog;
+import com.free.system.convert.AuthConverter;
 import com.free.system.mapper.SysMenuMapper;
 import com.free.system.mapper.SysRoleMenuMapper;
 import com.free.system.mapper.SysUserMapper;
@@ -22,6 +23,7 @@ import com.free.system.model.vo.RefreshVO;
 import com.free.system.model.vo.TicketVO;
 import com.free.system.service.AuthService;
 import com.free.system.service.JwtService;
+import com.free.system.service.SessionService;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.data.redis.core.StringRedisTemplate;
@@ -43,11 +45,12 @@ public class AuthServiceImpl implements AuthService {
     private final SysRoleMenuMapper roleMenuMapper;
     private final SysMenuMapper menuMapper;
     private final JwtService jwtService;
+    private final SessionService sessionService;
     private final StringRedisTemplate redisTemplate;
+    private final AuthConverter authConverter;
 
     private static final String TOKEN_BLACKLIST_PREFIX = "auth:token:blacklist:";
     private static final String PERM_CACHE_PREFIX = "sys:perm:";
-    private static final String SESSION_EPOCH_PREFIX = "auth:session:epoch:";
     private static final String TICKET_PREFIX = "auth:ticket:";
 
     private final BCryptPasswordEncoder passwordEncoder = new BCryptPasswordEncoder();
@@ -68,6 +71,11 @@ public class AuthServiceImpl implements AuthService {
             throw new BusinessException(ResultCode.UNAUTHORIZED, "用户名或密码错误");
         }
 
+        // 停用账号禁止登录（密码校验通过后再判断，避免泄露账号是否存在）
+        if (!isEnabled(user)) {
+            throw new BusinessException(ResultCode.UNAUTHORIZED, "账号已停用");
+        }
+
         // 查询角色ID列表
         List<Long> roleIds = getUserRoleIds(user.getId());
 
@@ -78,11 +86,8 @@ public class AuthServiceImpl implements AuthService {
         DecodedJWT jwt = jwtService.decodeToken(token);
         String jti = jwtService.getJti(jwt);
 
-        // 生成 refresh token
+        // 生成 refresh token（签发时间晚于任何历史 epoch，因此不会受旧登出标记影响）
         String refreshToken = jwtService.generateRefreshToken(user.getId(), jti);
-
-        // 清除 session epoch（登录成功 = 新会话开始，旧的登出标记应失效）
-        redisTemplate.delete(SESSION_EPOCH_PREFIX + user.getId());
 
         log.info("用户登录成功: {}", user.getUsername());
 
@@ -90,12 +95,7 @@ public class AuthServiceImpl implements AuthService {
                 .token(token)
                 .expiresIn(jwtService.getExpireSeconds())
                 .refreshToken(refreshToken)
-                .user(LoginVO.UserInfo.builder()
-                        .id(user.getId())
-                        .username(user.getUsername())
-                        .nickname(user.getNickname())
-                        .roleIds(roleIds)
-                        .build())
+                .user(authConverter.toLoginUserInfo(user, roleIds))
                 .build();
     }
 
@@ -107,12 +107,9 @@ public class AuthServiceImpl implements AuthService {
             throw new BusinessException(ResultCode.UNAUTHORIZED, "refreshToken 无效或已过期");
         }
 
-        // 检查 session epoch（用户级登出广播）
-        String epoch = redisTemplate.opsForValue().get(SESSION_EPOCH_PREFIX + userId);
-        if (epoch != null) {
-            // epoch 存在说明用户执行过登出/改密，所有旧 refresh token 应失效
-            // 但 refresh token 本身没有 epoch 信息，需要通过其他机制处理
-            // 这里简单处理：如果 epoch 存在，删除该 refresh token 并拒绝
+        // 检查 session epoch：签发时间早于 epoch 的 refresh token 已被整体作废
+        // （登出 / 改密 / 停用 / 改角色后旧 token 不能续期；登录签发的 token 天然更晚，无需清除标记）
+        if (sessionService.isRevoked(userId, jwtService.getRefreshTokenIssuedAt(refreshToken))) {
             jwtService.deleteRefreshToken(refreshToken);
             throw new BusinessException(ResultCode.UNAUTHORIZED, "会话已失效，请重新登录");
         }
@@ -122,6 +119,10 @@ public class AuthServiceImpl implements AuthService {
         if (user == null) {
             jwtService.deleteRefreshToken(refreshToken);
             throw new BusinessException(ResultCode.NOT_FOUND, "用户不存在");
+        }
+        if (!isEnabled(user)) {
+            jwtService.deleteRefreshToken(refreshToken);
+            throw new BusinessException(ResultCode.UNAUTHORIZED, "账号已停用");
         }
 
         // 旋转 refresh token：删除旧的，生成新的
@@ -133,10 +134,7 @@ public class AuthServiceImpl implements AuthService {
         if (newRefreshToken == null) {
             // 旋转失败（可能被并发兑换），视为复用检测
             // 提升 epoch 使该用户所有 refresh token 失效
-            redisTemplate.opsForValue().set(
-                    SESSION_EPOCH_PREFIX + userId, String.valueOf(System.currentTimeMillis()),
-                    7, TimeUnit.DAYS
-            );
+            sessionService.revokeAll(userId);
             log.warn("检测到 refresh token 复用，已提升 epoch, userId: {}", userId);
             throw new BusinessException(ResultCode.UNAUTHORIZED, "检测到异常，请重新登录");
         }
@@ -152,51 +150,43 @@ public class AuthServiceImpl implements AuthService {
 
     @Override
     public void logout(String token, String refreshToken) {
-        String userIdStr = null;
+        Long userId = null;
 
-        // 1. 尝试从 refresh token 定位用户
+        // 1. 尝试从 refresh token 定位用户（refresh token 是不透明串，只能以 Redis 记录为准）
         if (refreshToken != null && !refreshToken.isEmpty()) {
             Long rtUserId = jwtService.validateRefreshToken(refreshToken);
             if (rtUserId != null) {
-                userIdStr = String.valueOf(rtUserId);
-                // 删除 refresh token
+                userId = rtUserId;
                 jwtService.deleteRefreshToken(refreshToken);
             }
         }
 
         // 2. 尝试从 access token 定位用户
-        if (token != null && !token.isEmpty()) {
-            try {
-                DecodedJWT jwt = jwtService.decodeToken(token);
-                String jti = jwtService.getJti(jwt);
-                long remaining = jwtService.getRemainingSeconds(jwt);
-                String atUserId = jwtService.getUserId(jwt).toString();
-
-                if (userIdStr == null) {
-                    userIdStr = atUserId;
-                }
-
-                // 加入 Redis 黑名单
-                if (remaining > 0) {
-                    redisTemplate.opsForValue().set(
-                            TOKEN_BLACKLIST_PREFIX + jti, "1", remaining, TimeUnit.SECONDS
-                    );
-                    log.info("JWT 已加入黑名单, jti: {}, 剩余: {}s", jti, remaining);
-                }
-            } catch (Exception e) {
-                log.warn("登出解析 token 失败: {}", e.getMessage());
+        // verify 会校验签名与有效期；decodeToken 不验签，绝不能用于请求头里的 token，
+        // 否则任何人都能用伪造的 sub 把别人踢下线。
+        DecodedJWT jwt = jwtService.verify(token);
+        if (jwt != null) {
+            String jti = jwtService.getJti(jwt);
+            long remaining = jwtService.getRemainingSeconds(jwt);
+            if (userId == null) {
+                userId = jwtService.getUserId(jwt);
             }
+            if (jti != null && remaining > 0) {
+                redisTemplate.opsForValue().set(
+                        TOKEN_BLACKLIST_PREFIX + jti, "1", remaining, TimeUnit.SECONDS
+                );
+                log.info("JWT 已加入黑名单, jti: {}, 剩余: {}s", jti, remaining);
+            }
+        } else if (token != null && !token.isEmpty()) {
+            log.warn("登出：access token 无效或已过期，忽略");
         }
 
-        // 3. 提升 epoch（用户级广播，使所有 refresh token 失效）
-        if (userIdStr != null) {
-            redisTemplate.opsForValue().set(
-                    SESSION_EPOCH_PREFIX + userIdStr, String.valueOf(System.currentTimeMillis()),
-                    7, TimeUnit.DAYS
-            );
-            log.info("登出完成，已提升 epoch, userId: {}", userIdStr);
+        // 3. 只有确认了身份才做用户级广播，避免匿名请求把任意用户踢下线
+        if (userId != null) {
+            sessionService.revokeAll(userId);
+            log.info("登出完成，已使该用户全部 refresh token 失效, userId: {}", userId);
         } else {
-            log.warn("登出：无法定位用户，未做任何状态变更");
+            log.info("登出：未识别到有效凭据，无需变更会话状态");
         }
     }
 
@@ -214,12 +204,7 @@ public class AuthServiceImpl implements AuthService {
         cachePermissions(userId, permissions);
 
         return MeVO.builder()
-                .user(MeVO.UserInfo.builder()
-                        .id(user.getId())
-                        .username(user.getUsername())
-                        .nickname(user.getNickname())
-                        .roleIds(roleIds)
-                        .build())
+                .user(authConverter.toMeUserInfo(user, roleIds))
                 .permissions(permissions)
                 .build();
     }
@@ -247,15 +232,13 @@ public class AuthServiceImpl implements AuthService {
 
     @Override
     public LoginVO exchange(ExchangeDTO dto) {
-        // GETDEL 原子取删
+        // GETDEL 原子取删，避免并发兑换同一张票据都成功
         String key = TICKET_PREFIX + dto.getTicket();
-        String value = redisTemplate.opsForValue().get(key);
+        String value = redisTemplate.opsForValue().getAndDelete(key);
         if (value == null) {
             // 票据不存在 / 已用过 / 已过期 → 统一返回 1002
             throw new BusinessException(ResultCode.UNAUTHORIZED, "票据无效或已过期");
         }
-        // 删除票据（单次性）
-        redisTemplate.delete(key);
 
         // 解析：userId,target,jti
         String[] parts = value.split(",");
@@ -277,6 +260,9 @@ public class AuthServiceImpl implements AuthService {
         if (user == null) {
             throw new BusinessException(ResultCode.UNAUTHORIZED, "票据无效或已过期");
         }
+        if (!isEnabled(user)) {
+            throw new BusinessException(ResultCode.UNAUTHORIZED, "账号已停用");
+        }
 
         // 独立签发新 JWT（同 sub，新 jti）
         String token = jwtService.generateToken(userId, user.getUsername());
@@ -295,13 +281,15 @@ public class AuthServiceImpl implements AuthService {
                 .token(token)
                 .expiresIn(jwtService.getExpireSeconds())
                 .refreshToken(refreshToken)
-                .user(LoginVO.UserInfo.builder()
-                        .id(user.getId())
-                        .username(user.getUsername())
-                        .nickname(user.getNickname())
-                        .roleIds(roleIds)
-                        .build())
+                .user(authConverter.toLoginUserInfo(user, roleIds))
                 .build();
+    }
+
+    /**
+     * 账号是否启用（sys_user.status：0 停用 / 1 正常）。
+     */
+    private boolean isEnabled(SysUser user) {
+        return user.getStatus() == null || user.getStatus() == 1;
     }
 
     /**

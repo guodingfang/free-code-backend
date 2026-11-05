@@ -6,6 +6,7 @@ import com.free.common.constant.ResultCode;
 import com.free.common.core.PageResult;
 import com.free.common.exception.BusinessException;
 import com.free.knowledge.client.PageMetaClient;
+import com.free.knowledge.convert.PageIndexConverter;
 import com.free.knowledge.mapper.RqPageIndexMapper;
 import com.free.knowledge.model.document.PageLogicDoc;
 import com.free.knowledge.model.dto.PageIndexListDTO;
@@ -40,6 +41,7 @@ public class PageIndexServiceImpl implements PageIndexService {
     private final PageMetaClient pageMetaClient;
     private final PageSchemaExtractor pageSchemaExtractor;
     private final JobService jobService;
+    private final PageIndexConverter pageIndexConverter;
 
     @Override
     public PageResult<PageIndexVO> list(PageIndexListDTO dto) {
@@ -56,13 +58,13 @@ public class PageIndexServiceImpl implements PageIndexService {
                 .orderByDesc(RqPageIndex::getLastIndexedAt);
 
         Page<RqPageIndex> result = pageIndexMapper.selectPage(new Page<>(pageNo, pageSize), wrapper);
-        List<PageIndexVO> list = result.getRecords().stream().map(this::toVO).toList();
+        List<PageIndexVO> list = result.getRecords().stream().map(pageIndexConverter::toVO).toList();
         return PageResult.of(list, result.getTotal());
     }
 
     @Override
     public PageIndexVO detail(Long pageId) {
-        return toVO(requireIndex(pageId));
+        return pageIndexConverter.toVO(requireIndex(pageId));
     }
 
     @Override
@@ -203,25 +205,6 @@ public class PageIndexServiceImpl implements PageIndexService {
     private RqPageIndex findByPageId(Long pageId) {
         return pageIndexMapper.selectOne(new LambdaQueryWrapper<RqPageIndex>()
                 .eq(RqPageIndex::getPageId, pageId));
-    }
-
-    private PageIndexVO toVO(RqPageIndex index) {
-        PageIndexVO vo = new PageIndexVO();
-        vo.setId(index.getId());
-        vo.setPageId(index.getPageId());
-        vo.setPageName(index.getPageName());
-        vo.setModuleId(index.getModuleId());
-        vo.setPublishedVersion(index.getPublishedVersion());
-        vo.setSchemaHash(index.getSchemaHash());
-        vo.setSummary(index.getSummary());
-        vo.setElementTypes(index.getElementTypes() == null ? List.of() : index.getElementTypes());
-        vo.setApiCodes(index.getApiCodes() == null ? List.of() : index.getApiCodes());
-        vo.setDictTypes(index.getDictTypes() == null ? List.of() : index.getDictTypes());
-        vo.setVariableCodes(index.getVariableCodes() == null ? List.of() : index.getVariableCodes());
-        vo.setDataSourceCodes(index.getDataSourceCodes() == null ? List.of() : index.getDataSourceCodes());
-        vo.setComponentCount(index.getComponentCount() == null ? 0 : index.getComponentCount());
-        vo.setLastIndexedAt(index.getLastIndexedAt());
-        return vo;
     }
 
     private String truncate(String value, int max) {

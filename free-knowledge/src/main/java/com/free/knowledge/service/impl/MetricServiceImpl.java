@@ -7,6 +7,7 @@ import com.free.common.core.PageResult;
 import com.free.common.exception.BusinessException;
 import com.free.knowledge.client.DataSourceMetaClient;
 import com.free.knowledge.client.MetaResolution;
+import com.free.knowledge.convert.MetricConverter;
 import com.free.knowledge.mapper.RqMetricDataSourceMapper;
 import com.free.knowledge.mapper.RqMetricMapper;
 import com.free.knowledge.model.dto.FieldMappingDTO;
@@ -57,6 +58,7 @@ public class MetricServiceImpl implements MetricService {
     private final RqMetricMapper metricMapper;
     private final RqMetricDataSourceMapper metricDataSourceMapper;
     private final DataSourceMetaClient dataSourceMetaClient;
+    private final MetricConverter metricConverter;
 
     @Override
     public PageResult<MetricVO> list(MetricListDTO dto) {
@@ -80,7 +82,7 @@ public class MetricServiceImpl implements MetricService {
                 .orderByDesc(RqMetric::getUpdatedAt);
 
         Page<RqMetric> result = metricMapper.selectPage(new Page<>(pageNo, pageSize), wrapper);
-        List<MetricVO> list = result.getRecords().stream().map(this::toVO).toList();
+        List<MetricVO> list = result.getRecords().stream().map(metricConverter::toVO).toList();
         return PageResult.of(list, result.getTotal());
     }
 
@@ -101,7 +103,7 @@ public class MetricServiceImpl implements MetricService {
         } catch (DuplicateKeyException e) {
             throw new BusinessException(ResultCode.ALREADY_EXISTS, "指标编码已存在: " + code);
         }
-        return toVO(metric);
+        return metricConverter.toVO(metric);
     }
 
     @Override
@@ -115,14 +117,13 @@ public class MetricServiceImpl implements MetricService {
         }
         apply(metric, dto, false);
         metricMapper.updateById(metric);
-        return toVO(metric);
+        return metricConverter.toVO(metric);
     }
 
     @Override
     public MetricDetailVO detail(Long id) {
         RqMetric metric = requireMetric(id);
-        MetricDetailVO vo = new MetricDetailVO();
-        fillVO(vo, metric);
+        MetricDetailVO vo = metricConverter.toDetailVO(metric);
         vo.setDataSources(listDataSourcesInternal(id));
         return vo;
     }
@@ -232,7 +233,7 @@ public class MetricServiceImpl implements MetricService {
         Map<Long, MetaResolution<DataSourceMetaClient.FetchedDataSource>> cache = new HashMap<>();
         return links.stream()
                 .map(link -> {
-                    MetricDataSourceVO vo = toVO(link);
+                    MetricDataSourceVO vo = metricConverter.toVO(link);
                     applyDataSourceMeta(vo, cache.computeIfAbsent(
                             link.getDataSourceId(), dataSourceMetaClient::resolve));
                     return vo;
@@ -244,7 +245,7 @@ public class MetricServiceImpl implements MetricService {
      * 绑定接口的返回值也实时回填数据源名称与 stale，避免前端刚绑定就看到空名称。
      */
     private MetricDataSourceVO toEnrichedVO(RqMetricDataSource link) {
-        MetricDataSourceVO vo = toVO(link);
+        MetricDataSourceVO vo = metricConverter.toVO(link);
         applyDataSourceMeta(vo, dataSourceMetaClient.resolve(link.getDataSourceId()));
         return vo;
     }
@@ -461,45 +462,5 @@ public class MetricServiceImpl implements MetricService {
             return null;
         }
         return value.trim();
-    }
-
-    private MetricVO toVO(RqMetric metric) {
-        MetricVO vo = new MetricVO();
-        fillVO(vo, metric);
-        return vo;
-    }
-
-    private void fillVO(MetricVO vo, RqMetric metric) {
-        vo.setId(metric.getId());
-        vo.setCode(metric.getCode());
-        vo.setName(metric.getName());
-        vo.setDefinition(metric.getDefinition());
-        vo.setUnit(metric.getUnit());
-        vo.setCalcMode(metric.getCalcMode());
-        vo.setFormulaRef(metric.getFormulaRef());
-        vo.setGranularity(metric.getGranularity());
-        vo.setDimensions(metric.getDimensions() == null ? List.of() : metric.getDimensions());
-        vo.setModuleId(metric.getModuleId());
-        vo.setOwnerId(metric.getOwnerId());
-        vo.setOwnerName(metric.getOwnerName());
-        vo.setStatus(metric.getStatus());
-        vo.setCreatedAt(metric.getCreatedAt());
-        vo.setUpdatedAt(metric.getUpdatedAt());
-    }
-
-    private MetricDataSourceVO toVO(RqMetricDataSource link) {
-        MetricDataSourceVO vo = new MetricDataSourceVO();
-        vo.setId(link.getId());
-        vo.setMetricId(link.getMetricId());
-        vo.setDataSourceId(link.getDataSourceId());
-        vo.setDataSourceCode(link.getDataSourceCode());
-        vo.setFieldMapping(link.getFieldMapping() == null ? Map.of() : link.getFieldMapping());
-        vo.setFieldMappings(link.getFieldMappings() == null ? List.of() : link.getFieldMappings());
-        vo.setEnv(link.getEnv());
-        vo.setPriority(link.getPriority());
-        vo.setStatus(link.getStatus());
-        vo.setCreatedAt(link.getCreatedAt());
-        vo.setUpdatedAt(link.getUpdatedAt());
-        return vo;
     }
 }

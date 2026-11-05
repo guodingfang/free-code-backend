@@ -5,6 +5,7 @@ import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.free.common.constant.ResultCode;
 import com.free.common.core.PageResult;
 import com.free.common.exception.BusinessException;
+import com.free.page.convert.DataSourceConverter;
 import com.free.page.mapper.PgDataSourceMapper;
 import com.free.page.mapper.PgModuleDataSourceMapper;
 import com.free.page.mapper.PgModuleMapper;
@@ -36,6 +37,7 @@ public class DataSourceServiceImpl implements DataSourceService {
     private final PgDataSourceMapper mapper;
     private final PgModuleDataSourceMapper relationMapper;
     private final PgModuleMapper moduleMapper;
+    private final DataSourceConverter dataSourceConverter;
 
     @Override
     public PageResult<DataSourceVO> list(Integer page, Integer pageSize, String keyword, Long moduleId, List<Long> moduleIds) {
@@ -56,7 +58,7 @@ public class DataSourceServiceImpl implements DataSourceService {
         Map<Long, List<Long>> moduleIdsByResource = loadModuleIdMap(
                 result.getRecords().stream().map(PgDataSource::getId).toList());
         List<DataSourceVO> voList = result.getRecords().stream()
-                .map(e -> toVO(e, moduleIdsByResource.getOrDefault(e.getId(), List.of())))
+                .map(e -> dataSourceConverter.toVO(e, moduleIdsByResource.getOrDefault(e.getId(), List.of())))
                 .collect(Collectors.toList());
         return PageResult.of(voList, result.getTotal());
     }
@@ -78,7 +80,7 @@ public class DataSourceServiceImpl implements DataSourceService {
 
         List<Long> moduleIds = normalizeModuleIds(dto.getModuleIds());
         insertRelations(entity.getId(), moduleIds);
-        return toVO(entity, moduleIds);
+        return dataSourceConverter.toVO(entity, moduleIds);
     }
 
     @Override
@@ -86,7 +88,7 @@ public class DataSourceServiceImpl implements DataSourceService {
         PgDataSource entity = mapper.selectById(id);
         if (entity == null) throw new BusinessException(ResultCode.NOT_FOUND, "数据源不存在");
         List<Long> moduleIds = loadModuleIdMap(List.of(id)).getOrDefault(id, List.of());
-        return toVO(entity, moduleIds);
+        return dataSourceConverter.toVO(entity, moduleIds);
     }
 
     @Override
@@ -127,7 +129,7 @@ public class DataSourceServiceImpl implements DataSourceService {
         } else {
             moduleIds = loadModuleIdMap(List.of(entity.getId())).getOrDefault(entity.getId(), List.of());
         }
-        return toVO(entity, moduleIds);
+        return dataSourceConverter.toVO(entity, moduleIds);
     }
 
     @Override
@@ -231,27 +233,5 @@ public class DataSourceServiceImpl implements DataSourceService {
             relation.setDataSourceId(resourceId);
             relationMapper.insert(relation);
         }
-    }
-
-    private DataSourceVO toVO(PgDataSource entity, List<Long> moduleIds) {
-        return DataSourceVO.builder()
-                .id(String.valueOf(entity.getId()))
-                .code(entity.getCode())
-                .name(entity.getName())
-                .moduleIds(moduleIds != null ? moduleIds : List.of())
-                .status(entity.getStatus())
-                .sourceType(entity.getSourceType())
-                .url(entity.getUrl())
-                .method(entity.getMethod())
-                .headers(entity.getHeaders())
-                .params(entity.getParams())
-                .body(entity.getBody())
-                .result(entity.getResult())
-                .mockData(entity.getMockData())
-                .interceptors(entity.getInterceptors())
-                .contract(entity.getContract())
-                .createdAt(entity.getCreatedAt())
-                .updatedAt(entity.getUpdatedAt())
-                .build();
     }
 }

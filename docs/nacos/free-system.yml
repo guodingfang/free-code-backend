@@ -4,7 +4,8 @@
 # 导入方式：Nacos 控制台 → 配置管理 → 配置列表 → 创建配置
 
 server:
-  port: 8081
+  # 容器里由 SERVER_PORT 覆盖（compose 全部用 8080），不要写死端口，否则健康检查会探错端口
+  port: ${SERVER_PORT:8081}
 
 spring:
   datasource:
@@ -35,6 +36,10 @@ jwt:
   expire-seconds: 900
   # refresh token 有效期（秒），默认 7 天
   refresh-expire-seconds: 604800
+
+internal:
+  # /internal/** 调用凭证；为空时内部接口拒绝所有请求。生产用 INTERNAL_TOKEN 注入。
+  token: ${INTERNAL_TOKEN:}
 
 logging:
   level:

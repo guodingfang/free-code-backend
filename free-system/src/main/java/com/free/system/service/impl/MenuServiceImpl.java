@@ -4,6 +4,7 @@ import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.free.common.constant.ResultCode;
 import com.free.common.exception.BusinessException;
 import com.free.system.aspect.AuditLog;
+import com.free.system.convert.MenuConverter;
 import com.free.system.mapper.SysMenuMapper;
 import com.free.system.mapper.SysRoleMenuMapper;
 import com.free.system.model.dto.MenuCreateDTO;
@@ -26,6 +27,7 @@ public class MenuServiceImpl implements MenuService {
 
     private final SysMenuMapper menuMapper;
     private final SysRoleMenuMapper roleMenuMapper;
+    private final MenuConverter menuConverter;
 
     @Override
     public List<MenuVO> list(Long roleId) {
@@ -39,7 +41,7 @@ public class MenuServiceImpl implements MenuService {
                 return List.of();
             }
             List<SysMenu> menus = menuMapper.selectBatchIds(menuIds);
-            List<MenuVO> voList = menus.stream().map(this::toVO).collect(Collectors.toList());
+            List<MenuVO> voList = menus.stream().map(menuConverter::toVO).collect(Collectors.toList());
             return buildTree(voList, 0L);
         }
         return tree();
@@ -51,7 +53,7 @@ public class MenuServiceImpl implements MenuService {
         if (menu == null) {
             throw new BusinessException(ResultCode.NOT_FOUND, "菜单不存在");
         }
-        return toVO(menu);
+        return menuConverter.toVO(menu);
     }
 
     @Override
@@ -61,7 +63,7 @@ public class MenuServiceImpl implements MenuService {
         );
 
         // 转为 VO
-        List<MenuVO> voList = allMenus.stream().map(this::toVO).collect(Collectors.toList());
+        List<MenuVO> voList = allMenus.stream().map(menuConverter::toVO).collect(Collectors.toList());
 
         // 构建树
         return buildTree(voList, 0L);
@@ -90,7 +92,7 @@ public class MenuServiceImpl implements MenuService {
         menu.setType(MenuType.normalize(dto.getType(), MenuType.MENU.getCode()));
         menuMapper.insert(menu);
 
-        return toVO(menu);
+        return menuConverter.toVO(menu);
     }
 
     @Override
@@ -112,7 +114,7 @@ public class MenuServiceImpl implements MenuService {
         if (dto.getType() != null) menu.setType(MenuType.normalize(dto.getType(), null));
         menuMapper.updateById(menu);
 
-        return toVO(menu);
+        return menuConverter.toVO(menu);
     }
 
     @Override
@@ -148,21 +150,5 @@ public class MenuServiceImpl implements MenuService {
             }
         }
         return tree;
-    }
-
-    private MenuVO toVO(SysMenu menu) {
-        return MenuVO.builder()
-                .id(String.valueOf(menu.getId()))
-                .parentId(String.valueOf(menu.getParentId()))
-                .code(menu.getCode())
-                .label(menu.getLabel())
-                .icon(menu.getIcon())
-                .path(menu.getPath())
-                .sort(menu.getSort())
-                .visible(menu.getVisible())
-                .type(menu.getType())
-                .createdAt(menu.getCreatedAt())
-                .updatedAt(menu.getUpdatedAt())
-                .build();
     }
 }

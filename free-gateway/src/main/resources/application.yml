@@ -1,18 +1,20 @@
 server:
   port: ${SERVER_PORT:8080}
 
+# 运维只暴露只读健康端点；不要 include env/heapdump/configprops 等可泄露配置的端点
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info
+  endpoint:
+    health:
+      show-details: never
+      probes:
+        enabled: true
+
 spring:
-  application:
-    name: free-gateway
-  cloud:
-    nacos:
-      discovery:
-        server-addr: ${NACOS_ADDR:127.0.0.1:8848}
-        namespace: ${NACOS_NAMESPACE:1406c240-110c-4b5a-834b-91e9d1f18450}
-      config:
-        server-addr: ${NACOS_ADDR:127.0.0.1:8848}
-        namespace: ${NACOS_NAMESPACE:1406c240-110c-4b5a-834b-91e9d1f18450}
-        file-extension: yml
+  # 服务名与 Nacos 地址在 bootstrap.yml（Nacos Config 只在 bootstrap 阶段读取）
   data:
     redis:
       host: ${REDIS_HOST:127.0.0.1}

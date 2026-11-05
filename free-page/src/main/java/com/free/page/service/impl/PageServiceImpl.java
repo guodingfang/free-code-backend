@@ -8,6 +8,7 @@ import com.free.common.core.PageResult;
 import com.free.common.exception.BusinessException;
 import com.free.page.client.KnowledgeIndexClient;
 import com.free.page.client.UserNameClient;
+import com.free.page.convert.PageConverter;
 import com.free.page.mapper.PgPageEnvMapper;
 import com.free.page.mapper.PgPageMapper;
 import com.free.page.mapper.PgPageVersionMapper;
@@ -71,6 +72,7 @@ public class PageServiceImpl implements PageService {
     private final MongoTemplate mongoTemplate;
     private final UserNameClient userNameClient;
     private final KnowledgeIndexClient knowledgeIndexClient;
+    private final PageConverter pageConverter;
 
     @Override
     public PageResult<PageMetaVO> list(Integer page, Integer pageSize, String keyword, String status,
@@ -101,7 +103,7 @@ public class PageServiceImpl implements PageService {
         Map<Long, List<PageEnvVO>> envsByPage = loadPageEnvs(result.getRecords());
         List<PageMetaVO> voList = result.getRecords().stream()
                 .map(pageEntity -> {
-                    PageMetaVO metaVO = toMetaVO(pageEntity);
+                    PageMetaVO metaVO = pageConverter.toMetaVO(pageEntity);
                     metaVO.setModuleName(moduleNames.get(pageEntity.getModuleId()));
                     metaVO.setEnvs(envsByPage.getOrDefault(pageEntity.getId(), List.of()));
                     Long authorId = pageEntity.getAuthorId();
@@ -141,7 +143,7 @@ public class PageServiceImpl implements PageService {
         schema.setUpdatedAt(LocalDateTime.now());
         schemaRepository.save(schema);
 
-        return toMetaVO(page);
+        return pageConverter.toMetaVO(page);
     }
 
     @Override
@@ -349,7 +351,7 @@ public class PageServiceImpl implements PageService {
         }
         pageMapper.updateById(page);
 
-        return toMetaVO(page);
+        return pageConverter.toMetaVO(page);
     }
 
     @Override
@@ -408,7 +410,7 @@ public class PageServiceImpl implements PageService {
             schedulePageIndex(id, page.getName(), page.getModuleId(), schema, newVersion);
         }
 
-        return toMetaVO(page);
+        return pageConverter.toMetaVO(page);
     }
 
     @Override
@@ -438,7 +440,7 @@ public class PageServiceImpl implements PageService {
             page.setStatus("offline");
             pageMapper.updateById(page);
         }
-        return toMetaVO(page);
+        return pageConverter.toMetaVO(page);
     }
 
     @Override
@@ -460,7 +462,7 @@ public class PageServiceImpl implements PageService {
         }
 
         PgPageEnv pointer = upsertEnvPointer(id, targetEnv, version, versionRecord.getSchemaRef(), operatorId, operator);
-        return toEnvVO(pointer);
+        return pageConverter.toEnvVO(pointer);
     }
 
     /**
@@ -512,17 +514,6 @@ public class PageServiceImpl implements PageService {
         return pointer;
     }
 
-    private PageEnvVO toEnvVO(PgPageEnv pointer) {
-        return PageEnvVO.builder()
-                .pageId(String.valueOf(pointer.getPageId()))
-                .env(pointer.getEnv())
-                .version(pointer.getVersion())
-                .operatorId(pointer.getOperatorId() != null ? String.valueOf(pointer.getOperatorId()) : null)
-                .operator(pointer.getOperator())
-                .deployedAt(pointer.getDeployedAt())
-                .build();
-    }
-
     @Override
     public PageMetaVO restore(Long id) {
         // selectById 会被 @TableLogic 追加 deleted = 0，永远查不到回收站里的页面，
@@ -533,7 +524,7 @@ public class PageServiceImpl implements PageService {
         }
         if (!Integer.valueOf(1).equals(page.getDeleted())) {
             // 不在回收站里，幂等返回
-            return toMetaVO(page);
+            return pageConverter.toMetaVO(page);
         }
         // updateById 同样带 deleted = 0 条件，对已删除行影响 0 行且不抛异常，
         // 因此用自定义 UPDATE 并校验影响行数
@@ -542,7 +533,7 @@ public class PageServiceImpl implements PageService {
             throw new BusinessException(ResultCode.NOT_FOUND, "页面不存在或已被恢复");
         }
         page.setDeleted(0);
-        return toMetaVO(page);
+        return pageConverter.toMetaVO(page);
     }
 
     @Override
@@ -618,7 +609,7 @@ public class PageServiceImpl implements PageService {
             schemaRepository.save(newSchema);
         }
 
-        return toMetaVO(newPage);
+        return pageConverter.toMetaVO(newPage);
     }
 
     @Override
@@ -669,7 +660,7 @@ public class PageServiceImpl implements PageService {
         }
         page.setModuleId(moduleId);
         pageMapper.updateById(page);
-        return toMetaVO(page);
+        return pageConverter.toMetaVO(page);
     }
 
     @Override
@@ -687,17 +678,11 @@ public class PageServiceImpl implements PageService {
                 .collect(Collectors.groupingBy(PgPageEnv::getVersion,
                         Collectors.mapping(PgPageEnv::getEnv, Collectors.toList())));
 
-        return versions.stream().map(v -> PageVersionVO.builder()
-                .id(String.valueOf(v.getId()))
-                .pageId(String.valueOf(v.getPageId()))
-                .version(v.getVersion())
-                .operatorId(v.getOperatorId() != null ? String.valueOf(v.getOperatorId()) : null)
-                .operator(v.getOperator())
-                .remark(v.getRemark())
-                .createdAt(v.getCreatedAt())
-                .envs(orderEnvs(envsByVersion.get(v.getVersion())))
-                .build()
-        ).collect(Collectors.toList());
+        return versions.stream().map(v -> {
+            PageVersionVO vo = pageConverter.toVersionVO(v);
+            vo.setEnvs(orderEnvs(envsByVersion.get(v.getVersion())));
+            return vo;
+        }).collect(Collectors.toList());
     }
 
     /**
@@ -718,23 +703,6 @@ public class PageServiceImpl implements PageService {
             ordered.add(ENV_PROD);
         }
         return ordered;
-    }
-
-    private PageMetaVO toMetaVO(PgPage page) {
-        return PageMetaVO.builder()
-                .id(String.valueOf(page.getId()))
-                .name(page.getName())
-                .description(page.getDescription())
-                .status(page.getStatus())
-                .version(page.getVersion())
-                .authorId(page.getAuthorId() != null ? String.valueOf(page.getAuthorId()) : null)
-                .author(page.getAuthor())
-                .previewImg(page.getPreviewImg())
-                .moduleId(page.getModuleId() != null ? String.valueOf(page.getModuleId()) : null)
-                .deleted(page.getDeleted())
-                .createdAt(page.getCreatedAt())
-                .updatedAt(page.getUpdatedAt())
-                .build();
     }
 
     /**
@@ -784,7 +752,7 @@ public class PageServiceImpl implements PageService {
         pointers.sort(Comparator.comparingInt(pointer -> envRank(pointer.getEnv())));
         return pointers.stream().collect(Collectors.groupingBy(
                 PgPageEnv::getPageId,
-                Collectors.mapping(this::toEnvVO, Collectors.toList())));
+                Collectors.mapping(pageConverter::toEnvVO, Collectors.toList())));
     }
 
     private int envRank(String env) {

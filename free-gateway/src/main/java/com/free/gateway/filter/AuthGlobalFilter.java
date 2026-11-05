@@ -44,6 +44,8 @@ public class AuthGlobalFilter implements GlobalFilter, Ordered {
 
     /** 白名单路径 */
     private static final List<String> WHITE_LIST = List.of(
+            // 健康检查（容器健康探针，匿名）
+            "/health",
             "/api/auth/login",
             "/api/auth/refresh",
             "/api/auth/logout",

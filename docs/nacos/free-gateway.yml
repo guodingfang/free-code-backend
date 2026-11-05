@@ -3,7 +3,7 @@
 # Group: DEFAULT_GROUP
 
 server:
-  port: 8080
+  port: ${SERVER_PORT:8080}
 
 spring:
   data:

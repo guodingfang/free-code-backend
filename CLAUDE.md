@@ -81,10 +81,18 @@ docker compose up -d --build
 
 ### 健康检查与配置
 
-- 每个服务都暴露 `GET /health`（`free-common` 的 `HealthController` 自动继承），compose 用它判就绪。
+- 每个服务都暴露 `GET /health`（`free-common` 的 `HealthController` 自动继承；网关是 WebFlux，
+  自带 `free-gateway/.../controller/HealthController` 并加入白名单），compose 用它判存活。
+  另接入了 Actuator，只暴露 `/actuator/health`、`/actuator/info`（`show-details: never`），
+  **不要 include `env`/`heapdump`/`configprops`**。
 - 配置走 Nacos，命名空间默认 `1406c240-110c-4b5a-834b-91e9d1f18450`（环境变量 `NACOS_NAMESPACE` 切换）。
   配置文件在 `docs/nacos/`，需手动导入 Nacos 控制台。`docs/openapi/` 放导出的聚合 OpenAPI 文档。
-- 日志：`logback-spring.xml` 按 `springProfile` 区分 —— `default,dev` 彩色控制台，`prod,docker` JSON。
+  ⚠️ **服务名与 nacos 地址必须写在 `bootstrap.yml`**：五个服务都依赖 `spring-cloud-starter-bootstrap`，
+  Nacos Config 在 bootstrap 阶段拉取，只读 `bootstrap.yml` —— 写在 `application.yml` 里远端配置永远拉不到。
+  `docs/nacos/*.yml` 里的 `server.port` 用 `${SERVER_PORT:808x}`，不要写死（compose 全部起在 8080）。
+- 日志：`logback-spring.xml` 按 `springProfile` 区分 —— `default,dev` 彩色控制台，`prod,docker` 结构化 JSON
+  （`LogstashEncoder`，`service` 字段取 `spring.application.name`）。compose 通过
+  `SPRING_PROFILES_ACTIVE=docker` 启用 JSON；不要手写 `{"msg":"%msg"}` 之类的 pattern（不转义会产出非法 JSON）。
 
 ## 模块架构
 
@@ -179,8 +187,14 @@ com.free.page
   **token 真实有效期的唯一来源是 free-system 的 `jwt.expire-seconds`**（默认 15 分钟）；
   网关不配置有效期 —— 它只验签，`JWTVerifier` 会自动校验 `exp`。签发方是 `JwtService`，
   网关侧同名的 `JwtUtil` 只做验签与解析。
-  refresh 走「旋转 + 复用检测」（`auth:refresh:family:revoked:{familyId}`）与用户级登出广播
-  （`auth:session:epoch:{userId}`），细节见 `AuthServiceImpl` 与设计文档 §5。
+  refresh 走「原子旋转 + 复用检测」：旧 refresh token 由 Lua 脚本「校验归属 + 删除」一次性消费
+  （并发刷新只有一个成功，另一个按复用处理并提升 epoch）；用户级广播用 `auth:session:epoch:{userId}`
+  （`SessionService`，存「最近一次全量作废时间」）。Redis 里 refresh token 记 `userId:jti:issuedAt`，
+  **签发时间早于 epoch 即失效**；因此登出、改密、重置密码、停用、删除、改角色只需提升 epoch
+  （并清 `sys:perm:{userId}`），登录不需要清除标记 —— 新 token 天然更晚，旧 token 永久失效。
+  ⚠️ 登出只信任 `jwtService.verify(...)` 通过的 access token（`decodeToken` 不验签，绝不能用于请求头），
+  且只有识别出用户后才提升 epoch，避免伪造 token 把任意用户踢下线。
+  已知限制：网关只查 jti 黑名单、不查 epoch，已签发 access token 在自然过期前（≤15 分钟）仍可用。
 - ⚠️ `jwt` 配置**在 `src/main/resources/application.yml` 和 `docs/nacos/*.yml` 各有一份**，
   且 Nacos 会覆盖本地。两份都要改，否则本地对、线上错。
 
@@ -255,6 +269,10 @@ com.free.page
   sensitivity/status/chunkTypes/docType/tags/ownerId` 过滤；以 **`page/pageSize`** 分页（默认 12，
   上限 50），`topK` 仅作兼容别名。默认排除 `confidential`；响应 `{list,total,fallback,citations}`，
   `fallback = (total == 0)`，命中词在 `highlights`（纯文本，非 HTML）。`mode=hybrid` 等返回 1001。
+  ⚠️ 过滤字段来源（`RqChunkMapper.xml` 的 `searchConditions`）：`moduleId/sensitivity/tags/status/docType/ownerId`
+  取 **`rq_document` 主档**（`rq_chunk` 上的同名列只是导入时的快照，改文档不会同步）；`pageId` 走
+  `rq_doc_page_link` 的 `EXISTS` 子查询（`rq_chunk.page_ids` 从不写入，直接用会恒空）；只有
+  `metricCodes/chunkType` 用 `c.*`（逐切块派生）。
 - 关联：三类关联统一用业务键 upsert；`relationType` 同时接受前端契约的 `linkType` 别名。
   `links/list` 按 `sourceType=document|page|metric|dataSource` 返回双向关联，带
   `sourceName/targetName/stale/staleReason`（`missing`=目标确认不存在，`unreachable`=free-page
@@ -280,6 +298,10 @@ com.free.page
   查单条。`embed/plan/generate/repair` 与 `queued/waiting_confirm` 为 P1 预留。
 - 内部接口：`/internal/**` **不经网关**，由 `InternalTokenInterceptor` 校验 `X-Internal-Token`，
   与 `knowledge.internal.token`（`KNOWLEDGE_INTERNAL_TOKEN`）恒定时间比较；**未配置时拒绝所有请求**。
+- free-system 的 `POST /internal/users/names`（free-page 解析用户名用）同样由本服务的
+  `InternalTokenInterceptor` 保护，凭证是 **`internal.token`（`INTERNAL_TOKEN`）**，未配置时拒绝。
+  调用方 free-page 的 `UserNameClient` 用同一个 `internal.token` 发头；未配置或调用失败只降级为
+  名称快照，不影响列表。注意它与 `knowledge.internal.token` 是两个独立配置，别混用。
   free-page 侧同名配置在 `application.yml` 与 `docs/nacos/free-page.yml`，两处都要改。
 - ⚠️ `knowledge.*` 配置在 `free-knowledge/src/main/resources/application.yml` 与
   `docs/nacos/free-knowledge.yml` 各有一份，Nacos 覆盖本地，两处都要改。
@@ -365,6 +387,16 @@ com.free.page
   **不要注册 `Long.TYPE`** —— 那会把 `PageResult.total`、`LoginVO.expiresIn` 这类本应是数值的字段
   变成 JSON 字符串，前端算术运算会算错。
 - 自动填充 `createdAt` / `updatedAt`，见各服务 `MybatisPlusConfig` 的 `MetaObjectHandler`。
+- **Entity → VO 用 MapStruct**：Converter 放 `com.free.<svc>.convert`，一个聚合一个接口，
+  `@Mapper(componentModel = "spring", unmappedTargetPolicy = ReportingPolicy.ERROR,
+  unmappedSourcePolicy = ReportingPolicy.IGNORE)`。
+  - Converter **只做字段投影**：不查库、不调跨服务、不拼树。需要 service 回填的字段
+    （`moduleIds`/`roleIds`/`moduleName`/`envs`/`schema`/`stale` 等）必须显式
+    `@Mapping(target = "xxx", ignore = true)`，由 service 在拿到 VO 后 set。
+  - `ERROR` policy 让新增 VO 字段在编译期暴露；空集合 / 计数默认值用 `defaultExpression`
+    保持 `[]` / `0` 契约，不要依赖手写三元表达式。
+  - `Long → String` 由 MapStruct 自动转换（null 保持 null），**不要**注册全局格式器。
+  - DTO → Entity（create/update 的「只覆盖非空字段」语义）**不要**交给 MapStruct，仍手写。
 
 ## Redis Key（设计文档 §3.4）
 

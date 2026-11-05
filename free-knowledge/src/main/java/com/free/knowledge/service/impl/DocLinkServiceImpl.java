@@ -6,6 +6,7 @@ import com.free.common.exception.BusinessException;
 import com.free.knowledge.client.DataSourceMetaClient;
 import com.free.knowledge.client.MetaResolution;
 import com.free.knowledge.client.PageMetaClient;
+import com.free.knowledge.convert.LinkConverter;
 import com.free.knowledge.mapper.RqChunkMapper;
 import com.free.knowledge.mapper.RqDocMetricLinkMapper;
 import com.free.knowledge.mapper.RqDocPageLinkMapper;
@@ -67,6 +68,7 @@ public class DocLinkServiceImpl implements DocLinkService {
     private final RqChunkMapper chunkMapper;
     private final PageMetaClient pageMetaClient;
     private final DataSourceMetaClient dataSourceMetaClient;
+    private final LinkConverter linkConverter;
 
     @Override
     @Transactional
@@ -688,37 +690,21 @@ public class DocLinkServiceImpl implements DocLinkService {
     }
 
     private DocPageLinkVO toVO(RqDocPageLink link, PageName page) {
-        DocPageLinkVO vo = new DocPageLinkVO();
-        vo.setId(link.getId());
-        vo.setDocumentId(link.getDocumentId());
-        vo.setDocVersion(link.getDocVersion());
-        vo.setPageId(link.getPageId());
-        vo.setPageVersion(link.getPageVersion());
-        vo.setRelationType(link.getRelationType());
-        vo.setConfidence(link.getConfidence());
-        vo.setSource(link.getSource());
+        DocPageLinkVO vo = linkConverter.toPageLinkVO(link);
         if (page != null) {
             vo.setPageName(page.name());
             vo.setStale(page.stale());
             vo.setStaleReason(page.staleReason());
         }
-        vo.setCreatedAt(link.getCreatedAt());
         return vo;
     }
 
     private DocMetricLinkVO toVO(RqDocMetricLink link, RqMetric metric) {
-        DocMetricLinkVO vo = new DocMetricLinkVO();
-        vo.setId(link.getId());
-        vo.setDocumentId(link.getDocumentId());
-        vo.setDocVersion(link.getDocVersion());
-        vo.setMetricId(link.getMetricId());
+        DocMetricLinkVO vo = linkConverter.toMetricLinkVO(link);
         if (metric != null) {
             vo.setMetricCode(metric.getCode());
             vo.setMetricName(metric.getName());
         }
-        vo.setRelationType(link.getRelationType());
-        vo.setEvidenceChunkId(link.getEvidenceChunkId());
-        vo.setCreatedAt(link.getCreatedAt());
         return vo;
     }
 }

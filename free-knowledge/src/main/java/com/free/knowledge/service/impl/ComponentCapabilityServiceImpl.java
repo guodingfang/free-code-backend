@@ -7,6 +7,7 @@ import com.free.common.constant.ResultCode;
 import com.free.common.core.PageResult;
 import com.free.common.exception.BusinessException;
 import com.free.knowledge.client.ComponentSourceClient;
+import com.free.knowledge.convert.ComponentCapabilityConverter;
 import com.free.knowledge.mapper.RqComponentCapabilityMapper;
 import com.free.knowledge.model.dto.ComponentCapabilityListDTO;
 import com.free.knowledge.model.entity.ComponentContract;
@@ -39,6 +40,7 @@ public class ComponentCapabilityServiceImpl implements ComponentCapabilityServic
     private final RqComponentCapabilityMapper mapper;
     private final ComponentSourceClient componentSourceClient;
     private final ComponentContractDeriver contractDeriver;
+    private final ComponentCapabilityConverter componentCapabilityConverter;
 
     @Override
     public PageResult<ComponentCapabilityVO> list(ComponentCapabilityListDTO dto) {
@@ -63,7 +65,7 @@ public class ComponentCapabilityServiceImpl implements ComponentCapabilityServic
         Page<RqComponentCapability> result = mapper.selectPage(new Page<>(pageNo, pageSize), wrapper);
         // 列表不回契约明细，避免整页响应被 propsSchema 撑大；需要契约请调 detail
         return PageResult.of(result.getRecords().stream()
-                .map(item -> toVO(item, false))
+                .map(componentCapabilityConverter::toSummaryVO)
                 .toList(), result.getTotal());
     }
 
@@ -78,7 +80,7 @@ public class ComponentCapabilityServiceImpl implements ComponentCapabilityServic
         if (capability == null) {
             throw new BusinessException(ResultCode.NOT_FOUND, "组件能力不存在: " + type);
         }
-        return toVO(capability, true);
+        return componentCapabilityConverter.toVO(capability);
     }
 
     @Override
@@ -211,32 +213,5 @@ public class ComponentCapabilityServiceImpl implements ComponentCapabilityServic
             return null;
         }
         return value.length() <= max ? value : value.substring(0, max);
-    }
-
-    private ComponentCapabilityVO toVO(RqComponentCapability entity, boolean withContract) {
-        ComponentCapabilityVO vo = new ComponentCapabilityVO();
-        vo.setId(entity.getId());
-        vo.setType(entity.getType());
-        vo.setName(entity.getName());
-        vo.setGroupName(entity.getGroupName());
-        vo.setSource(entity.getSource());
-        vo.setSemanticDesc(entity.getSemanticDesc());
-        vo.setUseWhen(entity.getUseWhen());
-        // 契约仍按 props/events/slots/binding 四个具名字段返回，存储上是同一个 contract
-        ComponentContract contract = entity.getContract();
-        if (withContract && contract != null) {
-            vo.setPropsSchema(contract.getProps());
-            vo.setEventsSchema(contract.getEvents());
-            vo.setSlotsSchema(contract.getSlots());
-            vo.setBindingSchema(contract.getBinding());
-            vo.setStyleDefaults(contract.getStyleDefaults());
-            vo.setExamples(contract.getExamples());
-        }
-        vo.setChildTypes(entity.getChildTypes() == null ? List.of() : entity.getChildTypes());
-        vo.setSchemaVersion(entity.getSchemaVersion());
-        vo.setSchemaSource(entity.getSchemaSource());
-        vo.setConfidence(entity.getConfidence());
-        vo.setSyncedAt(entity.getSyncedAt());
-        return vo;
     }
 }

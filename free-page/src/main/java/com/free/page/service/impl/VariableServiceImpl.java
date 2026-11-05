@@ -5,6 +5,7 @@ import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.free.common.constant.ResultCode;
 import com.free.common.core.PageResult;
 import com.free.common.exception.BusinessException;
+import com.free.page.convert.VariableConverter;
 import com.free.page.mapper.PgModuleMapper;
 import com.free.page.mapper.PgModuleVariableMapper;
 import com.free.page.mapper.PgVariableMapper;
@@ -36,6 +37,7 @@ public class VariableServiceImpl implements VariableService {
     private final PgVariableMapper mapper;
     private final PgModuleVariableMapper relationMapper;
     private final PgModuleMapper moduleMapper;
+    private final VariableConverter variableConverter;
 
     @Override
     public PageResult<VariableVO> list(Integer page, Integer pageSize, String keyword, Long moduleId, List<Long> moduleIds) {
@@ -56,7 +58,7 @@ public class VariableServiceImpl implements VariableService {
         Map<Long, List<Long>> moduleIdsByResource = loadModuleIdMap(
                 result.getRecords().stream().map(PgVariable::getId).toList());
         List<VariableVO> voList = result.getRecords().stream()
-                .map(e -> toVO(e, moduleIdsByResource.getOrDefault(e.getId(), List.of())))
+                .map(e -> variableConverter.toVO(e, moduleIdsByResource.getOrDefault(e.getId(), List.of())))
                 .collect(Collectors.toList());
         return PageResult.of(voList, result.getTotal());
     }
@@ -78,7 +80,7 @@ public class VariableServiceImpl implements VariableService {
 
         List<Long> moduleIds = normalizeModuleIds(dto.getModuleIds());
         insertRelations(entity.getId(), moduleIds);
-        return toVO(entity, moduleIds);
+        return variableConverter.toVO(entity, moduleIds);
     }
 
     @Override
@@ -86,7 +88,7 @@ public class VariableServiceImpl implements VariableService {
         PgVariable entity = mapper.selectById(id);
         if (entity == null) throw new BusinessException(ResultCode.NOT_FOUND, "变量不存在");
         List<Long> moduleIds = loadModuleIdMap(List.of(id)).getOrDefault(id, List.of());
-        return toVO(entity, moduleIds);
+        return variableConverter.toVO(entity, moduleIds);
     }
 
     @Override
@@ -120,7 +122,7 @@ public class VariableServiceImpl implements VariableService {
         } else {
             moduleIds = loadModuleIdMap(List.of(entity.getId())).getOrDefault(entity.getId(), List.of());
         }
-        return toVO(entity, moduleIds);
+        return variableConverter.toVO(entity, moduleIds);
     }
 
     @Override
@@ -224,20 +226,5 @@ public class VariableServiceImpl implements VariableService {
             relation.setVariableId(resourceId);
             relationMapper.insert(relation);
         }
-    }
-
-    private VariableVO toVO(PgVariable entity, List<Long> moduleIds) {
-        return VariableVO.builder()
-                .id(String.valueOf(entity.getId()))
-                .code(entity.getCode())
-                .name(entity.getName())
-                .moduleIds(moduleIds != null ? moduleIds : List.of())
-                .valueType(entity.getValueType())
-                .value(entity.getValue())
-                .description(entity.getDescription())
-                .status(entity.getStatus())
-                .createdAt(entity.getCreatedAt())
-                .updatedAt(entity.getUpdatedAt())
-                .build();
     }
 }

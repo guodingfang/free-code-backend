@@ -6,6 +6,12 @@
     <!--
       关键词检索条件。search 与 countSearch 必须共用，避免分页结果与 total 口径不一致。
       metricCodes 由 Service 转成带引号的 JSON 字符串（如 "M001"）。
+
+      过滤字段的选择：
+      - module_id / sensitivity / tags 以 rq_document（主档）为准。rq_chunk 上同名列是导入时的快照，
+        文档后续改归属/密级/标签不会同步到切块，用切块列会让检索按旧值过滤（密级降不下来也抬不上去）。
+      - pageId 走 rq_doc_page_link（关联表），rq_chunk.page_ids 目前从不写入，直接用会恒空。
+      - metric_codes / chunk_type 是逐切块派生字段，仍用 c.*。
     -->
     <sql id="searchConditions">
         FROM rq_chunk c
@@ -15,10 +21,15 @@
           AND c.version = d.current_version
           AND MATCH(c.heading_path, c.text) AGAINST (#{query} IN NATURAL LANGUAGE MODE) &gt; 0
         <if test="moduleId != null">
-            AND c.module_id = #{moduleId}
+            AND d.module_id = #{moduleId}
         </if>
         <if test="pageId != null">
-            AND JSON_CONTAINS(c.page_ids, CAST(#{pageId} AS CHAR))
+            AND EXISTS (
+                SELECT 1 FROM rq_doc_page_link l
+                WHERE l.document_id = d.id
+                  AND l.page_id = #{pageId}
+                  AND l.deleted = 0
+            )
         </if>
         <if test="metricCodes != null and metricCodes.size() > 0">
             AND (
@@ -28,7 +39,7 @@
             )
         </if>
         <if test="sensitivities != null and sensitivities.size() > 0">
-            AND c.sensitivity IN
+            AND d.sensitivity IN
             <foreach collection="sensitivities" item="sensitivity" open="(" separator="," close=")">
                 #{sensitivity}
             </foreach>
@@ -51,7 +62,7 @@
         <if test="tags != null and tags.size() > 0">
             AND (
             <foreach collection="tags" item="tag" separator=" OR ">
-                JSON_CONTAINS(c.tags, JSON_QUOTE(#{tag}))
+                JSON_CONTAINS(d.tags, JSON_QUOTE(#{tag}))
             </foreach>
             )
         </if>

@@ -7,6 +7,7 @@ import com.free.common.constant.ResultCode;
 import com.free.common.core.PageResult;
 import com.free.common.exception.BusinessException;
 import com.free.knowledge.config.KnowledgeProperties;
+import com.free.knowledge.convert.DocumentConverter;
 import com.free.knowledge.mapper.RqChunkMapper;
 import com.free.knowledge.mapper.RqDocumentMapper;
 import com.free.knowledge.mapper.RqDocumentVersionMapper;
@@ -55,7 +56,6 @@ import java.util.Set;
 public class DocumentServiceImpl implements DocumentService {
 
     private static final int CHUNK_PREVIEW_LIMIT = 200;
-    private static final int CHUNK_PREVIEW_CHARS = 500;
     private static final int MAX_TAGS = 20;
     private static final int MAX_TAG_LENGTH = 50;
     private static final int MAX_TITLE_LENGTH = 255;
@@ -70,6 +70,7 @@ public class DocumentServiceImpl implements DocumentService {
     private final KnowledgeProperties properties;
     private final JobService jobService;
     private final DocLinkService docLinkService;
+    private final DocumentConverter documentConverter;
 
     @Override
     public PageResult<DocumentVO> list(DocumentListDTO dto) {
@@ -98,7 +99,7 @@ public class DocumentServiceImpl implements DocumentService {
         Page<RqDocument> result = documentMapper.selectPage(new Page<>(pageNo, pageSize), wrapper);
         Map<Long, RqDocumentVersion> currentVersions = loadCurrentVersions(result.getRecords());
         List<DocumentVO> list = result.getRecords().stream()
-                .map(document -> toDocumentVO(document, currentVersions.get(document.getId())))
+                .map(document -> documentConverter.toVO(document, currentVersions.get(document.getId())))
                 .toList();
         return PageResult.of(list, result.getTotal());
     }
@@ -147,7 +148,7 @@ public class DocumentServiceImpl implements DocumentService {
             RqDocumentVersion existing = findVersionByHash(document.getId(), contentHash);
             if (existing != null) {
                 // 相同内容重复导入：直接返回已有版本，不重复切块
-                return toImportResult(document, existing);
+                return documentConverter.toImportResult(document, existing);
             }
             document.setTitle(title);
             if (dto.getModuleId() != null) {
@@ -206,7 +207,7 @@ public class DocumentServiceImpl implements DocumentService {
 
             jobService.succeed(jobId, KnowledgeConstants.INGEST_CHUNKED,
                     System.currentTimeMillis() - start);
-            return toImportResult(document, documentVersion);
+            return documentConverter.toImportResult(document, documentVersion);
         } catch (RuntimeException e) {
             jobService.fail(jobId, "INGEST_FAILED", errorMessage(e),
                     System.currentTimeMillis() - start);
@@ -226,9 +227,8 @@ public class DocumentServiceImpl implements DocumentService {
                 .findFirst()
                 .orElse(null);
 
-        DocumentDetailVO vo = new DocumentDetailVO();
-        fillDocumentDetail(vo, document, current);
-        vo.setVersions(versions.stream().map(this::toVersionVO).toList());
+        DocumentDetailVO vo = documentConverter.toDetailVO(document, current);
+        vo.setVersions(versions.stream().map(documentConverter::toVersionVO).toList());
 
         List<RqChunk> chunks = current == null ? List.of() : chunkMapper.selectList(
                 new LambdaQueryWrapper<RqChunk>()
@@ -236,7 +236,7 @@ public class DocumentServiceImpl implements DocumentService {
                         .eq(RqChunk::getVersion, current.getVersion())
                         .orderByAsc(RqChunk::getChunkNo)
                         .last("LIMIT " + CHUNK_PREVIEW_LIMIT));
-        vo.setChunks(chunks.stream().map(chunk -> toChunkVO(chunk, true)).toList());
+        vo.setChunks(chunks.stream().map(chunk -> documentConverter.toChunkVO(chunk, true)).toList());
         vo.setPageLinks(docLinkService.listPageLinksByDocument(id));
         vo.setMetricLinks(docLinkService.listMetricLinksByDocument(id));
         return vo;
@@ -259,7 +259,7 @@ public class DocumentServiceImpl implements DocumentService {
                         .eq(RqChunk::getVersion, version)
                         .orderByAsc(RqChunk::getChunkNo));
         return PageResult.of(
-                result.getRecords().stream().map(chunk -> toChunkVO(chunk, false)).toList(),
+                result.getRecords().stream().map(chunk -> documentConverter.toChunkVO(chunk, false)).toList(),
                 result.getTotal());
     }
 
@@ -272,7 +272,7 @@ public class DocumentServiceImpl implements DocumentService {
                 new LambdaQueryWrapper<RqDocumentVersion>()
                         .eq(RqDocumentVersion::getDocumentId, dto.getDocumentId())
                         .orderByDesc(RqDocumentVersion::getVersion));
-        return PageResult.of(result.getRecords().stream().map(this::toVersionVO).toList(),
+        return PageResult.of(result.getRecords().stream().map(documentConverter::toVersionVO).toList(),
                 result.getTotal());
     }
 
@@ -309,7 +309,7 @@ public class DocumentServiceImpl implements DocumentService {
                     null, "status"));
         }
         documentMapper.updateById(document);
-        return toDocumentVO(document, findVersion(document.getId(), document.getCurrentVersion()));
+        return documentConverter.toVO(document, findVersion(document.getId(), document.getCurrentVersion()));
     }
 
     @Override
@@ -478,106 +478,6 @@ public class DocumentServiceImpl implements DocumentService {
                     .ifPresent(v -> result.put(document.getId(), v));
         }
         return result;
-    }
-
-    private DocumentVO toDocumentVO(RqDocument document, RqDocumentVersion currentVersion) {
-        DocumentVO vo = new DocumentVO();
-        fillDocumentVO(vo, document, currentVersion);
-        return vo;
-    }
-
-    private void fillDocumentVO(DocumentVO vo, RqDocument document, RqDocumentVersion currentVersion) {
-        vo.setId(document.getId());
-        vo.setCode(document.getCode());
-        vo.setTitle(document.getTitle());
-        vo.setDocType(document.getDocType());
-        vo.setSourceType(document.getSourceType());
-        vo.setModuleId(document.getModuleId());
-        vo.setStatus(document.getStatus());
-        vo.setSensitivity(document.getSensitivity());
-        vo.setOwnerId(document.getOwnerId());
-        vo.setOwnerName(document.getOwnerName());
-        vo.setTags(document.getTags() == null ? List.of() : document.getTags());
-        vo.setCurrentVersion(safeInt(document.getCurrentVersion()));
-        vo.setChunkCount(currentVersion == null ? 0 : safeInt(currentVersion.getChunkCount()));
-        vo.setCharCount(currentVersion == null ? 0 : safeInt(currentVersion.getCharCount()));
-        vo.setIngestStatus(currentVersion == null ? null : currentVersion.getIngestStatus());
-        vo.setErrorMessage(currentVersion == null ? null : currentVersion.getErrorMessage());
-        vo.setCreatedAt(document.getCreatedAt());
-        vo.setUpdatedAt(document.getUpdatedAt());
-    }
-
-    private void fillDocumentDetail(DocumentDetailVO vo, RqDocument document,
-                                    RqDocumentVersion currentVersion) {
-        vo.setId(document.getId());
-        vo.setCode(document.getCode());
-        vo.setTitle(document.getTitle());
-        vo.setDocType(document.getDocType());
-        vo.setSourceType(document.getSourceType());
-        vo.setModuleId(document.getModuleId());
-        vo.setStatus(document.getStatus());
-        vo.setSensitivity(document.getSensitivity());
-        vo.setOwnerId(document.getOwnerId());
-        vo.setOwnerName(document.getOwnerName());
-        vo.setTags(document.getTags() == null ? List.of() : document.getTags());
-        vo.setCurrentVersion(currentVersion == null ? null : toVersionVO(currentVersion));
-        vo.setCreatedAt(document.getCreatedAt());
-        vo.setUpdatedAt(document.getUpdatedAt());
-    }
-
-    private DocumentVersionVO toVersionVO(RqDocumentVersion version) {
-        DocumentVersionVO vo = new DocumentVersionVO();
-        vo.setId(version.getId());
-        vo.setDocumentId(version.getDocumentId());
-        vo.setVersion(version.getVersion());
-        vo.setContentHash(version.getContentHash());
-        vo.setCharCount(version.getCharCount());
-        vo.setHeadingCount(version.getHeadingCount());
-        vo.setChunkCount(version.getChunkCount());
-        vo.setParserVersion(version.getParserVersion());
-        vo.setChunkerVersion(version.getChunkerVersion());
-        vo.setIngestStatus(version.getIngestStatus());
-        vo.setErrorMessage(version.getErrorMessage());
-        vo.setOperatorId(version.getOperatorId());
-        vo.setOperator(version.getOperator());
-        vo.setCreatedAt(version.getCreatedAt());
-        vo.setUpdatedAt(version.getUpdatedAt());
-        return vo;
-    }
-
-    private ChunkVO toChunkVO(RqChunk chunk, boolean preview) {
-        ChunkVO vo = new ChunkVO();
-        vo.setId(chunk.getId());
-        vo.setChunkNo(chunk.getChunkNo());
-        vo.setChunkType(chunk.getChunkType());
-        vo.setHeadingPath(chunk.getHeadingPath());
-        String text = chunk.getText() == null ? "" : chunk.getText();
-        boolean truncated = preview && text.length() > CHUNK_PREVIEW_CHARS;
-        vo.setText(truncated ? text.substring(0, CHUNK_PREVIEW_CHARS) + "…" : text);
-        vo.setTextLen(chunk.getTextLen());
-        vo.setTruncated(truncated);
-        vo.setMetricCodes(chunk.getMetricCodes() == null ? List.of() : chunk.getMetricCodes());
-        vo.setEmbeddingStatus(toExternalEmbeddingStatus(chunk.getEmbeddingStatus()));
-        return vo;
-    }
-
-    private String toExternalEmbeddingStatus(String status) {
-        return KnowledgeConstants.EMBEDDING_NONE.equals(status)
-                ? KnowledgeConstants.EMBEDDING_SKIPPED
-                : status;
-    }
-
-    private ImportResultVO toImportResult(RqDocument document, RqDocumentVersion version) {
-        ImportResultVO vo = new ImportResultVO();
-        vo.setDocumentId(version.getDocumentId());
-        vo.setCode(document.getCode());
-        vo.setVersion(version.getVersion());
-        vo.setCharCount(version.getCharCount());
-        vo.setHeadingCount(version.getHeadingCount());
-        vo.setChunkCount(version.getChunkCount());
-        vo.setIngestStatus(version.getIngestStatus());
-        vo.setErrorMessage(version.getErrorMessage());
-        return vo;
     }
 
     private String normalizeEnum(String value, Set<String> allowed, String defaultValue, String field) {

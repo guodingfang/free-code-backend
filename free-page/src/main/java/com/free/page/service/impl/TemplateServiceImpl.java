@@ -6,6 +6,7 @@ import com.free.common.constant.ResultCode;
 import com.free.common.core.PageResult;
 import com.free.common.exception.BusinessException;
 import com.free.page.client.UserNameClient;
+import com.free.page.convert.TemplateConverter;
 import com.free.page.mapper.PgPageMapper;
 import com.free.page.mapper.PgTemplateMapper;
 import com.free.page.model.document.TemplateSchemaDoc;
@@ -38,6 +39,7 @@ public class TemplateServiceImpl implements TemplateService {
     private final PgPageMapper pageMapper;
     private final PageService pageService;
     private final UserNameClient userNameClient;
+    private final TemplateConverter templateConverter;
 
     @Override
     public PageResult<TemplateVO> list(Integer page, Integer pageSize, String keyword) {
@@ -170,22 +172,12 @@ public class TemplateServiceImpl implements TemplateService {
     }
 
     private TemplateVO toVO(PgTemplate template) {
-        Map<String, Object> schema = null;
+        TemplateVO vo = templateConverter.toVO(template);
         if (template.getSchemaRef() != null) {
-            schema = templateSchemaRepository.findById(template.getSchemaRef())
+            vo.setSchema(templateSchemaRepository.findById(template.getSchemaRef())
                     .map(TemplateSchemaDoc::getSchema)
-                    .orElse(null);
+                    .orElse(null));
         }
-        return TemplateVO.builder()
-                .id(String.valueOf(template.getId()))
-                .name(template.getName())
-                .description(template.getDescription())
-                .previewImg(template.getPreviewImg())
-                .authorId(template.getAuthorId() != null ? String.valueOf(template.getAuthorId()) : null)
-                .author(template.getAuthor())
-                .schema(schema)
-                .createdAt(template.getCreatedAt())
-                .updatedAt(template.getUpdatedAt())
-                .build();
+        return vo;
     }
 }

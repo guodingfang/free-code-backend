@@ -3,7 +3,7 @@
 # Group: DEFAULT_GROUP
 
 server:
-  port: 8082
+  port: ${SERVER_PORT:8082}
 
 spring:
   datasource:
@@ -40,3 +40,7 @@ knowledge:
     # 发布后回调 free-knowledge 重建页面索引；为空则跳过回调（fail-open）。
     # 必须与 free-knowledge 的 KNOWLEDGE_INTERNAL_TOKEN 一致。
     token: ${KNOWLEDGE_INTERNAL_TOKEN:}
+
+internal:
+  # 调用 free-system /internal/** 的凭证；必须与 free-system 的 internal.token 一致。
+  token: ${INTERNAL_TOKEN:}

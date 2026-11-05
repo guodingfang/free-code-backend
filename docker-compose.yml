@@ -22,6 +22,7 @@ services:
   mongodb:
     image: mongo:7.0
     container_name: free-mongodb
+    restart: unless-stopped
     ports:
       - "27017:27017"
     environment:
@@ -37,6 +38,7 @@ services:
   redis:
     image: redis:7-alpine
     container_name: free-redis
+    restart: unless-stopped
     ports:
       - "6379:6379"
     volumes:
@@ -50,6 +52,7 @@ services:
   nacos:
     image: nacos/nacos-server:v2.3.2
     container_name: free-nacos
+    restart: unless-stopped
     ports:
       - "8848:8848"
       - "9848:9848"
@@ -75,12 +78,15 @@ services:
       args:
         MODULE: free-system
     container_name: free-system
+    restart: unless-stopped
     # 仅暴露给 compose 内部网络，不发布到宿主机。
     # 一旦发布（ports: 8081:8080），外部即可绕过网关直连本服务并伪造 X-User-Id 冒充任意用户。
     expose:
       - 8080
     environment:
       SPRING_APPLICATION_NAME: free-system
+      # 容器内用 docker profile：logback 输出结构化 JSON（否则走 default 彩色控制台）
+      SPRING_PROFILES_ACTIVE: docker
       SERVER_PORT: 8080
       NACOS_ADDR: nacos:8848
       NACOS_NAMESPACE: ${NACOS_NAMESPACE:-1406c240-110c-4b5a-834b-91e9d1f18450}
@@ -91,6 +97,8 @@ services:
       REDIS_HOST: redis
       REDIS_PORT: 6379
       JWT_SECRET: ${JWT_SECRET:-free-code-secret-key-production}
+      # /internal/** 调用凭证（free-page 批量查询用户名时携带）
+      INTERNAL_TOKEN: ${INTERNAL_TOKEN:-}
     depends_on:
       mysql:
         condition: service_healthy
@@ -99,7 +107,7 @@ services:
       nacos:
         condition: service_healthy
     healthcheck:
-      test: ["CMD", "curl", "-f", "http://localhost:8080/health"]
+      test: ["CMD-SHELL", "wget -q -O /dev/null http://localhost:8080/health || exit 1"]
       interval: 15s
       timeout: 5s
       retries: 5
@@ -112,11 +120,13 @@ services:
       args:
         MODULE: free-page
     container_name: free-page
+    restart: unless-stopped
     # 仅暴露给 compose 内部网络，不发布到宿主机（同 free-system）
     expose:
       - 8080
     environment:
       SPRING_APPLICATION_NAME: free-page
+      SPRING_PROFILES_ACTIVE: docker
       SERVER_PORT: 8080
       NACOS_ADDR: nacos:8848
       NACOS_NAMESPACE: ${NACOS_NAMESPACE:-1406c240-110c-4b5a-834b-91e9d1f18450}
@@ -130,6 +140,8 @@ services:
       REDIS_PORT: 6379
       # 发布后回调 free-knowledge 重建页面索引；为空则跳过（fail-open）
       KNOWLEDGE_INTERNAL_TOKEN: ${KNOWLEDGE_INTERNAL_TOKEN:-}
+      # 调用 free-system /internal/users/names 的凭证；为空则用户名解析降级为名称快照
+      INTERNAL_TOKEN: ${INTERNAL_TOKEN:-}
     depends_on:
       mysql:
         condition: service_healthy
@@ -140,7 +152,7 @@ services:
       nacos:
         condition: service_healthy
     healthcheck:
-      test: ["CMD", "curl", "-f", "http://localhost:8080/health"]
+      test: ["CMD-SHELL", "wget -q -O /dev/null http://localhost:8080/health || exit 1"]
       interval: 15s
       timeout: 5s
       retries: 5
@@ -153,11 +165,13 @@ services:
       args:
         MODULE: free-knowledge
     container_name: free-knowledge
+    restart: unless-stopped
     # 仅暴露给 compose 内部网络，不发布到宿主机（同 free-system / free-page）
     expose:
       - 8080
     environment:
       SPRING_APPLICATION_NAME: free-knowledge
+      SPRING_PROFILES_ACTIVE: docker
       SERVER_PORT: 8080
       NACOS_ADDR: nacos:8848
       NACOS_NAMESPACE: ${NACOS_NAMESPACE:-1406c240-110c-4b5a-834b-91e9d1f18450}
@@ -181,7 +195,7 @@ services:
       nacos:
         condition: service_healthy
     healthcheck:
-      test: ["CMD", "curl", "-f", "http://localhost:8080/health"]
+      test: ["CMD-SHELL", "wget -q -O /dev/null http://localhost:8080/health || exit 1"]
       interval: 15s
       timeout: 5s
       retries: 5
@@ -194,11 +208,13 @@ services:
       args:
         MODULE: free-ai
     container_name: free-ai
+    restart: unless-stopped
     # 仅暴露给 compose 内部网络，不发布到宿主机（同 free-system / free-page）
     expose:
       - 8080
     environment:
       SPRING_APPLICATION_NAME: free-ai
+      SPRING_PROFILES_ACTIVE: docker
       SERVER_PORT: 8080
       NACOS_ADDR: nacos:8848
       NACOS_NAMESPACE: ${NACOS_NAMESPACE:-1406c240-110c-4b5a-834b-91e9d1f18450}
@@ -218,7 +234,7 @@ services:
       nacos:
         condition: service_healthy
     healthcheck:
-      test: ["CMD", "curl", "-f", "http://localhost:8080/health"]
+      test: ["CMD-SHELL", "wget -q -O /dev/null http://localhost:8080/health || exit 1"]
       interval: 15s
       timeout: 5s
       retries: 5
@@ -231,10 +247,12 @@ services:
       args:
         MODULE: free-gateway
     container_name: free-gateway
+    restart: unless-stopped
     ports:
       - "8080:8080"
     environment:
       SPRING_APPLICATION_NAME: free-gateway
+      SPRING_PROFILES_ACTIVE: docker
       SERVER_PORT: 8080
       NACOS_ADDR: nacos:8848
       NACOS_NAMESPACE: ${NACOS_NAMESPACE:-1406c240-110c-4b5a-834b-91e9d1f18450}
@@ -247,7 +265,7 @@ services:
       - free-knowledge
       - free-ai
     healthcheck:
-      test: ["CMD", "curl", "-f", "http://localhost:8080/health"]
+      test: ["CMD-SHELL", "wget -q -O /dev/null http://localhost:8080/health || exit 1"]
       interval: 15s
       timeout: 5s
       retries: 5
