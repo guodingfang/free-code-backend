@@ -1,7 +1,9 @@
 package com.free.ai.prompt;
 
+import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.free.ai.client.ChatMessage;
+import com.free.ai.client.ComponentCatalogProvider;
 import com.free.ai.model.document.AiMessageDoc;
 import com.free.ai.model.dto.ChatContextDTO;
 import com.free.ai.model.dto.ChatStreamDTO;
@@ -20,7 +22,7 @@ class PromptAssemblerTest {
     private final AiJson aiJson = new AiJson();
     private final PromptService prompts = new PromptService();
     private final PageGenerateScene scene =
-            new PageGenerateScene(prompts, new ResultParser(aiJson), aiJson);
+            new PageGenerateScene(prompts, new ResultParser(aiJson), aiJson, () -> null);
     private final StructuredScene apiScene = new StructuredScene(
             "api_generate", "接口配置生成", "prompts/scenes/api-generate/system.md",
             prompts, new ResultParser(aiJson), aiJson);
@@ -58,6 +60,29 @@ class PromptAssemblerTest {
                 .contains("\"pageId\":\"1001\"")
                 .contains("el_card")
                 .contains("生成一个指标卡页面");
+    }
+
+    @Test
+    void fillsComponentCatalogFromProviderWhenContextOmitsIt() {
+        ComponentCatalogProvider provider = () -> {
+            ArrayNode catalog = aiJson.mapper().createArrayNode();
+            catalog.addObject().put("type", "line-chart").put("name", "折线图");
+            return catalog;
+        };
+        PageGenerateScene withCatalog =
+                new PageGenerateScene(prompts, new ResultParser(aiJson), aiJson, provider);
+
+        ChatStreamDTO dto = new ChatStreamDTO();
+        dto.setScene("page_generate");
+        dto.setMessage("生成趋势页");
+        dto.setContext(new ChatContextDTO());
+
+        List<ChatMessage> messages = withCatalog.buildMessages(dto, List.of());
+
+        assertThat(messages.get(1).getContent())
+                .contains("componentCatalog")
+                .contains("line-chart")
+                .contains("折线图");
     }
 
     @Test

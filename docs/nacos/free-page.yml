@@ -34,3 +34,9 @@ mybatis-plus:
 logging:
   level:
     com.free.page: INFO
+
+knowledge:
+  internal:
+    # 发布后回调 free-knowledge 重建页面索引；为空则跳过回调（fail-open）。
+    # 必须与 free-knowledge 的 KNOWLEDGE_INTERNAL_TOKEN 一致。
+    token: ${KNOWLEDGE_INTERNAL_TOKEN:}

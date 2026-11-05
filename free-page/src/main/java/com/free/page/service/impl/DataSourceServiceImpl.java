@@ -17,6 +17,7 @@ import com.free.page.model.vo.DataSourceVO;
 import com.free.page.service.DataSourceService;
 import lombok.RequiredArgsConstructor;
 import org.springframework.beans.BeanUtils;
+import org.springframework.dao.DuplicateKeyException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -63,9 +64,17 @@ public class DataSourceServiceImpl implements DataSourceService {
     @Override
     @Transactional
     public DataSourceVO create(DataSourceCreateDTO dto) {
+        String code = normalizeRequiredCode(dto.getCode());
+        ensureCodeAvailable(code, null);
+
         PgDataSource entity = new PgDataSource();
         BeanUtils.copyProperties(dto, entity);
-        mapper.insert(entity);
+        entity.setCode(code);
+        try {
+            mapper.insert(entity);
+        } catch (DuplicateKeyException e) {
+            throw new BusinessException(ResultCode.ALREADY_EXISTS, "数据源编码已存在: " + code);
+        }
 
         List<Long> moduleIds = normalizeModuleIds(dto.getModuleIds());
         insertRelations(entity.getId(), moduleIds);
@@ -86,7 +95,11 @@ public class DataSourceServiceImpl implements DataSourceService {
         PgDataSource entity = mapper.selectById(dto.getId());
         if (entity == null) throw new BusinessException(ResultCode.NOT_FOUND, "数据源不存在");
         // 部分更新：只覆盖请求体中显式传入的字段
-        if (dto.getCode() != null) entity.setCode(dto.getCode());
+        if (dto.getCode() != null) {
+            String code = normalizeRequiredCode(dto.getCode());
+            ensureCodeAvailable(code, entity.getId());
+            entity.setCode(code);
+        }
         if (dto.getName() != null) entity.setName(dto.getName());
         if (dto.getStatus() != null) entity.setStatus(dto.getStatus());
         if (dto.getSourceType() != null) entity.setSourceType(dto.getSourceType());
@@ -98,7 +111,12 @@ public class DataSourceServiceImpl implements DataSourceService {
         if (dto.getResult() != null) entity.setResult(dto.getResult());
         if (dto.getMockData() != null) entity.setMockData(dto.getMockData());
         if (dto.getInterceptors() != null) entity.setInterceptors(dto.getInterceptors());
-        mapper.updateById(entity);
+        if (dto.getContract() != null) entity.setContract(dto.getContract());
+        try {
+            mapper.updateById(entity);
+        } catch (DuplicateKeyException e) {
+            throw new BusinessException(ResultCode.ALREADY_EXISTS, "数据源编码已存在: " + entity.getCode());
+        }
 
         List<Long> moduleIds;
         if (dto.getModuleIds() != null) {
@@ -120,6 +138,27 @@ public class DataSourceServiceImpl implements DataSourceService {
         relationMapper.delete(new LambdaQueryWrapper<PgModuleDataSource>()
                 .eq(PgModuleDataSource::getDataSourceId, id));
         mapper.deleteById(id);
+    }
+
+    /**
+     * code 是页面绑定数据源的业务键，必须全局唯一（只约束未删除行）。
+     * 预检查负责给出可读错误；并发下仍可能穿透，由唯一索引兜底。
+     */
+    private void ensureCodeAvailable(String code, Long excludeId) {
+        long count = mapper.selectCount(new LambdaQueryWrapper<PgDataSource>()
+                .eq(PgDataSource::getCode, code)
+                .ne(excludeId != null, PgDataSource::getId, excludeId));
+        if (count > 0) {
+            throw new BusinessException(ResultCode.ALREADY_EXISTS, "数据源编码已存在: " + code);
+        }
+    }
+
+    private String normalizeRequiredCode(String code) {
+        String normalized = code == null ? "" : code.trim();
+        if (normalized.isEmpty()) {
+            throw new BusinessException(ResultCode.PARAM_ERROR, "数据源编码不能为空");
+        }
+        return normalized;
     }
 
     /**
@@ -210,6 +249,7 @@ public class DataSourceServiceImpl implements DataSourceService {
                 .result(entity.getResult())
                 .mockData(entity.getMockData())
                 .interceptors(entity.getInterceptors())
+                .contract(entity.getContract())
                 .createdAt(entity.getCreatedAt())
                 .updatedAt(entity.getUpdatedAt())
                 .build();

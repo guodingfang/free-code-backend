@@ -21,7 +21,9 @@ public class MenuVO {
     private String path;
     private Integer sort;
     private Integer visible;
-    private Integer type;
+
+    /** catalog 目录 / menu 菜单 / button 按钮 */
+    private String type;
     private LocalDateTime createdAt;
     private LocalDateTime updatedAt;
     private List<MenuVO> children;

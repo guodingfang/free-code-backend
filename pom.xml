@@ -23,6 +23,7 @@
         <module>free-gateway</module>
         <module>free-system</module>
         <module>free-page</module>
+        <module>free-knowledge</module>
         <module>free-ai</module>
     </modules>
 
@@ -45,6 +46,9 @@
 
         <!-- 接口文档 -->
         <knife4j.version>4.4.0</knife4j.version>
+
+        <!-- Markdown 解析（free-knowledge） -->
+        <commonmark.version>0.22.0</commonmark.version>
     </properties>
 
     <dependencyManagement>
@@ -98,6 +102,18 @@
                 <groupId>com.github.xiaoymin</groupId>
                 <artifactId>knife4j-openapi3-jakarta-spring-boot-starter</artifactId>
                 <version>${knife4j.version}</version>
+            </dependency>
+
+            <!-- Markdown 解析（free-knowledge） -->
+            <dependency>
+                <groupId>org.commonmark</groupId>
+                <artifactId>commonmark</artifactId>
+                <version>${commonmark.version}</version>
+            </dependency>
+            <dependency>
+                <groupId>org.commonmark</groupId>
+                <artifactId>commonmark-ext-gfm-tables</artifactId>
+                <version>${commonmark.version}</version>
             </dependency>
         </dependencies>
     </dependencyManagement>

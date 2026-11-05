@@ -117,9 +117,17 @@ public class RouteConfig {
                         .filters(f -> f.stripPrefix(0))
                         .uri("lb://free-page"))
 
+                // ===== free-knowledge 路由 =====
+
+                // 17. /api/knowledge/** → free-knowledge（必须过 JWT，不加入白名单）
+                .route("knowledge", r -> r
+                        .path("/api/knowledge/**")
+                        .filters(f -> f.stripPrefix(0))
+                        .uri("lb://free-knowledge"))
+
                 // ===== free-ai 路由 =====
 
-                // 17. /api/ai/** → free-ai（必须过 JWT，不加入白名单）
+                // 18. /api/ai/** → free-ai（必须过 JWT，不加入白名单）
                 //     SSE 单条连接可能持续几分钟，路由级超时只放宽 AI，不影响其它服务。
                 .route("ai", r -> r
                         .path("/api/ai/**")

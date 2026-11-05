@@ -17,6 +17,7 @@ import com.free.page.model.vo.VariableVO;
 import com.free.page.service.VariableService;
 import lombok.RequiredArgsConstructor;
 import org.springframework.beans.BeanUtils;
+import org.springframework.dao.DuplicateKeyException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -63,9 +64,17 @@ public class VariableServiceImpl implements VariableService {
     @Override
     @Transactional
     public VariableVO create(VariableCreateDTO dto) {
+        String code = normalizeRequiredCode(dto.getCode());
+        ensureCodeAvailable(code, null);
+
         PgVariable entity = new PgVariable();
         BeanUtils.copyProperties(dto, entity);
-        mapper.insert(entity);
+        entity.setCode(code);
+        try {
+            mapper.insert(entity);
+        } catch (DuplicateKeyException e) {
+            throw new BusinessException(ResultCode.ALREADY_EXISTS, "变量编码已存在: " + code);
+        }
 
         List<Long> moduleIds = normalizeModuleIds(dto.getModuleIds());
         insertRelations(entity.getId(), moduleIds);
@@ -86,13 +95,21 @@ public class VariableServiceImpl implements VariableService {
         PgVariable entity = mapper.selectById(dto.getId());
         if (entity == null) throw new BusinessException(ResultCode.NOT_FOUND, "变量不存在");
         // 部分更新：只覆盖请求体中显式传入的字段
-        if (dto.getCode() != null) entity.setCode(dto.getCode());
+        if (dto.getCode() != null) {
+            String code = normalizeRequiredCode(dto.getCode());
+            ensureCodeAvailable(code, entity.getId());
+            entity.setCode(code);
+        }
         if (dto.getName() != null) entity.setName(dto.getName());
         if (dto.getValueType() != null) entity.setValueType(dto.getValueType());
         if (dto.getValue() != null) entity.setValue(dto.getValue());
         if (dto.getDescription() != null) entity.setDescription(dto.getDescription());
         if (dto.getStatus() != null) entity.setStatus(dto.getStatus());
-        mapper.updateById(entity);
+        try {
+            mapper.updateById(entity);
+        } catch (DuplicateKeyException e) {
+            throw new BusinessException(ResultCode.ALREADY_EXISTS, "变量编码已存在: " + entity.getCode());
+        }
 
         List<Long> moduleIds;
         if (dto.getModuleIds() != null) {
@@ -114,6 +131,27 @@ public class VariableServiceImpl implements VariableService {
         relationMapper.delete(new LambdaQueryWrapper<PgModuleVariable>()
                 .eq(PgModuleVariable::getVariableId, id));
         mapper.deleteById(id);
+    }
+
+    /**
+     * code 是页面绑定变量的业务键，必须全局唯一（只约束未删除行）。
+     * 预检查负责给出可读错误；并发下仍可能穿透，由唯一索引兜底。
+     */
+    private void ensureCodeAvailable(String code, Long excludeId) {
+        long count = mapper.selectCount(new LambdaQueryWrapper<PgVariable>()
+                .eq(PgVariable::getCode, code)
+                .ne(excludeId != null, PgVariable::getId, excludeId));
+        if (count > 0) {
+            throw new BusinessException(ResultCode.ALREADY_EXISTS, "变量编码已存在: " + code);
+        }
+    }
+
+    private String normalizeRequiredCode(String code) {
+        String normalized = code == null ? "" : code.trim();
+        if (normalized.isEmpty()) {
+            throw new BusinessException(ResultCode.PARAM_ERROR, "变量编码不能为空");
+        }
+        return normalized;
     }
 
     /**

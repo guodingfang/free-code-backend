@@ -35,11 +35,12 @@ public class ComponentController {
     @Operation(summary = "组件列表",
             description = "分页查询组件。type 支持 system/composite/business 精确筛选，不传返回全部类别；"
                     + "groupName 按面板分组精确筛选；status 支持草稿/发布等状态；"
-                    + "includeContent=1 时返回 composite 的 content 子树快照")
+                    + "includeContent=1 时返回 composite 的 content 子树快照；"
+                    + "includeSchema=1 时返回 system/business 的 schema 描述符（供知识域同步契约，编辑器不需要）")
     @PostMapping("/list")
     public R<PageResult<PgComponent>> list(@RequestBody ComponentListDTO dto) {
         return R.ok(service.list(dto.getPage(), dto.getPageSize(), dto.getKeyword(), dto.getType(),
-                dto.getGroupName(), dto.getStatus(), dto.getIncludeContent()));
+                dto.getGroupName(), dto.getStatus(), dto.getIncludeContent(), dto.getIncludeSchema()));
     }
 
     @Operation(summary = "批量导入组件",

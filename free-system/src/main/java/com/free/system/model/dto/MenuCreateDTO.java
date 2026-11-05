@@ -31,6 +31,7 @@ public class MenuCreateDTO {
     @Schema(description = "是否可见：1是 0否", example = "1")
     private Integer visible;
 
-    @Schema(description = "类型：1菜单 2按钮/权限点", example = "1")
-    private Integer type;
+    @Schema(description = "类型：catalog 目录 / menu 菜单 / button 按钮；缺省 menu，兼容旧值 1=menu、2=button",
+            allowableValues = {"catalog", "menu", "button"}, example = "menu")
+    private String type;
 }

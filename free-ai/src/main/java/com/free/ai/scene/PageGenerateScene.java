@@ -1,5 +1,6 @@
 package com.free.ai.scene;
 
+import com.free.ai.client.ComponentCatalogProvider;
 import com.free.ai.prompt.PromptService;
 import com.free.ai.service.ResultParser;
 import com.free.ai.support.AiJson;
@@ -8,8 +9,9 @@ import org.springframework.stereotype.Component;
 @Component
 public class PageGenerateScene extends BasePageScene {
 
-    public PageGenerateScene(PromptService prompts, ResultParser resultParser, AiJson aiJson) {
-        super(prompts, resultParser, aiJson);
+    public PageGenerateScene(PromptService prompts, ResultParser resultParser, AiJson aiJson,
+                             ComponentCatalogProvider componentCatalogProvider) {
+        super(prompts, resultParser, aiJson, componentCatalogProvider);
     }
 
     @Override

@@ -179,7 +179,7 @@
 | path | VARCHAR(200) | | 前端路由 |
 | sort | INT | DEFAULT 0 | 排序 |
 | visible | TINYINT | DEFAULT 1 | 是否可见 |
-| type | TINYINT | DEFAULT 1 | 1 菜单 / 2 按钮/权限点（用于权限码管理） |
+| type | VARCHAR(20) | DEFAULT 'menu' | `catalog` 目录 / `menu` 菜单 / `button` 按钮（权限点）；V11 起由 TINYINT 迁移，接口兼容旧值 1=menu、2=button |
 | created_at / updated_at | DATETIME | | |
 
 **sys_role_menu（角色-菜单关联）** — 对齐 `RoleItem.menuCodes`
@@ -691,10 +691,14 @@ erDiagram
 | 方法/路径 | 说明 | 请求 | 响应 data |
 | --- | --- | --- | --- |
 | POST `/api/menus/list` | 菜单树 | body: `{}`(可带 `roleId?`) | Menu[] |
-| POST `/api/menus/create` | 新建 | `{ parentId?, code, label, icon?, path?, sort?, visible? }` | Menu |
+| POST `/api/menus/create` | 新建 | `{ parentId?, code, label, icon?, path?, sort?, visible?, type? }` | Menu |
 | GET `/api/menus/detail` | 详情 | params: `id` | Menu |
 | POST `/api/menus/update` | 更新 | body: `{ id, ...Partial<Menu> }` | Menu |
 | POST `/api/menus/delete` | 删除（软删） | body: `{ id }` | null |
+
+> `type` 为字符串枚举：`catalog` 只做分组（通常有子节点、不对应路由），`menu` 对应前端路由，
+> `button` 是按钮级权限点。缺省 `menu`；为兼容旧前端，请求仍接受数字 `1`（menu）/ `2`（button），
+> 响应一律返回字符串。V11 迁移会把「有子节点的旧菜单」升级为 `catalog`。
 
 ### 4.6 日志 / 系统设置 / 看板（free-system）
 

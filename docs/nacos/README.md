@@ -6,6 +6,7 @@
 |---|---|---|---|
 | `free-system.yml` | free-system.yml | DEFAULT_GROUP | 系统服务配置 |
 | `free-page.yml` | free-page.yml | DEFAULT_GROUP | 页面服务配置 |
+| `free-knowledge.yml` | free-knowledge.yml | DEFAULT_GROUP | 知识服务配置（内部接口凭证走环境变量） |
 | `free-ai.yml` | free-ai.yml | DEFAULT_GROUP | AI 服务配置（密钥走环境变量） |
 | `free-gateway.yml` | free-gateway.yml | DEFAULT_GROUP | 网关服务配置 |
 
@@ -39,6 +40,11 @@ curl -X POST "http://localhost:8848/nacos/v1/cs/configs" \
   -d "dataId=free-ai.yml&group=DEFAULT_GROUP&type=yaml" \
   --data-urlencode "content@docs/nacos/free-ai.yml"
 
+# free-knowledge
+curl -X POST "http://localhost:8848/nacos/v1/cs/configs" \
+  -d "dataId=free-knowledge.yml&group=DEFAULT_GROUP&type=yaml" \
+  --data-urlencode "content@docs/nacos/free-knowledge.yml"
+
 # free-gateway
 curl -X POST "http://localhost:8848/nacos/v1/cs/configs" \
   -d "dataId=free-gateway.yml&group=DEFAULT_GROUP&type=yaml" \
@@ -65,6 +71,7 @@ curl -X POST "http://localhost:8848/nacos/v1/cs/configs" \
 | `DEEPSEEK_API_KEY` | AI 网关密钥（free-ai） | 空；缺失时 AI 接口返回 1200 |
 | `AI_BASE_URL` | OpenAI 兼容网关地址（free-ai） | http://192.168.9.188:13000/v1 |
 | `AI_ENABLED` | AI 总开关（free-ai） | true |
+| `KNOWLEDGE_INTERNAL_TOKEN` | free-knowledge `/internal/**` 调用凭证；free-page 发布回调使用同一值 | 空（内部接口全部拒绝，回调跳过） |
 
 ## 注意事项
 
@@ -76,6 +83,9 @@ curl -X POST "http://localhost:8848/nacos/v1/cs/configs" \
 - JWT_SECRET 在 free-system 和 free-gateway 中必须一致
 - `free-ai.yml` 与 `free-ai/src/main/resources/application.yml` 各有一份 AI 配置，Nacos 会覆盖本地；
   改 prompt 外的配置时两处都要同步，否则本地对、线上错
+- `free-page.yml` 与 `free-knowledge.yml` 各有一份 `knowledge.internal.token`；两处必须同时导入
+  且 `KNOWLEDGE_INTERNAL_TOKEN` 一致，否则发布回调会因 1002 被 free-knowledge 拒绝
+  （仅告警，不影响发布，但页面索引不会自动更新）
 - **新增/升级 AI 场景后必须重新导入 `free-ai.yml`**：`SceneRegistry` 启动时会校验每个已注册场景
   都存在 `ai.scenes.<code>` 配置，缺失会导致 free-ai 启动失败。临时本地验证可加
   `--spring.cloud.nacos.config.enabled=false`

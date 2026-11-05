@@ -40,6 +40,10 @@ public class PgDataSource extends BaseEntity {
     @TableField(typeHandler = JacksonTypeHandler.class)
     private Object interceptors;
 
+    /** 数据契约：请求/响应样例与字段类型，供知识域 / AI 校验字段映射 */
+    @TableField(typeHandler = JacksonTypeHandler.class)
+    private Object contract;
+
     @TableLogic
     private Integer deleted;
 }

@@ -111,6 +111,16 @@ ai:
     heartbeat-seconds: 15
   mongo:
     ensure-indexes: true
+  # 只读调用 free-knowledge 组件能力目录：前端未上传 componentCatalog 时补齐。
+  # 知识域不可用时静默降级，不影响生成；独立 RestTemplate，不带 LLM 凭据。
+  knowledge:
+    enabled: ${AI_KNOWLEDGE_ENABLED:true}
+    service-id: ${KNOWLEDGE_SERVICE_ID:free-knowledge}
+    connect-timeout: 500ms
+    read-timeout: 1500ms
+    max-components: 200
+    cache-ttl: 5m
+    failure-cache-ttl: 30s
 
 logging:
   level:

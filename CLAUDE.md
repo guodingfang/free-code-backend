@@ -11,6 +11,8 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 资源管理 API（页面 / 模板 / 模块 / 组件 / 数据源 / 字典 / 用户 / 角色 / 菜单 / 日志 / 设置 / 看板），
 以及编辑器内的 AI 能力（`free-ai`，SSE 流式）：页面生成/修改 + 10 个结构化场景
 （接口 / 结构 / Mock / 契约 / 文案 / 动作 / 变量 / 字典 / 诊断 / 样式）。
+另外提供知识域（`free-knowledge`）：需求文档导入 / 切块 / 关键词检索、指标与数据源绑定、
+文档与页面/指标关联、页面逻辑索引、组件能力目录，作为后续「先规划后生成」的事实层。
 
 **核心契约目标：全部 `/api/*` 路径、方法、请求/响应体与 mock 保持一致，前端只改 baseURL 即可切换。**
 
@@ -21,7 +23,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 | 语言 | Java 17 |
 | 框架 | Spring Boot **3.2.6**（`spring-boot-starter-parent`） |
 | 微服务 | Spring Cloud 2023.0.2 + Spring Cloud Alibaba 2023.0.1.2（Nacos） |
-| 包根 | **`com.free.*`**（`com.free.common` / `com.free.system` / `com.free.page` / `com.free.ai` / `com.free.gateway`） |
+| 包根 | **`com.free.*`**（`com.free.common` / `com.free.system` / `com.free.page` / `com.free.knowledge` / `com.free.ai` / `com.free.gateway`） |
 | ORM | MyBatis-Plus 3.5.5（`mybatis-plus-spring-boot3-starter`） |
 | 文档库 | Spring Data MongoDB |
 | 缓存 | Spring Data Redis |
@@ -44,7 +46,7 @@ mvn clean package -DskipTests
 # 单模块构建
 mvn -pl free-page -am clean package
 
-# 本地运行单个服务（注意端口：gateway=8080 / system=8081 / page=8082 / ai=8083）
+# 本地运行单个服务（注意端口：gateway=8080 / system=8081 / page=8082 / ai=8083 / knowledge=8084）
 mvn -pl free-system spring-boot:run
 
 # free-ai 需要上游密钥（只在当前进程环境里设置，不要写进仓库/配置文件）
@@ -69,10 +71,13 @@ docker compose up -d --build
 
 基础设施端口：MySQL 3306、MongoDB 27017、Redis 6379、Nacos 8848（含 9848/9849 客户端口）。
 `sql/` 目录挂载到 MySQL 的 `docker-entrypoint-initdb.d`，`V1__init_system.sql` / `V1__init_page.sql`
-建两个库 `free_system` / `free_page` 并播种数据（幂等）。
+建两个库 `free_system` / `free_page` 并播种数据（幂等）；`V8__init_knowledge.sql` 建 `free_knowledge`
+（10 张表 + ngram FULLTEXT，无种子数据）。
+**注意**：初始化脚本只在 MySQL 数据卷为空的首次启动执行；已有卷的库需手工执行新增脚本
+（如 `docker exec -i free-mysql mysql -uroot -proot < sql/V8__init_knowledge.sql`）。
 
-**重要**：compose 里 free-system / free-page / free-ai 只用 `expose` 而**不是** `ports` —— 它们只能被
-网关经 compose 内部网络访问。这不是疏漏，见下方「安全边界」。
+**重要**：compose 里 free-system / free-page / free-knowledge / free-ai 只用 `expose` 而**不是** `ports` ——
+它们只能被网关经 compose 内部网络访问。这不是疏漏，见下方「安全边界」。
 
 ### 健康检查与配置
 
@@ -93,15 +98,26 @@ free-code (pom)
 ├── free-system    系统域（8081）：认证 / 用户 / 角色 / 菜单 / 日志 / 系统设置 / 看板。MySQL + Redis。
 ├── free-page      页面域（8082）：页面 / 模板 / 模块 / 组件 / 组件配置 / 数据源 / 字典 / 样式集 / 变量。
 │                   MySQL（元数据）+ MongoDB（Schema JSON）+ Redis。
+├── free-knowledge 知识域（8084）：需求文档 / 切块检索 / 指标 / 关联 / 页面索引 / 组件能力。
+│                   MySQL（free_knowledge）+ MongoDB（free_knowledge）+ Redis。
 └── free-ai        AI 服务（8083）：12 个场景（页面生成/修改 + 10 个结构化）/ 会话历史。
                    MongoDB（free_ai）+ Redis（配额）。无 MySQL / MyBatis / SQL；SSE 返回 JSON 结果。
 ```
 
-四个业务服务**不共享表**，常规业务互不调用。唯一例外：free-page 的 `GET /api/pages/bootstrap`
-编辑器聚合接口通过 Nacos + Spring Cloud LoadBalancer 只读调用 free-system `GET /api/system`
-读取系统设置（超时/失败降级为 `settings=null`）。其它跨服务调用仍走 OpenFeign（预留，目前无 Feign 代码）。
-free-ai 不调用任何业务服务——当前 PageSchema 由前端随请求上传。
-`free-system` / `free-page` 的启动类都带：
+五个业务服务**不共享表**，常规业务互不调用。已接线的只读调用：
+
+- free-page 的 `GET /api/pages/bootstrap` 通过 Nacos + Spring Cloud LoadBalancer 只读调用
+  free-system `GET /api/system` 读取系统设置（超时/失败降级为 `settings=null`）；
+- free-knowledge 通过同一方式只读调用 free-page：`POST /api/components/list` 同步组件目录、
+  `GET /api/pages/published` 拉取页面 schema 建索引，失败降级 / 报业务错误；
+- free-page 在页面**发布事务提交后**回调 free-knowledge `POST /internal/knowledge/pages/index`
+  重建页面索引（fail-open，仅告警，不影响发布）；未配置 `knowledge.internal.token` 时跳过；
+- free-ai 通过 Nacos + LoadBalancer **只读**调用 free-knowledge 的
+  `POST /api/knowledge/components/list`：前端未上传 `context.componentCatalog` 时补齐组件目录
+  （500ms 连接 / 1500ms 读取、TTL + 失败负缓存、不可用静默降级，不影响生成）。
+  使用独立的 `RestTemplate`，**不得复用**带 LLM Authorization 的 WebClient；知识检索（P1）再扩展该客户端。
+其它跨服务调用仍走 OpenFeign（预留，目前无 Feign 代码）。
+`free-system` / `free-page` / `free-knowledge` 的启动类都带：
 
 ```java
 @ComponentScan(basePackages = {"com.free.<svc>", "com.free.common"})
@@ -172,6 +188,7 @@ com.free.page
 
 `/api/auth|users|roles|menus|logs|system|dashboard/**` → free-system；
 `/api/pages|templates|modules|dataSources|variables|components|dicts|styleSets/**` → free-page；
+`/api/knowledge/**` → free-knowledge（必须过 JWT）；
 `/api/ai/**` → free-ai（必须过 JWT，路由级 `response-timeout` 放宽到 240s，支持长 SSE）；
 `/api/demo` → free-page（白名单）。
 
@@ -192,6 +209,10 @@ com.free.page
   `ChatContextDTO` 用 `@JsonAnySetter` 保留未知 context 字段，新增结构化场景通常不用改 DTO。
   `SceneRegistry` 启动时校验场景配置与 prompt 文件。前端清单里每个场景有多个候选 code，
   当前只注册第一个；其余候选可按别名注册。
+- 组件目录：页面场景在前端未传 `context.componentCatalog`（null / 空数组 / 空对象）时，由
+  `KnowledgeComponentCatalogProvider` 从 free-knowledge 拉取并注入；前端已传则原样尊重。
+  目录是紧凑摘要（`type/name/group/source/desc/useWhen/childTypes`），不含 props 契约；
+  配置在 `ai.knowledge.*`（默认 5 分钟缓存 / 30 秒负缓存），两处 yml 都要改。
 - 结果解析：页面场景用 `ResultParser.parse`（PageSchema/信封/raw），结构化场景用
   `ResultParser.parseStructured`（对象或数组、只在明确信封时解包 `schema`）。
 - 超时语义：总超时（`ai.provider.stream-timeout`，默认 180s）**发 SSE `error`**
@@ -217,13 +238,71 @@ com.free.page
   各有一份，Nacos 会覆盖本地，**两处都要改**。新增场景后必须把 `docs/nacos/free-ai.yml`
   导入 Nacos，否则 `SceneRegistry` 启动校验失败。
 
+### 知识（free-knowledge）要点
+
+- 对外接口（网关 `/api/knowledge/**`，必须过 JWT）：
+  `documents/list|import|update|delete|reindex|chunks|versions`、`GET documents/detail?id=`；`requirements/list`；
+  `metrics/list|create|update|delete`、`GET metrics/detail?id=`；
+  `links/data-source|page|metric`（`body.action = bind / unbind / list`，**缺省 bind**）、
+  `links/list`（统一双向查询）、`links/delete`；
+  `search`；`page-index/list|rebuild`、`GET page-index/detail?pageId=`；
+  `components/list|sync`、`GET components/detail?type=`；
+  `jobs/list`、`GET jobs/detail?id=`。
+- 文档详情：`detail` 内嵌嵌套 `currentVersion`、全部版本、**切块预览**（前 200 块 / 每块 500 字，
+  `truncated=true`）与页面 / 指标关联；完整切片走 `documents/chunks`（`pageSize` 1–200），
+  版本分页走 `documents/versions`（1–100）。改正文用 `import` 传已有 `documentId` 追加版本。
+- 检索 P0 只支持 `mode=keyword`：MySQL `ngram` FULLTEXT + `moduleId/pageId/metricCodes/
+  sensitivity/status/chunkTypes/docType/tags/ownerId` 过滤；以 **`page/pageSize`** 分页（默认 12，
+  上限 50），`topK` 仅作兼容别名。默认排除 `confidential`；响应 `{list,total,fallback,citations}`，
+  `fallback = (total == 0)`，命中词在 `highlights`（纯文本，非 HTML）。`mode=hybrid` 等返回 1001。
+- 关联：三类关联统一用业务键 upsert；`relationType` 同时接受前端契约的 `linkType` 别名。
+  `links/list` 按 `sourceType=document|page|metric|dataSource` 返回双向关联，带
+  `sourceName/targetName/stale/staleReason`（`missing`=目标确认不存在，`unreachable`=free-page
+  暂时不可达；`documents/detail.pageLinks` 同样返回 `pageName/stale/staleReason`）。
+  指标↔数据源新增数组 `fieldMappings [{sourcePath,metricField,transform}]`（落 `rq_metric_datasource.field_mappings`），
+  旧 `fieldMapping` Map 保留兼容；`sourcePath` 相对数据源 `contract.responseData`；`env` 只接受 `test/pre/prod`。
+- 页面索引：`rq_page_index`（MySQL）+ `rq_page_logic`（Mongo）从 PageSchema 派生，只存摘要 /
+  元素类型 / 接口 / 字典 / 变量 / 数据源 code 与元素绑定，不复制整份 props。`rebuild` 可直接传
+  `schema`，也可按 `env` 回查 free-page；`schemaHash` 含 `version` 与抽取器版本，未变化时返回
+  `changed=false`，`force=true` 强制重建。发布回调已接线。
+- 组件能力：`components/sync` 从 free-page 拉取**已发布**组件（`includeSchema=1`，分页 100，最多 2000）
+  upsert `rq_component_capability`，并用 `ComponentContractDeriver` 从描述符派生
+  `contract`（`{props,events,slots,binding,styleDefaults,examples}`，单列 JSON，四部分一起替换）。
+  `props` 以点分路径为键、值为类型/控件/枚举/默认值/`binding`/`opaque`；`Title` 只是面板分组，
+  `config.props` 补充未声明键的默认值。`schema_source=registry|manual` 的契约 sync 不覆盖。
+  `components/list` 不返回契约明细，`components/detail` 返回（摊平为 propsSchema 等四个字段）。
+  `semanticDesc` / `useWhen` 仍来自组件 `description`，待人工补全。
+- 指标数据源绑定：`metrics/detail` 与 `links/data-source` 的返回带
+  `dataSourceName/stale/staleReason`，名称与失效判定实时只读 free-page；语义同页面关联
+  （`missing`=确认不存在，`unreachable`=暂时不可达）。
+- 任务记录：`rq_job` 是导入 / 重建 / 页面索引的执行日志（P0 同步执行也落行）。`jobs/list`
+  按 `jobType/status/bizId/moduleId/pageId/userId` 过滤、按创建时间倒序；`jobs/detail?id=`
+  查单条。`embed/plan/generate/repair` 与 `queued/waiting_confirm` 为 P1 预留。
+- 内部接口：`/internal/**` **不经网关**，由 `InternalTokenInterceptor` 校验 `X-Internal-Token`，
+  与 `knowledge.internal.token`（`KNOWLEDGE_INTERNAL_TOKEN`）恒定时间比较；**未配置时拒绝所有请求**。
+  free-page 侧同名配置在 `application.yml` 与 `docs/nacos/free-page.yml`，两处都要改。
+- ⚠️ `knowledge.*` 配置在 `free-knowledge/src/main/resources/application.yml` 与
+  `docs/nacos/free-knowledge.yml` 各有一份，Nacos 覆盖本地，两处都要改。
+- `pg_data_source.contract`（JSON，可空）存数据源请求/响应契约，**只在
+  `GET /api/dataSources/detail` 返回，列表不返回**；知识域字段映射以 `contract.responseData` 为根。
+  `sql/V9__contract_fields.sql` 同时给 `rq_metric_datasource` 加 `field_mappings`；已有数据卷需手工执行：
+  `docker exec -i free-mysql mysql -uroot -proot < sql/V9__contract_fields.sql`。
+- 资源 code 唯一性：`sql/V10__resource_code_unique.sql` 给 `pg_data_source.code`、
+  `pg_variable.code`、`pg_dict.dict_type` 加函数唯一索引（`IF(deleted=0, code, NULL)`，
+  只约束未删除行）；服务层先预检查返回 **1101**，并发穿透由唯一索引兜底。已有数据卷需手工执行；
+  脚本开头有重复检测 SQL，有重复时先清理（否则建索引失败）。
+- 菜单类型：`sys_menu.type` 由 TINYINT 改为字符串枚举 `catalog` 目录 / `menu` 菜单 /
+  `button` 按钮，`sql/V11__menu_type_enum.sql` 负责迁移（「有子节点的旧菜单」升为 catalog）；
+  接口仍接受旧值 `1`=menu、`2`=button，响应一律返回字符串。已有数据卷需手工执行。
+
 ## API 约定（前端契约，改动即破坏联调）
 
 - **只用 GET 和 POST**，不用 PUT / DELETE / PATCH，且**路径上不携带任何参数**。
   - `POST /api/xxx/list` —— 所有列表查询，分页 / 筛选条件放**请求体**（如 `PageListDTO`）。
     `POST /api/components/list` 额外支持 `status`（`draft`/`published`/`offline`/`deprecated`
-    或 `0`–`3`，映射见 `ComponentServiceImpl.resolveStatus`）与 `includeContent=1`
-    （从 Mongo 补 `content`，列表默认不返回）；`POST /api/dicts/list` 支持 `dictType`
+    或 `0`–`3`，映射见 `ComponentServiceImpl.resolveStatus`）、`includeContent=1`
+    （从 Mongo 补 `content`，列表默认不返回）与 `includeSchema=1`（从 Mongo 补
+    system/business 描述符，供知识域同步契约，编辑器不需要）；`POST /api/dicts/list` 支持 `dictType`
     （`code` 为同义别名，二者都传以 `dictType` 为准）。
   - `GET /api/xxx/detail?id=1` —— 按 ID 取单条详情，id 走 **query param**。
   - `POST /api/xxx/create` —— 所有资源的新建统一走 `/create`（users / roles / menus / pages /
@@ -265,6 +344,10 @@ com.free.page
   `pg_component` 只存注册元数据：system/business 组件整份前端 Schema 存 `component_schemas`
   （`schema_ref` 引用），composite 组件结构存 `component_contents`（`content_ref` 引用）。**AI 会话另用 Mongo 库 `free_ai`**
   （`ai_conversations` / `ai_messages`），不新增 MySQL 表，会话按网关注入的 userId 隔离。
+  **知识域独立库 `free_knowledge`**：结构化元数据在 MySQL（`rq_document` / `rq_document_version` /
+  `rq_chunk` / `rq_metric` / `rq_metric_datasource` / 关联表 / `rq_page_index` / `rq_job`），
+  原始 Markdown 与页面逻辑快照在 Mongo（`rq_doc_contents` / `rq_page_logic`）。`rq_chunk` 用
+  InnoDB FULLTEXT + ngram 做中文关键词检索；P1 再引入 Qdrant 作为可重建的向量派生索引。
 - **环境部署用指针表 `pg_page_env`**（`page_id + env → version`，写侧 env 是 `test` / `pre` / `prod`）：
   同一版本可被两个环境同时指向，`POST /api/pages/deploy` 只改指针、不建版本；`publish` 建新版本
   并顺带部署到目标环境（缺省 prod）；`offline` 传 env 只摘该环境指针（摘空后同时置 offline，避免旧回落语义复活），不传则清空全部。`GET

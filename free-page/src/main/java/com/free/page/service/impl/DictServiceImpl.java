@@ -17,6 +17,7 @@ import com.free.page.model.vo.DictVO;
 import com.free.page.service.DictService;
 import lombok.RequiredArgsConstructor;
 import org.springframework.beans.BeanUtils;
+import org.springframework.dao.DuplicateKeyException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -66,9 +67,17 @@ public class DictServiceImpl implements DictService {
     @Override
     @Transactional
     public DictVO create(DictCreateDTO dto) {
+        String dictType = normalizeRequiredCode(dto.getDictType());
+        ensureDictTypeAvailable(dictType, null);
+
         PgDict entity = new PgDict();
         BeanUtils.copyProperties(dto, entity);
-        mapper.insert(entity);
+        entity.setDictType(dictType);
+        try {
+            mapper.insert(entity);
+        } catch (DuplicateKeyException e) {
+            throw new BusinessException(ResultCode.ALREADY_EXISTS, "字典类型已存在: " + dictType);
+        }
 
         List<Long> moduleIds = normalizeModuleIds(dto.getModuleIds());
         insertRelations(entity.getId(), moduleIds);
@@ -89,11 +98,19 @@ public class DictServiceImpl implements DictService {
         PgDict entity = mapper.selectById(dto.getId());
         if (entity == null) throw new BusinessException(ResultCode.NOT_FOUND, "字典不存在");
         // 部分更新：只覆盖请求体中显式传入的字段
-        if (dto.getDictType() != null) entity.setDictType(dto.getDictType());
+        if (dto.getDictType() != null) {
+            String dictType = normalizeRequiredCode(dto.getDictType());
+            ensureDictTypeAvailable(dictType, entity.getId());
+            entity.setDictType(dictType);
+        }
         if (dto.getDictTypeName() != null) entity.setDictTypeName(dto.getDictTypeName());
         if (dto.getItems() != null) entity.setItems(dto.getItems());
         if (dto.getRemark() != null) entity.setRemark(dto.getRemark());
-        mapper.updateById(entity);
+        try {
+            mapper.updateById(entity);
+        } catch (DuplicateKeyException e) {
+            throw new BusinessException(ResultCode.ALREADY_EXISTS, "字典类型已存在: " + entity.getDictType());
+        }
 
         List<Long> moduleIds;
         if (dto.getModuleIds() != null) {
@@ -115,6 +132,27 @@ public class DictServiceImpl implements DictService {
         relationMapper.delete(new LambdaQueryWrapper<PgModuleDict>()
                 .eq(PgModuleDict::getDictId, id));
         mapper.deleteById(id);
+    }
+
+    /**
+     * dictType 是页面绑定字典的业务键，必须全局唯一（只约束未删除行）。
+     * 预检查负责给出可读错误；并发下仍可能穿透，由唯一索引兜底。
+     */
+    private void ensureDictTypeAvailable(String dictType, Long excludeId) {
+        long count = mapper.selectCount(new LambdaQueryWrapper<PgDict>()
+                .eq(PgDict::getDictType, dictType)
+                .ne(excludeId != null, PgDict::getId, excludeId));
+        if (count > 0) {
+            throw new BusinessException(ResultCode.ALREADY_EXISTS, "字典类型已存在: " + dictType);
+        }
+    }
+
+    private String normalizeRequiredCode(String dictType) {
+        String normalized = dictType == null ? "" : dictType.trim();
+        if (normalized.isEmpty()) {
+            throw new BusinessException(ResultCode.PARAM_ERROR, "字典类型不能为空");
+        }
+        return normalized;
     }
 
     /**

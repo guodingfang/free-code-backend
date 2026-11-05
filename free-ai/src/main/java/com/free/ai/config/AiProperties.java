@@ -28,6 +28,7 @@ public class AiProperties {
     private Stream stream = new Stream();
     private Limits limits = new Limits();
     private Mongo mongo = new Mongo();
+    private Knowledge knowledge = new Knowledge();
 
     @Data
     public static class Provider {
@@ -104,5 +105,26 @@ public class AiProperties {
     @Data
     public static class Mongo {
         private boolean ensureIndexes = true;
+    }
+
+    /**
+     * free-knowledge 只读接入配置。
+     * <p>
+     * 目前只用于补齐页面场景缺失的 {@code componentCatalog}；知识域不可用时静默降级，
+     * 不影响生成。调用方不得复用 LLM WebClient，避免把模型密钥带到知识域。
+     */
+    @Data
+    public static class Knowledge {
+        private boolean enabled = true;
+        /** Nacos 服务名（不带协议和端口） */
+        private String serviceId = "free-knowledge";
+        private Duration connectTimeout = Duration.ofMillis(500);
+        private Duration readTimeout = Duration.ofMillis(1500);
+        /** 单次拉取的最大组件数，防止上下文超限 */
+        private int maxComponents = 200;
+        /** 成功结果的缓存时长 */
+        private Duration cacheTtl = Duration.ofMinutes(5);
+        /** 失败 / 空结果的负缓存时长 */
+        private Duration failureCacheTtl = Duration.ofSeconds(30);
     }
 }

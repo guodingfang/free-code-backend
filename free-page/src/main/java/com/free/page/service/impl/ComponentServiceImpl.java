@@ -48,7 +48,8 @@ public class ComponentServiceImpl implements ComponentService {
 
     @Override
     public PageResult<PgComponent> list(Integer page, Integer pageSize, String keyword, String type,
-                                        String groupName, String status, Integer includeContent) {
+                                        String groupName, String status, Integer includeContent,
+                                        Integer includeSchema) {
         Page<PgComponent> pageParam = new Page<>(page != null ? page : 1, pageSize != null ? pageSize : 10);
         Integer statusCode = resolveStatus(status);
         // type 支持 system / composite / business；不传则返回全部类别
@@ -63,6 +64,9 @@ public class ComponentServiceImpl implements ComponentService {
         Page<PgComponent> result = mapper.selectPage(pageParam, wrapper);
         if (includeContent != null && includeContent > 0) {
             fillContent(result.getRecords());
+        }
+        if (includeSchema != null && includeSchema > 0) {
+            fillSchema(result.getRecords());
         }
         // 批量解析作者现名；查不到时保留 author 快照
         Map<Long, String> authorNames = loadAuthorNames(result.getRecords());
@@ -270,6 +274,26 @@ public class ComponentServiceImpl implements ComponentService {
         // 两类内容都按 componentId 清理，兼容历史数据与 ref 不一致的情况
         schemaRepository.deleteByComponentId(String.valueOf(id));
         contentRepository.deleteByComponentId(String.valueOf(id));
+    }
+
+    private void fillSchema(List<PgComponent> components) {
+        if (components == null || components.isEmpty()) {
+            return;
+        }
+        Set<String> refs = components.stream()
+                .map(PgComponent::getSchemaRef)
+                .filter(Objects::nonNull)
+                .collect(Collectors.toSet());
+        if (refs.isEmpty()) {
+            return;
+        }
+        Map<String, Map<String, Object>> schemaById = new HashMap<>();
+        schemaRepository.findAllById(refs).forEach(doc -> {
+            if (doc.getId() != null && doc.getSchema() != null) {
+                schemaById.put(doc.getId(), doc.getSchema());
+            }
+        });
+        components.forEach(component -> component.setSchema(schemaById.get(component.getSchemaRef())));
     }
 
     private void fillContent(List<PgComponent> components) {

@@ -6,6 +6,7 @@ import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.free.common.constant.ResultCode;
 import com.free.common.core.PageResult;
 import com.free.common.exception.BusinessException;
+import com.free.page.client.KnowledgeIndexClient;
 import com.free.page.client.UserNameClient;
 import com.free.page.mapper.PgPageEnvMapper;
 import com.free.page.mapper.PgPageMapper;
@@ -35,6 +36,8 @@ import lombok.extern.slf4j.Slf4j;
 import org.springframework.data.mongodb.core.MongoTemplate;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 import org.springframework.util.StringUtils;
 
 import java.time.LocalDateTime;
@@ -67,6 +70,7 @@ public class PageServiceImpl implements PageService {
     private final TemplateSchemaRepository templateSchemaRepository;
     private final MongoTemplate mongoTemplate;
     private final UserNameClient userNameClient;
+    private final KnowledgeIndexClient knowledgeIndexClient;
 
     @Override
     public PageResult<PageMetaVO> list(Integer page, Integer pageSize, String keyword, String status,
@@ -399,6 +403,9 @@ public class PageServiceImpl implements PageService {
 
             // 发布即部署到目标环境（缺省 prod，保持原有语义）
             upsertEnvPointer(id, targetEnv, newVersion, versionDoc.getId(), operatorId, operator);
+
+            // 事务提交后再回调知识域重建页面索引；失败 fail-open，不影响发布结果
+            schedulePageIndex(id, page.getName(), page.getModuleId(), schema, newVersion);
         }
 
         return toMetaVO(page);
@@ -454,6 +461,24 @@ public class PageServiceImpl implements PageService {
 
         PgPageEnv pointer = upsertEnvPointer(id, targetEnv, version, versionRecord.getSchemaRef(), operatorId, operator);
         return toEnvVO(pointer);
+    }
+
+    /**
+     * 事务提交后再回调知识域，避免在数据库事务里发 HTTP，也避免事务回滚后留下错误索引。
+     */
+    private void schedulePageIndex(Long pageId, String pageName, Long moduleId,
+                                   PageSchemaDoc schema, Integer version) {
+        Runnable callback = () -> knowledgeIndexClient.indexPage(pageId, pageName, moduleId, schema, version);
+        if (TransactionSynchronizationManager.isSynchronizationActive()) {
+            TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+                @Override
+                public void afterCommit() {
+                    callback.run();
+                }
+            });
+        } else {
+            callback.run();
+        }
     }
 
     /**

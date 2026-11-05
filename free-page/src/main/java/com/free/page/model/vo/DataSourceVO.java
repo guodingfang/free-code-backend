@@ -28,6 +28,7 @@ public class DataSourceVO {
     private Map<String, Object> result;
     private Object mockData;
     private Object interceptors;
+    private Object contract;
     private LocalDateTime createdAt;
     private LocalDateTime updatedAt;
 }

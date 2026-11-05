@@ -9,7 +9,8 @@ import com.free.page.model.vo.ComponentImportResultVO;
 public interface ComponentService {
 
     PageResult<PgComponent> list(Integer page, Integer pageSize, String keyword, String type,
-                                 String groupName, String status, Integer includeContent);
+                                 String groupName, String status, Integer includeContent,
+                                 Integer includeSchema);
 
     /** 按 code upsert 批量导入组件，返回新建/更新计数 */
     ComponentImportResultVO importComponents(ComponentImportDTO dto, Long authorId, String author);

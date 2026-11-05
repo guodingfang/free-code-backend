@@ -21,4 +21,9 @@ public class ComponentListDTO extends GenericListDTO {
 
     @Schema(description = "是否返回 content 子树：1=返回，0/不传=不返回", example = "1")
     private Integer includeContent;
+
+    @Schema(description = "是否返回 schema 描述符（system/business 的 attrs/config/events/slots）："
+            + "1=返回，0/不传=不返回。供知识域同步组件契约使用，编辑器面板不需要",
+            example = "0")
+    private Integer includeSchema;
 }

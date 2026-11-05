@@ -20,5 +20,7 @@ public class SysMenu extends BaseEntity {
     private String path;
     private Integer sort;
     private Integer visible;
-    private Integer type;
+
+    /** catalog 目录 / menu 菜单 / button 按钮，见 {@link com.free.system.model.enums.MenuType} */
+    private String type;
 }

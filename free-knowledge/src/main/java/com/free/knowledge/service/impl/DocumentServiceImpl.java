@@ -1,0 +1,640 @@
+package com.free.knowledge.service.impl;
+
+import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+import com.baomidou.mybatisplus.core.toolkit.IdWorker;
+import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
+import com.free.common.constant.ResultCode;
+import com.free.common.core.PageResult;
+import com.free.common.exception.BusinessException;
+import com.free.knowledge.config.KnowledgeProperties;
+import com.free.knowledge.mapper.RqChunkMapper;
+import com.free.knowledge.mapper.RqDocumentMapper;
+import com.free.knowledge.mapper.RqDocumentVersionMapper;
+import com.free.knowledge.model.document.DocumentContentDoc;
+import com.free.knowledge.model.dto.DocumentChunkListDTO;
+import com.free.knowledge.model.dto.DocumentImportDTO;
+import com.free.knowledge.model.dto.DocumentListDTO;
+import com.free.knowledge.model.dto.DocumentReindexDTO;
+import com.free.knowledge.model.dto.DocumentUpdateDTO;
+import com.free.knowledge.model.dto.DocumentVersionListDTO;
+import com.free.knowledge.model.entity.RqChunk;
+import com.free.knowledge.model.entity.RqDocument;
+import com.free.knowledge.model.entity.RqDocumentVersion;
+import com.free.knowledge.model.vo.ChunkVO;
+import com.free.knowledge.model.vo.DocumentDetailVO;
+import com.free.knowledge.model.vo.DocumentVO;
+import com.free.knowledge.model.vo.DocumentVersionVO;
+import com.free.knowledge.model.vo.ImportResultVO;
+import com.free.knowledge.model.vo.ReindexResultVO;
+import com.free.knowledge.repository.DocumentContentRepository;
+import com.free.knowledge.service.DocLinkService;
+import com.free.knowledge.service.DocumentService;
+import com.free.knowledge.service.JobService;
+import com.free.knowledge.service.support.ChunkTypeClassifier;
+import com.free.knowledge.service.support.KnowledgeConstants;
+import com.free.knowledge.service.support.MarkdownChunker;
+import com.free.knowledge.service.support.MarkdownParser;
+import com.free.knowledge.util.HashUtils;
+import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+
+import java.time.LocalDateTime;
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.Set;
+
+@Slf4j
+@Service
+@RequiredArgsConstructor
+public class DocumentServiceImpl implements DocumentService {
+
+    private static final int CHUNK_PREVIEW_LIMIT = 200;
+    private static final int CHUNK_PREVIEW_CHARS = 500;
+    private static final int MAX_TAGS = 20;
+    private static final int MAX_TAG_LENGTH = 50;
+    private static final int MAX_TITLE_LENGTH = 255;
+
+    private final RqDocumentMapper documentMapper;
+    private final RqDocumentVersionMapper versionMapper;
+    private final RqChunkMapper chunkMapper;
+    private final DocumentContentRepository contentRepository;
+    private final MarkdownParser markdownParser;
+    private final MarkdownChunker markdownChunker;
+    private final ChunkTypeClassifier chunkTypeClassifier;
+    private final KnowledgeProperties properties;
+    private final JobService jobService;
+    private final DocLinkService docLinkService;
+
+    @Override
+    public PageResult<DocumentVO> list(DocumentListDTO dto) {
+        int pageNo = dto.getPage() != null && dto.getPage() > 0 ? dto.getPage() : 1;
+        int pageSize = dto.getPageSize() != null ? Math.min(Math.max(dto.getPageSize(), 1), 100) : 10;
+
+        String docType = normalizeOptionalEnum(dto.getDocType(), KnowledgeConstants.DOC_TYPES, "docType");
+        String status = normalizeOptionalEnum(dto.getStatus(), KnowledgeConstants.DOC_STATUSES, "status");
+        String sensitivity = normalizeOptionalEnum(dto.getSensitivity(),
+                KnowledgeConstants.SENSITIVITIES, "sensitivity");
+        String tag = dto.getTag() == null ? null : dto.getTag().trim();
+
+        LambdaQueryWrapper<RqDocument> wrapper = new LambdaQueryWrapper<RqDocument>()
+                .like(dto.getKeyword() != null && !dto.getKeyword().isBlank(),
+                        RqDocument::getTitle, dto.getKeyword())
+                // tags 是 JSON 数组，按单标签精确匹配
+                .apply(tag != null && !tag.isBlank(),
+                        "JSON_CONTAINS(tags, JSON_QUOTE({0}))", tag)
+                .eq(dto.getOwnerId() != null, RqDocument::getOwnerId, dto.getOwnerId())
+                .eq(docType != null, RqDocument::getDocType, docType)
+                .eq(dto.getModuleId() != null, RqDocument::getModuleId, dto.getModuleId())
+                .eq(status != null, RqDocument::getStatus, status)
+                .eq(sensitivity != null, RqDocument::getSensitivity, sensitivity)
+                .orderByDesc(RqDocument::getUpdatedAt);
+
+        Page<RqDocument> result = documentMapper.selectPage(new Page<>(pageNo, pageSize), wrapper);
+        Map<Long, RqDocumentVersion> currentVersions = loadCurrentVersions(result.getRecords());
+        List<DocumentVO> list = result.getRecords().stream()
+                .map(document -> toDocumentVO(document, currentVersions.get(document.getId())))
+                .toList();
+        return PageResult.of(list, result.getTotal());
+    }
+
+    @Override
+    @Transactional
+    public ImportResultVO importDocument(DocumentImportDTO dto, Long userId, String username) {
+        validateImport(dto);
+        String title = dto.getTitle().trim();
+        String content = dto.getContentMd();
+        String docType = normalizeEnum(dto.getDocType(), KnowledgeConstants.DOC_TYPES,
+                "other", "docType");
+        String sensitivity = normalizeEnum(dto.getSensitivity(), KnowledgeConstants.SENSITIVITIES,
+                KnowledgeConstants.SENSITIVITY_INTERNAL, "sensitivity");
+        List<String> tags = normalizeTags(dto.getTags());
+
+        MarkdownParser.ParseResult parsed = markdownParser.parse(content);
+        List<MarkdownChunker.ChunkDraft> drafts = markdownChunker.chunk(title, parsed.blocks());
+        if (drafts.isEmpty()) {
+            throw new BusinessException(ResultCode.BUSINESS_ERROR, "文档内容为空，无法切块");
+        }
+        String contentHash = computeContentHash(content);
+
+        boolean newDocument = dto.getDocumentId() == null;
+        RqDocument document;
+        int version;
+        if (newDocument) {
+            long documentId = IdWorker.getId();
+            document = new RqDocument();
+            document.setId(documentId);
+            document.setCode("DOC-" + documentId);
+            document.setSourceType(KnowledgeConstants.SOURCE_MANUAL);
+            document.setStatus(KnowledgeConstants.STATUS_ACTIVE);
+            document.setOwnerId(userId);
+            document.setOwnerName(username);
+            document.setCurrentVersion(0);
+            document.setTitle(title);
+            document.setModuleId(dto.getModuleId());
+            document.setDocType(docType);
+            document.setSensitivity(sensitivity);
+            document.setTags(tags);
+            documentMapper.insert(document);
+            version = 1;
+        } else {
+            document = requireDocument(dto.getDocumentId());
+            RqDocumentVersion existing = findVersionByHash(document.getId(), contentHash);
+            if (existing != null) {
+                // 相同内容重复导入：直接返回已有版本，不重复切块
+                return toImportResult(document, existing);
+            }
+            document.setTitle(title);
+            if (dto.getModuleId() != null) {
+                document.setModuleId(dto.getModuleId());
+            }
+            if (dto.getDocType() != null && !dto.getDocType().isBlank()) {
+                document.setDocType(docType);
+            }
+            if (dto.getSensitivity() != null && !dto.getSensitivity().isBlank()) {
+                document.setSensitivity(sensitivity);
+            }
+            if (dto.getTags() != null) {
+                document.setTags(tags);
+            }
+            version = safeInt(document.getCurrentVersion()) + 1;
+        }
+
+        Long jobId = jobService.begin(KnowledgeConstants.JOB_INGEST, document.getId(),
+                userId, username, document.getModuleId(), null);
+        long start = System.currentTimeMillis();
+        try {
+            RqDocumentVersion documentVersion = new RqDocumentVersion();
+            documentVersion.setDocumentId(document.getId());
+            documentVersion.setVersion(version);
+            documentVersion.setContentHash(contentHash);
+            documentVersion.setCharCount(content.length());
+            documentVersion.setHeadingCount(parsed.headingCount());
+            documentVersion.setChunkCount(drafts.size());
+            documentVersion.setParserVersion(MarkdownParser.PARSER_VERSION);
+            documentVersion.setChunkerVersion(MarkdownChunker.CHUNKER_VERSION);
+            documentVersion.setIngestStatus(KnowledgeConstants.INGEST_PENDING);
+            documentVersion.setOperatorId(userId);
+            documentVersion.setOperator(username);
+            versionMapper.insert(documentVersion);
+
+            DocumentContentDoc contentDoc = new DocumentContentDoc();
+            contentDoc.setDocumentId(document.getId());
+            contentDoc.setVersion(version);
+            contentDoc.setFormat("markdown");
+            contentDoc.setRawText(content);
+            contentDoc.setBlocks(parsed.blocks());
+            contentDoc.setOutline(parsed.outline());
+            contentDoc.setContentHash(contentHash);
+            contentDoc.setParserVersion(MarkdownParser.PARSER_VERSION);
+            contentDoc.setCreatedAt(LocalDateTime.now());
+            contentDoc = contentRepository.save(contentDoc);
+
+            documentVersion.setContentRef(contentDoc.getId());
+            documentVersion.setIngestStatus(KnowledgeConstants.INGEST_CHUNKED);
+            versionMapper.updateById(documentVersion);
+
+            insertChunks(document, version, drafts, tags);
+
+            document.setCurrentVersion(version);
+            documentMapper.updateById(document);
+
+            jobService.succeed(jobId, KnowledgeConstants.INGEST_CHUNKED,
+                    System.currentTimeMillis() - start);
+            return toImportResult(document, documentVersion);
+        } catch (RuntimeException e) {
+            jobService.fail(jobId, "INGEST_FAILED", errorMessage(e),
+                    System.currentTimeMillis() - start);
+            throw e;
+        }
+    }
+
+    @Override
+    public DocumentDetailVO detail(Long id) {
+        RqDocument document = requireDocument(id);
+        List<RqDocumentVersion> versions = versionMapper.selectList(
+                new LambdaQueryWrapper<RqDocumentVersion>()
+                        .eq(RqDocumentVersion::getDocumentId, id)
+                        .orderByDesc(RqDocumentVersion::getVersion));
+        RqDocumentVersion current = versions.stream()
+                .filter(v -> v.getVersion().equals(document.getCurrentVersion()))
+                .findFirst()
+                .orElse(null);
+
+        DocumentDetailVO vo = new DocumentDetailVO();
+        fillDocumentDetail(vo, document, current);
+        vo.setVersions(versions.stream().map(this::toVersionVO).toList());
+
+        List<RqChunk> chunks = current == null ? List.of() : chunkMapper.selectList(
+                new LambdaQueryWrapper<RqChunk>()
+                        .eq(RqChunk::getDocumentId, id)
+                        .eq(RqChunk::getVersion, current.getVersion())
+                        .orderByAsc(RqChunk::getChunkNo)
+                        .last("LIMIT " + CHUNK_PREVIEW_LIMIT));
+        vo.setChunks(chunks.stream().map(chunk -> toChunkVO(chunk, true)).toList());
+        vo.setPageLinks(docLinkService.listPageLinksByDocument(id));
+        vo.setMetricLinks(docLinkService.listMetricLinksByDocument(id));
+        return vo;
+    }
+
+    @Override
+    public PageResult<ChunkVO> listChunks(DocumentChunkListDTO dto) {
+        RqDocument document = requireDocument(dto.getDocumentId());
+        int version = dto.getVersion() != null
+                ? dto.getVersion()
+                : safeInt(document.getCurrentVersion());
+        if (version <= 0) {
+            return PageResult.of(List.of(), 0);
+        }
+        int pageNo = dto.getPage() != null && dto.getPage() > 0 ? dto.getPage() : 1;
+        int pageSize = dto.getPageSize() != null ? Math.min(Math.max(dto.getPageSize(), 1), 200) : 20;
+        Page<RqChunk> result = chunkMapper.selectPage(new Page<>(pageNo, pageSize),
+                new LambdaQueryWrapper<RqChunk>()
+                        .eq(RqChunk::getDocumentId, dto.getDocumentId())
+                        .eq(RqChunk::getVersion, version)
+                        .orderByAsc(RqChunk::getChunkNo));
+        return PageResult.of(
+                result.getRecords().stream().map(chunk -> toChunkVO(chunk, false)).toList(),
+                result.getTotal());
+    }
+
+    @Override
+    public PageResult<DocumentVersionVO> listVersions(DocumentVersionListDTO dto) {
+        requireDocument(dto.getDocumentId());
+        int pageNo = dto.getPage() != null && dto.getPage() > 0 ? dto.getPage() : 1;
+        int pageSize = dto.getPageSize() != null ? Math.min(Math.max(dto.getPageSize(), 1), 100) : 20;
+        Page<RqDocumentVersion> result = versionMapper.selectPage(new Page<>(pageNo, pageSize),
+                new LambdaQueryWrapper<RqDocumentVersion>()
+                        .eq(RqDocumentVersion::getDocumentId, dto.getDocumentId())
+                        .orderByDesc(RqDocumentVersion::getVersion));
+        return PageResult.of(result.getRecords().stream().map(this::toVersionVO).toList(),
+                result.getTotal());
+    }
+
+    @Override
+    @Transactional
+    public DocumentVO update(DocumentUpdateDTO dto) {
+        RqDocument document = requireDocument(dto.getId());
+        if (dto.getTitle() != null) {
+            String title = dto.getTitle().trim();
+            if (title.isEmpty()) {
+                throw new BusinessException(ResultCode.PARAM_ERROR, "title 不能为空");
+            }
+            if (title.length() > MAX_TITLE_LENGTH) {
+                throw new BusinessException(ResultCode.PARAM_ERROR, "title 不能超过 255 字符");
+            }
+            document.setTitle(title);
+        }
+        if (dto.getModuleId() != null) {
+            document.setModuleId(dto.getModuleId());
+        }
+        if (dto.getDocType() != null && !dto.getDocType().isBlank()) {
+            document.setDocType(normalizeEnum(dto.getDocType(), KnowledgeConstants.DOC_TYPES,
+                    null, "docType"));
+        }
+        if (dto.getTags() != null) {
+            document.setTags(normalizeTags(dto.getTags()));
+        }
+        if (dto.getSensitivity() != null && !dto.getSensitivity().isBlank()) {
+            document.setSensitivity(normalizeEnum(dto.getSensitivity(),
+                    KnowledgeConstants.SENSITIVITIES, null, "sensitivity"));
+        }
+        if (dto.getStatus() != null && !dto.getStatus().isBlank()) {
+            document.setStatus(normalizeEnum(dto.getStatus(), KnowledgeConstants.DOC_STATUSES,
+                    null, "status"));
+        }
+        documentMapper.updateById(document);
+        return toDocumentVO(document, findVersion(document.getId(), document.getCurrentVersion()));
+    }
+
+    @Override
+    @Transactional
+    public void delete(Long id) {
+        requireDocument(id);
+        chunkMapper.delete(new LambdaQueryWrapper<RqChunk>()
+                .eq(RqChunk::getDocumentId, id));
+        versionMapper.delete(new LambdaQueryWrapper<RqDocumentVersion>()
+                .eq(RqDocumentVersion::getDocumentId, id));
+        documentMapper.deleteById(id);
+    }
+
+    @Override
+    @Transactional
+    public ReindexResultVO reindex(DocumentReindexDTO dto, Long userId, String username) {
+        RqDocument document = requireDocument(dto.getId());
+        int versionNo = dto.getVersion() != null
+                ? dto.getVersion()
+                : safeInt(document.getCurrentVersion());
+        if (versionNo <= 0) {
+            throw new BusinessException(ResultCode.PARAM_ERROR, "文档尚未入库，无法重建索引");
+        }
+        RqDocumentVersion documentVersion = findVersion(document.getId(), versionNo);
+        if (documentVersion == null) {
+            throw new BusinessException(ResultCode.NOT_FOUND, "文档版本不存在: " + versionNo);
+        }
+        DocumentContentDoc contentDoc = contentRepository
+                .findByDocumentIdAndVersion(document.getId(), versionNo)
+                .orElseThrow(() -> new BusinessException(ResultCode.NOT_FOUND,
+                        "文档原文不存在，无法重建索引"));
+        String rawText = contentDoc.getRawText() == null ? "" : contentDoc.getRawText();
+        MarkdownParser.ParseResult parsed = markdownParser.parse(rawText);
+        List<MarkdownChunker.ChunkDraft> drafts = markdownChunker.chunk(document.getTitle(), parsed.blocks());
+        if (drafts.isEmpty()) {
+            throw new BusinessException(ResultCode.BUSINESS_ERROR, "文档内容为空，无法切块");
+        }
+
+        Long jobId = jobService.begin(KnowledgeConstants.JOB_REINDEX, document.getId(),
+                userId, username, document.getModuleId(), null);
+        long start = System.currentTimeMillis();
+        try {
+            chunkMapper.deleteByDocumentVersion(document.getId(), versionNo);
+            insertChunks(document, versionNo, drafts,
+                    document.getTags() == null ? List.of() : document.getTags());
+
+            documentVersion.setCharCount(rawText.length());
+            documentVersion.setHeadingCount(parsed.headingCount());
+            documentVersion.setChunkCount(drafts.size());
+            documentVersion.setParserVersion(MarkdownParser.PARSER_VERSION);
+            documentVersion.setChunkerVersion(MarkdownChunker.CHUNKER_VERSION);
+            documentVersion.setIngestStatus(KnowledgeConstants.INGEST_CHUNKED);
+            documentVersion.setErrorMessage(null);
+            versionMapper.updateById(documentVersion);
+
+            jobService.succeed(jobId, KnowledgeConstants.INGEST_CHUNKED,
+                    System.currentTimeMillis() - start);
+
+            ReindexResultVO vo = new ReindexResultVO();
+            vo.setDocumentId(document.getId());
+            vo.setVersion(versionNo);
+            vo.setCharCount(rawText.length());
+            vo.setHeadingCount(parsed.headingCount());
+            vo.setChunkCount(drafts.size());
+            vo.setIngestStatus(KnowledgeConstants.INGEST_CHUNKED);
+            return vo;
+        } catch (RuntimeException e) {
+            jobService.fail(jobId, "REINDEX_FAILED", errorMessage(e),
+                    System.currentTimeMillis() - start);
+            throw e;
+        }
+    }
+
+    private void insertChunks(RqDocument document, int version,
+                              List<MarkdownChunker.ChunkDraft> drafts, List<String> tags) {
+        for (MarkdownChunker.ChunkDraft draft : drafts) {
+            RqChunk chunk = new RqChunk();
+            chunk.setDocumentId(document.getId());
+            chunk.setVersion(version);
+            chunk.setChunkNo(draft.chunkNo());
+            chunk.setChunkType(draft.chunkType());
+            chunk.setHeadingPath(truncate(draft.headingPath(), 500));
+            chunk.setText(draft.text());
+            chunk.setTextLen(draft.text().length());
+            chunk.setModuleId(document.getModuleId());
+            chunk.setTags(tags);
+            chunk.setSensitivity(document.getSensitivity());
+            chunk.setContentHash(HashUtils.sha256(draft.text()));
+            chunk.setEmbeddingStatus(KnowledgeConstants.EMBEDDING_NONE);
+            chunk.setMetricCodes(chunkTypeClassifier.extractMetricCodes(draft.text()));
+            chunkMapper.insert(chunk);
+        }
+    }
+
+    private void validateImport(DocumentImportDTO dto) {
+        String title = dto.getTitle() == null ? "" : dto.getTitle().trim();
+        if (title.isEmpty()) {
+            throw new BusinessException(ResultCode.PARAM_ERROR, "title 不能为空");
+        }
+        if (title.length() > MAX_TITLE_LENGTH) {
+            throw new BusinessException(ResultCode.PARAM_ERROR, "title 不能超过 255 字符");
+        }
+        String content = dto.getContentMd();
+        if (content == null || content.isBlank()) {
+            throw new BusinessException(ResultCode.PARAM_ERROR, "contentMd 不能为空");
+        }
+        if (content.length() > properties.getIngest().getMaxContentChars()) {
+            throw new BusinessException(ResultCode.PARAM_ERROR,
+                    "contentMd 超过上限 " + properties.getIngest().getMaxContentChars() + " 字符");
+        }
+    }
+
+    private String computeContentHash(String content) {
+        KnowledgeProperties.Chunk chunk = properties.getChunk();
+        String input = content
+                + "|parser=" + MarkdownParser.PARSER_VERSION
+                + "|chunker=" + MarkdownChunker.CHUNKER_VERSION
+                + "|target=" + chunk.getTargetSize()
+                + "|max=" + chunk.getMaxSize()
+                + "|min=" + chunk.getMinSize()
+                + "|overlap=" + chunk.getOverlap();
+        return HashUtils.sha256(input);
+    }
+
+    private RqDocument requireDocument(Long id) {
+        if (id == null) {
+            throw new BusinessException(ResultCode.PARAM_ERROR, "id 不能为空");
+        }
+        RqDocument document = documentMapper.selectById(id);
+        if (document == null) {
+            throw new BusinessException(ResultCode.NOT_FOUND, "文档不存在: " + id);
+        }
+        return document;
+    }
+
+    private RqDocumentVersion findVersion(Long documentId, Integer version) {
+        if (documentId == null || version == null || version <= 0) {
+            return null;
+        }
+        return versionMapper.selectOne(new LambdaQueryWrapper<RqDocumentVersion>()
+                .eq(RqDocumentVersion::getDocumentId, documentId)
+                .eq(RqDocumentVersion::getVersion, version));
+    }
+
+    private RqDocumentVersion findVersionByHash(Long documentId, String contentHash) {
+        return versionMapper.selectOne(new LambdaQueryWrapper<RqDocumentVersion>()
+                .eq(RqDocumentVersion::getDocumentId, documentId)
+                .eq(RqDocumentVersion::getContentHash, contentHash));
+    }
+
+    private Map<Long, RqDocumentVersion> loadCurrentVersions(List<RqDocument> documents) {
+        if (documents.isEmpty()) {
+            return Map.of();
+        }
+        List<Long> ids = documents.stream().map(RqDocument::getId).toList();
+        List<RqDocumentVersion> versions = versionMapper.selectList(
+                new LambdaQueryWrapper<RqDocumentVersion>()
+                        .in(RqDocumentVersion::getDocumentId, ids));
+        Map<Long, RqDocumentVersion> result = new HashMap<>();
+        for (RqDocument document : documents) {
+            Integer current = document.getCurrentVersion();
+            versions.stream()
+                    .filter(v -> v.getDocumentId().equals(document.getId())
+                            && v.getVersion().equals(current))
+                    .findFirst()
+                    .ifPresent(v -> result.put(document.getId(), v));
+        }
+        return result;
+    }
+
+    private DocumentVO toDocumentVO(RqDocument document, RqDocumentVersion currentVersion) {
+        DocumentVO vo = new DocumentVO();
+        fillDocumentVO(vo, document, currentVersion);
+        return vo;
+    }
+
+    private void fillDocumentVO(DocumentVO vo, RqDocument document, RqDocumentVersion currentVersion) {
+        vo.setId(document.getId());
+        vo.setCode(document.getCode());
+        vo.setTitle(document.getTitle());
+        vo.setDocType(document.getDocType());
+        vo.setSourceType(document.getSourceType());
+        vo.setModuleId(document.getModuleId());
+        vo.setStatus(document.getStatus());
+        vo.setSensitivity(document.getSensitivity());
+        vo.setOwnerId(document.getOwnerId());
+        vo.setOwnerName(document.getOwnerName());
+        vo.setTags(document.getTags() == null ? List.of() : document.getTags());
+        vo.setCurrentVersion(safeInt(document.getCurrentVersion()));
+        vo.setChunkCount(currentVersion == null ? 0 : safeInt(currentVersion.getChunkCount()));
+        vo.setCharCount(currentVersion == null ? 0 : safeInt(currentVersion.getCharCount()));
+        vo.setIngestStatus(currentVersion == null ? null : currentVersion.getIngestStatus());
+        vo.setErrorMessage(currentVersion == null ? null : currentVersion.getErrorMessage());
+        vo.setCreatedAt(document.getCreatedAt());
+        vo.setUpdatedAt(document.getUpdatedAt());
+    }
+
+    private void fillDocumentDetail(DocumentDetailVO vo, RqDocument document,
+                                    RqDocumentVersion currentVersion) {
+        vo.setId(document.getId());
+        vo.setCode(document.getCode());
+        vo.setTitle(document.getTitle());
+        vo.setDocType(document.getDocType());
+        vo.setSourceType(document.getSourceType());
+        vo.setModuleId(document.getModuleId());
+        vo.setStatus(document.getStatus());
+        vo.setSensitivity(document.getSensitivity());
+        vo.setOwnerId(document.getOwnerId());
+        vo.setOwnerName(document.getOwnerName());
+        vo.setTags(document.getTags() == null ? List.of() : document.getTags());
+        vo.setCurrentVersion(currentVersion == null ? null : toVersionVO(currentVersion));
+        vo.setCreatedAt(document.getCreatedAt());
+        vo.setUpdatedAt(document.getUpdatedAt());
+    }
+
+    private DocumentVersionVO toVersionVO(RqDocumentVersion version) {
+        DocumentVersionVO vo = new DocumentVersionVO();
+        vo.setId(version.getId());
+        vo.setDocumentId(version.getDocumentId());
+        vo.setVersion(version.getVersion());
+        vo.setContentHash(version.getContentHash());
+        vo.setCharCount(version.getCharCount());
+        vo.setHeadingCount(version.getHeadingCount());
+        vo.setChunkCount(version.getChunkCount());
+        vo.setParserVersion(version.getParserVersion());
+        vo.setChunkerVersion(version.getChunkerVersion());
+        vo.setIngestStatus(version.getIngestStatus());
+        vo.setErrorMessage(version.getErrorMessage());
+        vo.setOperatorId(version.getOperatorId());
+        vo.setOperator(version.getOperator());
+        vo.setCreatedAt(version.getCreatedAt());
+        vo.setUpdatedAt(version.getUpdatedAt());
+        return vo;
+    }
+
+    private ChunkVO toChunkVO(RqChunk chunk, boolean preview) {
+        ChunkVO vo = new ChunkVO();
+        vo.setId(chunk.getId());
+        vo.setChunkNo(chunk.getChunkNo());
+        vo.setChunkType(chunk.getChunkType());
+        vo.setHeadingPath(chunk.getHeadingPath());
+        String text = chunk.getText() == null ? "" : chunk.getText();
+        boolean truncated = preview && text.length() > CHUNK_PREVIEW_CHARS;
+        vo.setText(truncated ? text.substring(0, CHUNK_PREVIEW_CHARS) + "…" : text);
+        vo.setTextLen(chunk.getTextLen());
+        vo.setTruncated(truncated);
+        vo.setMetricCodes(chunk.getMetricCodes() == null ? List.of() : chunk.getMetricCodes());
+        vo.setEmbeddingStatus(toExternalEmbeddingStatus(chunk.getEmbeddingStatus()));
+        return vo;
+    }
+
+    private String toExternalEmbeddingStatus(String status) {
+        return KnowledgeConstants.EMBEDDING_NONE.equals(status)
+                ? KnowledgeConstants.EMBEDDING_SKIPPED
+                : status;
+    }
+
+    private ImportResultVO toImportResult(RqDocument document, RqDocumentVersion version) {
+        ImportResultVO vo = new ImportResultVO();
+        vo.setDocumentId(version.getDocumentId());
+        vo.setCode(document.getCode());
+        vo.setVersion(version.getVersion());
+        vo.setCharCount(version.getCharCount());
+        vo.setHeadingCount(version.getHeadingCount());
+        vo.setChunkCount(version.getChunkCount());
+        vo.setIngestStatus(version.getIngestStatus());
+        vo.setErrorMessage(version.getErrorMessage());
+        return vo;
+    }
+
+    private String normalizeEnum(String value, Set<String> allowed, String defaultValue, String field) {
+        if (value == null || value.isBlank()) {
+            return defaultValue;
+        }
+        String normalized = value.trim().toLowerCase(Locale.ROOT);
+        if (!allowed.contains(normalized)) {
+            throw new BusinessException(ResultCode.PARAM_ERROR,
+                    field + " 不支持: " + value + "，可选值 " + allowed);
+        }
+        return normalized;
+    }
+
+    private String normalizeOptionalEnum(String value, Set<String> allowed, String field) {
+        if (value == null || value.isBlank()) {
+            return null;
+        }
+        return normalizeEnum(value, allowed, null, field);
+    }
+
+    private List<String> normalizeTags(List<String> tags) {
+        if (tags == null) {
+            return List.of();
+        }
+        LinkedHashSet<String> result = new LinkedHashSet<>();
+        for (String raw : tags) {
+            if (raw == null || raw.isBlank()) {
+                continue;
+            }
+            String tag = raw.trim();
+            if (tag.length() > MAX_TAG_LENGTH) {
+                throw new BusinessException(ResultCode.PARAM_ERROR,
+                        "单个标签不能超过 " + MAX_TAG_LENGTH + " 字符");
+            }
+            result.add(tag);
+        }
+        if (result.size() > MAX_TAGS) {
+            throw new BusinessException(ResultCode.PARAM_ERROR,
+                    "标签数量不能超过 " + MAX_TAGS + " 个");
+        }
+        return new ArrayList<>(result);
+    }
+
+    private int safeInt(Integer value) {
+        return value == null ? 0 : value;
+    }
+
+    private String truncate(String value, int max) {
+        if (value == null) {
+            return null;
+        }
+        return value.length() <= max ? value : value.substring(0, max);
+    }
+
+    private String errorMessage(Throwable e) {
+        String message = e.getMessage();
+        return message == null || message.isBlank() ? e.getClass().getSimpleName() : message;
+    }
+}

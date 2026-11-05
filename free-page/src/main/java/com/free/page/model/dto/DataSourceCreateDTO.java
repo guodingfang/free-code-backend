@@ -51,4 +51,7 @@ public class DataSourceCreateDTO {
 
     @Schema(description = "拦截器配置")
     private Object interceptors;
+
+    @Schema(description = "数据契约：request / responseData 样例与字段类型，按环境可用 valueByEnv 覆盖")
+    private Object contract;
 }

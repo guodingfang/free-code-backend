@@ -9,6 +9,7 @@ import com.free.system.mapper.SysRoleMenuMapper;
 import com.free.system.model.dto.MenuCreateDTO;
 import com.free.system.model.entity.SysMenu;
 import com.free.system.model.entity.SysRoleMenu;
+import com.free.system.model.enums.MenuType;
 import com.free.system.model.vo.MenuVO;
 import com.free.system.service.MenuService;
 import lombok.RequiredArgsConstructor;
@@ -86,7 +87,7 @@ public class MenuServiceImpl implements MenuService {
         menu.setPath(dto.getPath());
         menu.setSort(dto.getSort() != null ? dto.getSort() : 0);
         menu.setVisible(dto.getVisible() != null ? dto.getVisible() : 1);
-        menu.setType(dto.getType() != null ? dto.getType() : 1);
+        menu.setType(MenuType.normalize(dto.getType(), MenuType.MENU.getCode()));
         menuMapper.insert(menu);
 
         return toVO(menu);
@@ -108,7 +109,7 @@ public class MenuServiceImpl implements MenuService {
         if (dto.getPath() != null) menu.setPath(dto.getPath());
         if (dto.getSort() != null) menu.setSort(dto.getSort());
         if (dto.getVisible() != null) menu.setVisible(dto.getVisible());
-        if (dto.getType() != null) menu.setType(dto.getType());
+        if (dto.getType() != null) menu.setType(MenuType.normalize(dto.getType(), null));
         menuMapper.updateById(menu);
 
         return toVO(menu);
