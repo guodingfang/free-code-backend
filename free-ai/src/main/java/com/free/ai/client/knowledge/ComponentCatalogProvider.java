@@ -1,4 +1,4 @@
-package com.free.ai.client;
+package com.free.ai.client.knowledge;
 
 import com.fasterxml.jackson.databind.JsonNode;
 

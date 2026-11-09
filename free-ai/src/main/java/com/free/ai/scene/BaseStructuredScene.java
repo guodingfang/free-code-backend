@@ -1,6 +1,6 @@
 package com.free.ai.scene;
 
-import com.free.ai.client.ChatMessage;
+import com.free.ai.client.chat.ChatMessage;
 import com.free.ai.model.dto.ChatStreamDTO;
 import com.free.ai.prompt.PromptService;
 import com.free.ai.service.ParsedResult;

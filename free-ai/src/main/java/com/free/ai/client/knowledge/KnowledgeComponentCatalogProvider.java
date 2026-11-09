@@ -1,4 +1,4 @@
-package com.free.ai.client;
+package com.free.ai.client.knowledge;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -6,6 +6,7 @@ import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.free.ai.config.AiProperties;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.http.HttpEntity;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
@@ -39,7 +40,8 @@ public class KnowledgeComponentCatalogProvider implements ComponentCatalogProvid
 
     private volatile CacheEntry cache = new CacheEntry(null, 0L);
 
-    public KnowledgeComponentCatalogProvider(RestTemplate knowledgeRestTemplate,
+    public KnowledgeComponentCatalogProvider(
+                                             @Qualifier("knowledgeRestTemplate") RestTemplate knowledgeRestTemplate,
                                              ObjectMapper objectMapper,
                                              AiProperties properties) {
         this.knowledgeRestTemplate = knowledgeRestTemplate;

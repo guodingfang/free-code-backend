@@ -1,23 +1,23 @@
-package com.free.ai.client;
+package com.free.ai.client.chat;
 
 import com.free.ai.support.AiJson;
 import org.junit.jupiter.api.Test;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
-class DeepSeekChunkParserTest {
+class ChatChunkParserTest {
 
-    private final DeepSeekChunkParser parser = new DeepSeekChunkParser(new AiJson());
+    private final ChatChunkParser parser = new ChatChunkParser(new AiJson());
 
     @Test
     void parsesReasoningChunk() {
         ChatChunk chunk = parser.parse("""
-                {"id":"1","model":"deepseek-v4-pro","choices":[{"index":0,"delta":{"reasoning_content":"先分析"},"finish_reason":null}]}
+                {"id":"1","model":"upstream-model-a","choices":[{"index":0,"delta":{"reasoning_content":"先分析"},"finish_reason":null}]}
                 """);
         assertThat(chunk).isNotNull();
         assertThat(chunk.getReasoningContent()).isEqualTo("先分析");
         assertThat(chunk.getContent()).isNull();
-        assertThat(chunk.getUpstreamModel()).isEqualTo("deepseek-v4-pro");
+        assertThat(chunk.getUpstreamModel()).isEqualTo("upstream-model-a");
     }
 
     @Test
@@ -33,12 +33,12 @@ class DeepSeekChunkParserTest {
     @Test
     void parsesUsageOnlyChunk() {
         ChatChunk chunk = parser.parse("""
-                {"model":"deepseek-v4-flash","choices":[],"usage":{"prompt_tokens":10,"completion_tokens":20,"total_tokens":30}}
+                {"model":"upstream-model-b","choices":[],"usage":{"prompt_tokens":10,"completion_tokens":20,"total_tokens":30}}
                 """);
         assertThat(chunk).isNotNull();
         assertThat(chunk.getUsage()).isNotNull();
         assertThat(chunk.getUsage().getTotalTokens()).isEqualTo(30);
-        assertThat(chunk.getUpstreamModel()).isEqualTo("deepseek-v4-flash");
+        assertThat(chunk.getUpstreamModel()).isEqualTo("upstream-model-b");
     }
 
     @Test

@@ -1,4 +1,4 @@
-package com.free.ai.client;
+package com.free.ai.client.chat;
 
 /**
  * 上游非 2xx 响应。body 只用于内部映射与排障，不原样返回给前端。

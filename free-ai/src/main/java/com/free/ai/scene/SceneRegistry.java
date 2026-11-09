@@ -27,7 +27,9 @@ public class SceneRegistry {
                          AiProperties properties,
                          PromptService prompts) {
         Map<String, AiSceneHandler> map = new LinkedHashMap<>();
-        List<String> allowedModels = properties.getModels().getAllowed();
+        List<String> allowedModels = properties.getModels().getAllowed() == null
+                ? List.of()
+                : properties.getModels().getAllowed().stream().filter(StringUtils::hasText).toList();
         for (AiSceneHandler handler : handlers) {
             String code = handler.code();
             if (map.put(code, handler) != null) {
@@ -41,7 +43,7 @@ public class SceneRegistry {
                 throw new IllegalStateException("场景 " + code + " 的 prompt 不存在: " + handler.systemPromptPath());
             }
             String model = StringUtils.hasText(options.getModel())
-                    ? options.getModel() : properties.getModels().getDefaultModel();
+                    ? options.getModel() : properties.getModels().effectiveDefaultModel();
             if (allowedModels != null && !allowedModels.isEmpty() && !allowedModels.contains(model)) {
                 throw new IllegalStateException("场景 " + code + " 的模型不在 ai.models.allowed 中: " + model);
             }

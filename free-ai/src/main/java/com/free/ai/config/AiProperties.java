@@ -2,6 +2,7 @@ package com.free.ai.config;
 
 import lombok.Data;
 import org.springframework.boot.context.properties.ConfigurationProperties;
+import org.springframework.util.StringUtils;
 
 import java.time.Duration;
 import java.util.ArrayList;
@@ -29,12 +30,15 @@ public class AiProperties {
     private Limits limits = new Limits();
     private Mongo mongo = new Mongo();
     private Knowledge knowledge = new Knowledge();
+    private Validation validation = new Validation();
 
     @Data
     public static class Provider {
-        private String name = "new-api";
-        /** 已包含 /v1 */
+        /** 展示名称，仅用于 /api/ai/config，不参与协议选择 */
+        private String name = "chat-completions";
+        /** 上游 base URL，已包含 /v1 */
         private String baseUrl;
+        /** 标准对话接口路径 */
         private String chatPath = "/chat/completions";
         private String apiKey;
         private Duration connectTimeout = Duration.ofSeconds(5);
@@ -47,14 +51,37 @@ public class AiProperties {
         private int maxInMemorySize = 1024 * 1024;
         /** 仅内网 HTTP 网关需要打开；生产环境应关闭 */
         private boolean allowInsecureBaseUrl = false;
-        /** baseUrl 的 host 必须在此列表中，防止配置被改成 SSRF 目标 */
+        /**
+         * baseUrl 的 host 白名单，防止配置被改成 SSRF 目标。
+         * 为空时信任当前配置的 baseUrl（只校验协议），非空时严格匹配。
+         */
         private List<String> hostAllowlist = new ArrayList<>();
     }
 
     @Data
     public static class Models {
-        private String defaultModel = "deepseek-flash";
+        /** 场景未显式指定 model 时使用；为空时取 allowed 的第一个 */
+        private String defaultModel;
+        /** 允许的模型清单；为空表示不限制 */
         private List<String> allowed = new ArrayList<>();
+
+        /**
+         * 解析实际生效的默认模型。
+         * 只配置 {@code allowed} 时，第一个模型作为默认值，避免换模型时还要同步改默认项。
+         */
+        public String effectiveDefaultModel() {
+            if (StringUtils.hasText(defaultModel)) {
+                return defaultModel;
+            }
+            if (allowed != null) {
+                for (String item : allowed) {
+                    if (StringUtils.hasText(item)) {
+                        return item;
+                    }
+                }
+            }
+            return defaultModel;
+        }
     }
 
     @Data
@@ -96,7 +123,12 @@ public class AiProperties {
         private int maxHistoryChars = 12000;
         private int dailyRequests = 200;
         private long dailyTokens = 2_000_000L;
-        private Duration streamLockTtl = Duration.ofSeconds(300);
+        /**
+         * 流锁 TTL。心跳（heartbeat-seconds，默认 15s）会周期性续期，
+         * 因此这里只需覆盖「两次心跳之间」：进程崩溃 / 线程卡死后锁会自动过期，
+         * 不会让同一用户在整段 TTL 内都被「上一条请求仍在生成」挡住。
+         */
+        private Duration streamLockTtl = Duration.ofSeconds(120);
         private int maxConcurrentStreams = 50;
         private boolean failOpen = true;
         private int heartbeatSeconds = 15;
@@ -110,8 +142,9 @@ public class AiProperties {
     /**
      * free-knowledge 只读接入配置。
      * <p>
-     * 目前只用于补齐页面场景缺失的 {@code componentCatalog}；知识域不可用时静默降级，
-     * 不影响生成。调用方不得复用 LLM WebClient，避免把模型密钥带到知识域。
+     * 用于补齐页面场景缺失的 {@code componentCatalog}、Plan 阶段的知识引用检索，
+     * 以及校验时按类型读取组件契约。知识域不可用时静默降级，不影响生成。
+     * 调用方不得复用 LLM WebClient，避免把模型密钥带到知识域。
      */
     @Data
     public static class Knowledge {
@@ -126,5 +159,41 @@ public class AiProperties {
         private Duration cacheTtl = Duration.ofMinutes(5);
         /** 失败 / 空结果的负缓存时长 */
         private Duration failureCacheTtl = Duration.ofSeconds(30);
+        /** /internal/** 凭证；与 free-knowledge 的 knowledge.internal.token 一致 */
+        private String internalToken = "";
+        /** Plan 阶段是否调用 /internal/knowledge/retrieve 取引用 */
+        private boolean retrieveEnabled = true;
+        /** 单次检索返回的 chunk 数（free-knowledge 上限 20） */
+        private int retrieveTopK = 8;
+        /** 检索调用的读超时（与组件目录分开，检索更慢） */
+        private Duration retrieveTimeout = Duration.ofMillis(2500);
+        /** 组件契约（components/detail）缓存时长 */
+        private Duration contractCacheTtl = Duration.ofMinutes(5);
+        /** 契约拉取失败的负缓存时长 */
+        private Duration contractFailureCacheTtl = Duration.ofSeconds(30);
+    }
+
+    /**
+     * 生成结果的确定性校验与修复配置。
+     * <p>
+     * 资源存在性来自 free-page；不可达时降级为 warning，不把生成结果判死。
+     */
+    @Data
+    public static class Validation {
+        private boolean enabled = true;
+        /** free-page 的 Nacos 服务名 */
+        private String pageServiceId = "free-page";
+        private Duration connectTimeout = Duration.ofMillis(500);
+        private Duration readTimeout = Duration.ofSeconds(2);
+        /** 资源清单缓存时长 */
+        private Duration cacheTtl = Duration.ofMinutes(5);
+        /** 资源清单拉取失败的负缓存时长 */
+        private Duration failureCacheTtl = Duration.ofSeconds(30);
+        /** 单类资源最多拉取的条数；超出时无法确认缺失，降级为 unreachable */
+        private int maxResources = 500;
+        /** 生成后最多自动修复轮次 */
+        private int maxRepairRounds = 1;
+        /** 已耗时超过总预算的该比例时跳过修复 */
+        private double repairBudgetRatio = 0.7;
     }
 }

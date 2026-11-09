@@ -1,4 +1,4 @@
-package com.free.ai.client;
+package com.free.ai.client.chat;
 
 import io.netty.handler.timeout.ReadTimeoutException;
 import org.springframework.stereotype.Component;

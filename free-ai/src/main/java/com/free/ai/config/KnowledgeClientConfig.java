@@ -28,6 +28,24 @@ public class KnowledgeClientConfig {
         return new RestTemplate(factory);
     }
 
+    /**
+     * 内部检索专用：读超时按 {@code ai.knowledge.retrieve-timeout}（默认 2500ms）。
+     * <p>
+     * 不能和组件目录共用同一个 RestTemplate —— 目录要求快失败（1.5s），检索允许更慢，
+     * 共用一个读超时会让其中一侧被迫妥协。
+     */
+    @Bean
+    @LoadBalanced
+    public RestTemplate knowledgeRetrieveRestTemplate(AiProperties properties) {
+        AiProperties.Knowledge knowledge = properties.getKnowledge();
+        SimpleClientHttpRequestFactory factory = new SimpleClientHttpRequestFactory();
+        factory.setConnectTimeout(timeoutMillis(
+                knowledge == null ? null : knowledge.getConnectTimeout(), 500));
+        factory.setReadTimeout(timeoutMillis(
+                knowledge == null ? null : knowledge.getRetrieveTimeout(), 2500));
+        return new RestTemplate(factory);
+    }
+
     private int timeoutMillis(java.time.Duration value, int fallback) {
         return value == null ? fallback : (int) Math.max(value.toMillis(), 1L);
     }

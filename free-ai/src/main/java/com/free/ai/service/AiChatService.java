@@ -1,11 +1,12 @@
 package com.free.ai.service;
 
 import com.fasterxml.jackson.databind.JsonNode;
-import com.free.ai.client.ChatChunk;
-import com.free.ai.client.ChatProvider;
-import com.free.ai.client.ChatRequest;
-import com.free.ai.client.MappedError;
-import com.free.ai.client.UpstreamErrorMapper;
+import com.fasterxml.jackson.databind.node.ObjectNode;
+import com.free.ai.client.chat.ChatChunk;
+import com.free.ai.client.chat.ChatProvider;
+import com.free.ai.client.chat.ChatRequest;
+import com.free.ai.client.chat.MappedError;
+import com.free.ai.client.chat.UpstreamErrorMapper;
 import com.free.ai.config.AiProperties;
 import com.free.ai.model.document.AiConversationDoc;
 import com.free.ai.model.document.AiMessageDoc;
@@ -15,6 +16,8 @@ import com.free.ai.prompt.HistoryBuilder;
 import com.free.ai.scene.AiSceneHandler;
 import com.free.ai.scene.SceneRegistry;
 import com.free.ai.support.AiJson;
+import com.free.ai.validation.PageSchemaValidator;
+import com.free.ai.validation.ValidationResult;
 import com.free.common.constant.ResultCode;
 import com.free.common.exception.BusinessException;
 import lombok.RequiredArgsConstructor;
@@ -55,6 +58,8 @@ public class AiChatService {
     private final ResultParser resultParser;
     private final AiJson aiJson;
     private final UpstreamErrorMapper errorMapper;
+    private final PageSchemaValidator pageSchemaValidator;
+    private final PageRepairService pageRepairService;
     private final ScheduledExecutorService aiHeartbeatScheduler;
     private final Semaphore aiStreamSemaphore;
 
@@ -64,7 +69,7 @@ public class AiChatService {
         if (!properties.isEnabled()) {
             reason = "AI 功能已禁用";
         } else if (!StringUtils.hasText(properties.getProvider().getApiKey())) {
-            reason = "未配置 DEEPSEEK_API_KEY";
+            reason = "未配置 AI_API_KEY";
         }
 
         List<AiConfigVO.Scene> scenes = new ArrayList<>();
@@ -85,7 +90,7 @@ public class AiChatService {
                 .enabled(enabled)
                 .reason(reason)
                 .provider(properties.getProvider().getName())
-                .defaultModel(properties.getModels().getDefaultModel())
+                .defaultModel(properties.getModels().effectiveDefaultModel())
                 .models(properties.getModels().getAllowed())
                 .scenes(scenes)
                 .stream(AiConfigVO.Stream.builder()
@@ -119,7 +124,8 @@ public class AiChatService {
         AiConversationDoc conversation = null;
         if (StringUtils.hasText(dto.getConversationId())) {
             conversation = conversationService.getOwned(dto.getConversationId(), userId);
-            if (!scene.code().equals(conversation.getScene())) {
+            if (!scene.code().equals(conversation.getScene())
+                    && !compatibleScene(scene.code(), conversation.getScene())) {
                 throw new BusinessException(ResultCode.BUSINESS_ERROR, "会话场景与请求场景不一致");
             }
         }
@@ -131,7 +137,7 @@ public class AiChatService {
         QuotaService.QuotaTicket ticket = null;
         AiConversationDoc conversationRef = conversation;
         AiMessageDoc userMessage;
-        List<com.free.ai.client.ChatMessage> messages;
+        List<com.free.ai.client.chat.ChatMessage> messages;
         try {
             ticket = quotaService.acquire(userId);
             if (conversationRef == null) {
@@ -142,7 +148,7 @@ public class AiChatService {
 
             List<AiMessageDoc> historyDocs = conversationService.recentMessages(
                     conversationRef.getId(), userId, properties.getLimits().getMaxHistoryMessages());
-            List<com.free.ai.client.ChatMessage> history = historyBuilder.build(
+            List<com.free.ai.client.chat.ChatMessage> history = historyBuilder.build(
                     historyDocs,
                     properties.getLimits().getMaxHistoryMessages(),
                     properties.getLimits().getMaxHistoryChars());
@@ -274,8 +280,23 @@ public class AiChatService {
         if (!state.finalized.compareAndSet(false, true)) {
             return;
         }
-        cancelHeartbeat(state);
+        try {
+            cancelHeartbeat(state);
+            // 收尾阶段还要做校验 / 自动修复 / 落库 / 推 done，可能持续几十秒，先续一次锁
+            quotaService.renew(state.ticket);
+            doFinalizeSuccess(state);
+        } catch (RuntimeException e) {
+            log.error("AI 流收尾失败 conversationId={}, scene={}", state.conversationId, state.sceneCode, e);
+            state.writer.complete();
+        } finally {
+            // 无论收尾是否抛异常都必须释放流锁与并发信号量：
+            // 漏放会让同一用户被自己的上一把锁挡住（1200 上一条请求仍在生成），直到 TTL 过期
+            release(state, currentTokens(state));
+            disposeUpstream(state);
+        }
+    }
 
+    private void doFinalizeSuccess(StreamState state) {
         String content = state.content.toString();
         String reasoning = state.reasoning.toString();
         UsageNumbers usage = usageNumbers(state, content, reasoning);
@@ -338,6 +359,13 @@ public class AiChatService {
             truncatedMessage = byteLimitMessage;
         }
 
+        // 页面场景：结构 + 引用校验；可修复错误最多回喂 1 轮
+        ValidationOutcome validationOutcome = validateAndRepair(state, parsed, content, truncated);
+        content = validationOutcome.content();
+        parsed = validationOutcome.parsed();
+        state.repairRounds = validationOutcome.repairRounds();
+        usage = usageNumbers(state, content, reasoning);
+
         LocalDateTime now = LocalDateTime.now();
         AiMessageDoc assistant = buildAssistantDoc(
                 state, "final", content, parsed, usage, truncated, null, null, now);
@@ -362,13 +390,99 @@ public class AiChatService {
         }
     }
 
+    /**
+     * 页面场景的确定性校验与最多 1 轮修复。
+     * <p>
+     * 截断结果不修复（schema 本身不完整）；已耗时接近总预算时跳过修复，
+     * 直接把当前结果和原始 validation 返回前端。
+     */
+    private ValidationOutcome validateAndRepair(StreamState state, ParsedResult parsed,
+                                                String content, boolean truncated) {
+        AiProperties.Validation config = properties.getValidation();
+        if (config == null || !config.isEnabled() || state.scene == null
+                || !state.scene.producesPageSchema() || !parsed.isParseOk()
+                || parsed.getSchema() == null || !parsed.getSchema().isObject()) {
+            return new ValidationOutcome(content, parsed, 0);
+        }
+
+        ValidationResult result = safeValidate(parsed);
+        int rounds = 0;
+        int maxRounds = Math.max(0, config.getMaxRepairRounds());
+        long elapsed = System.currentTimeMillis() - state.startedAt;
+        long budget = streamTimeout().toMillis();
+        double ratio = Math.max(0.1, Math.min(0.95, config.getRepairBudgetRatio()));
+        boolean budgetLeft = elapsed < (long) (budget * ratio);
+
+        if (!truncated && !result.getErrors().isEmpty() && rounds < maxRounds && budgetLeft) {
+            PageRepairService.RepairOutcome outcome =
+                    pageRepairService.repair(parsed.getSchema(), result);
+            if (outcome != null && outcome.parsed() != null && outcome.parsed().isParseOk()
+                    && outcome.parsed().getSchema() != null && outcome.parsed().getSchema().isObject()) {
+                ParsedResult repaired = outcome.parsed();
+                if (repaired.getWarnings() == null) {
+                    repaired.setWarnings(new ArrayList<>());
+                }
+                if (parsed.getWarnings() != null) {
+                    for (String warning : parsed.getWarnings()) {
+                        if (!repaired.getWarnings().contains(warning)) {
+                            repaired.getWarnings().add(warning);
+                        }
+                    }
+                }
+                repaired.getWarnings().add("已自动修复 1 轮，请复核修改内容");
+                state.repairPromptTokens += outcome.promptTokens();
+                state.repairCompletionTokens += outcome.completionTokens();
+                parsed = repaired;
+                content = repaired.getRawContent() != null ? repaired.getRawContent() : content;
+                rounds = 1;
+                result = safeValidate(parsed);
+                log.info("页面校验自动修复完成 conversationId={}, scene={}, validated={}, errors={}, warnings={}",
+                        state.conversationId, state.sceneCode, result.isValidated(),
+                        result.getErrors() == null ? 0 : result.getErrors().size(),
+                        result.getWarnings() == null ? 0 : result.getWarnings().size());
+            }
+        }
+
+        parsed.setValidated(result.isValidated());
+        parsed.setValidation(result);
+        return new ValidationOutcome(content, parsed, rounds);
+    }
+
+    private ValidationResult safeValidate(ParsedResult parsed) {
+        try {
+            return pageSchemaValidator.validate(parsed.getSchema());
+        } catch (Exception e) {
+            log.warn("PageSchema 校验失败，按未完全校验返回: {}", e.getMessage());
+            return ValidationResult.builder()
+                    .validated(false)
+                    .errors(new ArrayList<>())
+                    .warnings(new ArrayList<>())
+                    .catalogCoverage("low")
+                    .build();
+        }
+    }
+
+    private record ValidationOutcome(String content, ParsedResult parsed, int repairRounds) {
+    }
+
     private void finalizeError(StreamState state, Throwable throwable) {
         if (!state.finalized.compareAndSet(false, true)) {
             return;
         }
-        cancelHeartbeat(state);
-        disposeUpstream(state);
+        try {
+            cancelHeartbeat(state);
+            disposeUpstream(state);
+            doFinalizeError(state, throwable);
+        } catch (RuntimeException e) {
+            log.error("AI 流失败收尾异常 conversationId={}, scene={}", state.conversationId, state.sceneCode, e);
+            state.writer.complete();
+        } finally {
+            release(state, currentTokens(state));
+            disposeUpstream(state);
+        }
+    }
 
+    private void doFinalizeError(StreamState state, Throwable throwable) {
         String content = state.content.toString();
         String reasoning = state.reasoning.toString();
         UsageNumbers usage = usageNumbers(state, content, reasoning);
@@ -393,19 +507,24 @@ public class AiChatService {
         if (!state.finalized.compareAndSet(false, true)) {
             return;
         }
-        cancelHeartbeat(state);
-        disposeUpstream(state);
+        try {
+            cancelHeartbeat(state);
+            disposeUpstream(state);
+            String content = state.content.toString();
+            String reasoning = state.reasoning.toString();
+            UsageNumbers usage = usageNumbers(state, content, reasoning);
+            persistTerminal(state, "cancelled", null, null,
+                    "length".equals(state.finishReason), usage);
+            state.writer.complete();
 
-        String content = state.content.toString();
-        String reasoning = state.reasoning.toString();
-        UsageNumbers usage = usageNumbers(state, content, reasoning);
-        persistTerminal(state, "cancelled", null, null,
-                "length".equals(state.finishReason), usage);
-        state.writer.complete();
-        release(state, usage.totalTokens);
-
-        log.info("AI 流被中断 conversationId={}, scene={}, partialChars={}, tokens={}",
-                state.conversationId, state.sceneCode, content.length(), usage.totalTokens);
+            log.info("AI 流被中断 conversationId={}, scene={}, partialChars={}, tokens={}",
+                    state.conversationId, state.sceneCode, content.length(), usage.totalTokens);
+        } catch (RuntimeException e) {
+            log.error("AI 流中断收尾异常 conversationId={}, scene={}", state.conversationId, state.sceneCode, e);
+            state.writer.complete();
+        } finally {
+            release(state, currentTokens(state));
+        }
     }
 
     private void persistTerminal(StreamState state, String status, Integer errorCode,
@@ -498,7 +617,9 @@ public class AiChatService {
         done.put("messageId", state.assistantMessageId);
         done.put("finishReason", state.finishReason != null ? state.finishReason : "stop");
         done.put("content", content);
-        done.put("result", parsed.toJson(aiJson));
+        ObjectNode result = parsed.toJson(aiJson);
+        result.put("repairRounds", state.repairRounds);
+        done.put("result", result);
         done.put("usage", usagePayload(usage));
         done.put("durationMs", durationMs);
         done.put("truncated", truncated);
@@ -540,10 +661,14 @@ public class AiChatService {
         ChatChunk.Usage usage = state.usage;
         int prompt = usage != null && usage.getPromptTokens() != null ? usage.getPromptTokens() : 0;
         int completion = usage != null && usage.getCompletionTokens() != null ? usage.getCompletionTokens() : 0;
+        int repairTotal = (int) Math.min(Integer.MAX_VALUE,
+                state.repairPromptTokens + state.repairCompletionTokens);
+        prompt += (int) Math.min(Integer.MAX_VALUE, state.repairPromptTokens);
+        completion += (int) Math.min(Integer.MAX_VALUE, state.repairCompletionTokens);
         boolean estimated = usage == null || usage.getTotalTokens() == null;
         int total;
         if (usage != null && usage.getTotalTokens() != null) {
-            total = usage.getTotalTokens();
+            total = usage.getTotalTokens() + repairTotal;
         } else if (prompt + completion > 0) {
             total = prompt + completion;
         } else {
@@ -565,23 +690,43 @@ public class AiChatService {
         aiStreamSemaphore.release();
     }
 
+    /** 兜底释放时用：从已收到的内容重新估算 token，避免依赖可能还没算出来的局部变量 */
+    private int currentTokens(StreamState state) {
+        try {
+            return usageNumbers(state, state.content.toString(), state.reasoning.toString()).totalTokens;
+        } catch (RuntimeException e) {
+            return 0;
+        }
+    }
+
     private void startHeartbeat(StreamState state) {
         int seconds = Math.max(5, properties.getLimits().getHeartbeatSeconds());
         try {
             state.heartbeat = aiHeartbeatScheduler.scheduleAtFixedRate(() -> {
-                if (state.finalized.get()) {
-                    ScheduledFuture<?> heartbeat = state.heartbeat;
-                    if (heartbeat != null) {
-                        heartbeat.cancel(false);
-                    }
-                    return;
-                }
-                if (!state.writer.ping() && !state.finalized.get()) {
-                    abort(state);
+                try {
+                    heartbeatTick(state);
+                } catch (Exception e) {
+                    // 定时任务抛异常会取消后续执行：这里兜住，心跳与锁续期必须一直活着
+                    log.warn("AI 流心跳异常 conversationId={}: {}", state.conversationId, e.getMessage());
                 }
             }, seconds, seconds, TimeUnit.SECONDS);
         } catch (Exception e) {
             log.warn("AI 心跳调度启动失败，流继续执行: {}", e.getMessage());
+        }
+    }
+
+    private void heartbeatTick(StreamState state) {
+        if (state.finalized.get()) {
+            ScheduledFuture<?> heartbeat = state.heartbeat;
+            if (heartbeat != null) {
+                heartbeat.cancel(false);
+            }
+            return;
+        }
+        // 锁 TTL 只需覆盖两次心跳之间；进程 / 线程卡死后由 TTL 自然释放，不会长期挡住同一用户
+        quotaService.renew(state.ticket);
+        if (!state.writer.ping() && !state.finalized.get()) {
+            abort(state);
         }
     }
 
@@ -642,8 +787,16 @@ public class AiChatService {
         return pageId.isTextual() || pageId.isNumber() ? pageId.asText() : null;
     }
 
-    private void ensureConfigured() {
-        if (!properties.isEnabled()) {
+    /**
+     * 允许从已有页面会话继续「按规划生成」：规划接口本身不新建会话，
+     * 前端通常复用同一个 page_generate 会话。
+     */
+    private boolean compatibleScene(String requested, String existing) {
+        return "page_generate_from_plan".equals(requested)
+                && ("page_plan".equals(existing) || "page_generate".equals(existing));
+    }
+
+    private void ensureConfigured() {        if (!properties.isEnabled()) {
             throw new BusinessException(ResultCode.BUSINESS_ERROR, "AI 功能已禁用");
         }
         if (!StringUtils.hasText(properties.getProvider().getApiKey())) {
@@ -665,7 +818,7 @@ public class AiChatService {
 
     private String modelOf(AiProperties.SceneOptions options) {
         return StringUtils.hasText(options.getModel())
-                ? options.getModel() : properties.getModels().getDefaultModel();
+                ? options.getModel() : properties.getModels().effectiveDefaultModel();
     }
 
     private Duration streamTimeout() {
@@ -717,5 +870,8 @@ public class AiChatService {
         private volatile ChatChunk.Usage usage;
         private volatile Disposable disposable;
         private volatile ScheduledFuture<?> heartbeat;
+        private int repairRounds;
+        private long repairPromptTokens;
+        private long repairCompletionTokens;
     }
 }

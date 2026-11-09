@@ -1,4 +1,4 @@
-package com.free.ai.client;
+package com.free.ai.client.chat;
 
 import lombok.AllArgsConstructor;
 import lombok.Data;

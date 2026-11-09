@@ -1,8 +1,8 @@
 package com.free.ai.scene;
 
 import com.fasterxml.jackson.databind.JsonNode;
-import com.free.ai.client.ChatMessage;
-import com.free.ai.client.ComponentCatalogProvider;
+import com.free.ai.client.chat.ChatMessage;
+import com.free.ai.client.knowledge.ComponentCatalogProvider;
 import com.free.ai.model.dto.ChatContextDTO;
 import com.free.ai.model.dto.ChatStreamDTO;
 import com.free.ai.prompt.PromptService;
@@ -89,6 +89,11 @@ public abstract class BasePageScene implements AiSceneHandler {
 
     @Override
     public boolean requiresPageSchema() {
+        return true;
+    }
+
+    @Override
+    public boolean producesPageSchema() {
         return true;
     }
 

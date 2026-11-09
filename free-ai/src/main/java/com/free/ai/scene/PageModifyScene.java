@@ -1,6 +1,6 @@
 package com.free.ai.scene;
 
-import com.free.ai.client.ComponentCatalogProvider;
+import com.free.ai.client.knowledge.ComponentCatalogProvider;
 import com.free.ai.prompt.PromptService;
 import com.free.ai.service.ResultParser;
 import com.free.ai.support.AiJson;

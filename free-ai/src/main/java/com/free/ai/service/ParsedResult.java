@@ -3,6 +3,7 @@ package com.free.ai.service;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.free.ai.support.AiJson;
+import com.free.ai.validation.ValidationResult;
 import lombok.Builder;
 import lombok.Data;
 import org.springframework.util.StringUtils;
@@ -23,6 +24,10 @@ public class ParsedResult {
     private int schemaBytes;
     private String schemaHash;
     private String rawContent;
+    /** 仅页面场景：后端是否完成结构与引用校验 */
+    private Boolean validated;
+    /** 仅页面场景：校验明细（同时写进 done.result.validation） */
+    private ValidationResult validation;
 
     public ObjectNode toJson(AiJson aiJson) {
         ObjectNode node = aiJson.mapper().createObjectNode();
@@ -33,8 +38,11 @@ public class ParsedResult {
         node.put("explanation", explanation == null ? "" : explanation);
         node.set("warnings", aiJson.mapper().valueToTree(warnings == null ? List.of() : warnings));
         node.put("parseOk", parseOk);
-        // 后端不校验元素结构/组件类型，前端应用前必须自行校验
-        node.put("validated", false);
+        // 只有页面场景完成校验后才可能为 true；结构+引用通过不担保渲染/业务语义
+        node.put("validated", Boolean.TRUE.equals(validated));
+        if (validation != null) {
+            node.set("validation", aiJson.valueToTree(validation));
+        }
         node.put("schemaBytes", schemaBytes);
         if (StringUtils.hasText(schemaHash)) {
             node.put("schemaHash", schemaHash);

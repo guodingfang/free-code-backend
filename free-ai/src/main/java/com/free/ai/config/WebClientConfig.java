@@ -74,9 +74,12 @@ public class WebClientConfig {
             throw new IllegalStateException("ai.provider.base-url 使用了 HTTP，请配置 HTTPS 或显式打开 allow-insecure-base-url");
         }
         List<String> allowlist = provider.getHostAllowlist();
-        if (allowlist != null && !allowlist.isEmpty()) {
+        List<String> effective = allowlist == null
+                ? List.of()
+                : allowlist.stream().filter(StringUtils::hasText).map(String::trim).toList();
+        if (!effective.isEmpty()) {
             String host = uri.getHost();
-            if (host == null || allowlist.stream().noneMatch(item -> item.equalsIgnoreCase(host))) {
+            if (host == null || effective.stream().noneMatch(item -> item.equalsIgnoreCase(host))) {
                 throw new IllegalStateException("ai.provider.base-url 的 host 不在 host-allowlist 中: " + host);
             }
         }

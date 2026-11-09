@@ -1,4 +1,4 @@
-package com.free.ai.client;
+package com.free.ai.client.chat;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.free.ai.support.AiJson;
@@ -7,12 +7,15 @@ import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Component;
 
 /**
- * 解析 OpenAI 兼容流式 chunk。单独成类便于单测。
+ * 解析标准对话流式 chunk。单独成类便于单测。
+ * <p>
+ * 兼容 {@code delta.content}、{@code reasoning_content}、{@code usage} 与 {@code [DONE]}；
+ * 不包含任何厂商特有字段。
  */
 @Slf4j
 @Component
 @RequiredArgsConstructor
-public class DeepSeekChunkParser {
+public class ChatChunkParser {
 
     private final AiJson aiJson;
 

@@ -1,6 +1,6 @@
 package com.free.ai.prompt;
 
-import com.free.ai.client.ChatMessage;
+import com.free.ai.client.chat.ChatMessage;
 import com.free.ai.model.document.AiMessageDoc;
 import org.springframework.stereotype.Component;
 import org.springframework.util.StringUtils;

@@ -2,6 +2,7 @@ package com.free.ai.config;
 
 import com.free.ai.model.document.AiConversationDoc;
 import com.free.ai.model.document.AiMessageDoc;
+import com.free.ai.model.document.AiPageDraftDoc;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.boot.ApplicationArguments;
@@ -11,6 +12,8 @@ import org.springframework.data.domain.Sort;
 import org.springframework.data.mongodb.core.MongoTemplate;
 import org.springframework.data.mongodb.core.index.Index;
 import org.springframework.stereotype.Component;
+
+import java.time.Duration;
 
 /**
  * 显式建索引（spring.data.mongodb.auto-index-creation=false）。
@@ -38,6 +41,11 @@ public class AiMongoIndexInitializer implements ApplicationRunner {
             mongoTemplate.indexOps(AiMessageDoc.class).ensureIndex(
                     new Index().on("conversationId", Sort.Direction.ASC)
                             .on("createdAt", Sort.Direction.ASC));
+            mongoTemplate.indexOps(AiPageDraftDoc.class).ensureIndex(
+                    new Index().on("userId", Sort.Direction.ASC)
+                            .on("createdAt", Sort.Direction.DESC));
+            mongoTemplate.indexOps(AiPageDraftDoc.class).ensureIndex(
+                    new Index().on("expiresAt", Sort.Direction.ASC).expire(Duration.ZERO));
             log.info("free-ai Mongo 索引检查完成");
         } catch (Exception e) {
             log.warn("free-ai Mongo 索引初始化失败，服务继续启动: {}", e.getMessage());

@@ -1,0 +1,645 @@
+package com.free.ai.service;
+
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.node.ArrayNode;
+import com.fasterxml.jackson.databind.node.ObjectNode;
+import com.free.ai.client.chat.ChatCompletion;
+import com.free.ai.client.chat.ChatMessage;
+import com.free.ai.client.chat.ChatProvider;
+import com.free.ai.client.chat.ChatRequest;
+import com.free.ai.client.knowledge.ComponentCatalogProvider;
+import com.free.ai.client.knowledge.KnowledgeClient;
+import com.free.ai.client.chat.MappedError;
+import com.free.ai.client.page.PageResourceClient;
+import com.free.ai.client.chat.UpstreamErrorMapper;
+import com.free.ai.config.AiProperties;
+import com.free.ai.model.document.AiPageDraftDoc;
+import com.free.ai.model.dto.PagePlanConfirmDTO;
+import com.free.ai.model.dto.PagePlanContextDTO;
+import com.free.ai.model.dto.PagePlanDTO;
+import com.free.ai.model.vo.PagePlanActionVO;
+import com.free.ai.model.vo.PagePlanVO;
+import com.free.ai.prompt.HistoryBuilder;
+import com.free.ai.repository.AiPageDraftRepository;
+import com.free.ai.scene.PagePlanScene;
+import com.free.ai.scene.PagePlanScene.ReplanAnswer;
+import com.free.ai.scene.PagePlanScene.ReplanContext;
+import com.free.ai.support.AiJson;
+import com.free.common.constant.ResultCode;
+import com.free.common.exception.BusinessException;
+import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
+import org.bson.types.ObjectId;
+import org.springframework.stereotype.Service;
+import org.springframework.util.StringUtils;
+
+import java.time.LocalDateTime;
+import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Set;
+
+/**
+ * Plan：检索引用 → 装配上下文 → 同步调模型 → 校正引用 → 落草稿。
+ * <p>
+ * 模型输出不合法时返回 1200，不落脏草稿；知识检索不可用只降级为无引用。
+ */
+@Slf4j
+@Service
+@RequiredArgsConstructor
+public class PagePlanService {
+
+    private static final String SCENE = "page_plan";
+    private static final int DRAFT_TTL_DAYS = 7;
+    private static final int MAX_RESOURCE_KEYS = 200;
+    private static final int MAX_ANSWERS = 20;
+    private static final int MAX_ANSWER_CHARS = 2000;
+    private static final int MAX_FEEDBACK_CHARS = 4000;
+    private static final int MAX_BASE_PLAN_BYTES = 256 * 1024;
+    private static final int MAX_RETRIEVE_QUERY_CHARS = 2000;
+
+    private static final String STATUS_DRAFT = "draft";
+    private static final String STATUS_CONFIRMED = "confirmed";
+    private static final String STATUS_REJECTED = "rejected";
+    private static final String STATUS_SUPERSEDED = "superseded";
+
+    private final AiProperties properties;
+    private final PagePlanScene planScene;
+    private final ChatProvider chatProvider;
+    private final ConversationService conversationService;
+    private final HistoryBuilder historyBuilder;
+    private final KnowledgeClient knowledgeClient;
+    private final ComponentCatalogProvider componentCatalogProvider;
+    private final PageResourceClient pageResourceClient;
+    private final AiPageDraftRepository draftRepository;
+    private final AiJson aiJson;
+    private final UpstreamErrorMapper errorMapper;
+
+    public PagePlanVO plan(PagePlanDTO dto, Long userId) {
+        ensureConfigured();
+        PagePlanContextDTO context = dto.getContext() == null ? new PagePlanContextDTO() : dto.getContext();
+        int maxContextBytes = properties.getLimits().getMaxContextBytes();
+        if (maxContextBytes > 0 && aiJson.writeBytes(context).length > maxContextBytes) {
+            throw new BusinessException(ResultCode.PARAM_ERROR,
+                    "上下文超过 " + maxContextBytes + " 字节上限");
+        }
+
+        AiPageDraftDoc parent = StringUtils.hasText(dto.getPlanId())
+                ? getOwned(dto.getPlanId(), userId) : null;
+        JsonNode previousPlan = null;
+        int round = 1;
+        List<ReplanAnswer> answers = List.of();
+        String effectiveMessage = trimToNull(dto.getMessage());
+        String feedback = trimToNull(dto.getFeedback());
+        validateFeedback(dto.getFeedback());
+
+        if (parent != null) {
+            requireStatus(parent, STATUS_DRAFT, "该规划已确认/已放弃/已被新版替代，不能重新规划");
+            previousPlan = resolvePreviousPlan(dto.getBasePlan(), parent);
+            round = safeRound(parent.getRound()) + 1;
+            String parentMessage = trimToNull(parent.getMessage());
+            if (parentMessage != null) {
+                // 再规划时 message 视为额外指令，与 feedback 合并；原始需求仍取自上一版
+                if (effectiveMessage != null) {
+                    feedback = joinText(feedback, effectiveMessage);
+                }
+                effectiveMessage = parentMessage;
+            }
+            answers = buildAnswers(dto.getAnswers(), previousPlan);
+            boolean hasSupplement = trimToNull(dto.getMessage()) != null
+                    || !answers.isEmpty() || feedback != null;
+            if (!hasSupplement) {
+                throw new BusinessException(ResultCode.PARAM_ERROR, "请至少填写一条补充信息");
+            }
+        } else if (effectiveMessage == null) {
+            throw new BusinessException(ResultCode.PARAM_ERROR, "message 不能为空");
+        }
+        if (effectiveMessage == null) {
+            effectiveMessage = "请根据补充信息更新上一版规划";
+        }
+        dto.setMessage(effectiveMessage);
+        String retrieveQuery = buildRetrieveQuery(effectiveMessage, answers, feedback);
+
+        List<ChatMessage> history = loadHistory(dto.getConversationId(), userId);
+        List<String> warnings = new ArrayList<>();
+
+        JsonNode filters = buildFilters(context);
+        KnowledgeClient.RetrieveResult retrieved = knowledgeClient.retrieve(retrieveQuery, filters);
+        if (!retrieved.available()) {
+            warnings.add("知识检索不可用（" + retrieved.message() + "），本次规划不含文档引用");
+        }
+        JsonNode knowledgePayload = knowledgePayload(retrieved);
+
+        JsonNode catalog = context.getComponentCatalog();
+        if (catalog == null || catalog.isNull() || catalog.isEmpty()) {
+            catalog = componentCatalogProvider.fetchCatalog();
+        }
+        if (catalog == null || catalog.isNull() || catalog.isEmpty()) {
+            warnings.add("组件目录不可用，规划中的组件类型未经真实目录确认");
+        }
+        JsonNode resources = resourcePayload();
+        if (resources.isEmpty()) {
+            warnings.add("资源清单不可用，规划中的数据源/字典/变量绑定未经确认");
+        }
+
+        ReplanContext replan = parent == null ? null
+                : new ReplanContext(parent.getId(), round, previousPlan, answers, feedback);
+        List<ChatMessage> messages = planScene.buildMessages(dto, history, knowledgePayload,
+                catalog, resources, replan);
+        AiProperties.SceneOptions options = sceneOptions();
+        ChatRequest request = ChatRequest.builder()
+                .model(modelOf(options))
+                .messages(messages)
+                .temperature(options.getTemperature())
+                .maxTokens(options.getMaxTokens())
+                .jsonMode(options.isJsonMode())
+                .build();
+
+        ChatCompletion completion;
+        try {
+            completion = chatProvider.complete(request);
+        } catch (Exception e) {
+            MappedError mapped = errorMapper.map(e);
+            log.warn("Plan 生成失败 conversationId={}, code={}, error={}",
+                    dto.getConversationId(), mapped.code(), e.getClass().getSimpleName());
+            throw new BusinessException(mapped.code(), mapped.message());
+        }
+
+        ParsedResult parsed = planScene.parse(completion.getContent(),
+                properties.getLimits().getMaxSchemaBytes());
+        if (!parsed.isParseOk() || parsed.getSchema() == null || !parsed.getSchema().isObject()) {
+            throw new BusinessException(ResultCode.BUSINESS_ERROR,
+                    "模型返回的规划不是合法 JSON，请重试");
+        }
+        if (parsed.getWarnings() != null) {
+            warnings.addAll(parsed.getWarnings());
+        }
+        ObjectNode plan = ((ObjectNode) parsed.getSchema()).deepCopy();
+        if (!normalizePlan(plan, warnings)) {
+            throw new BusinessException(ResultCode.BUSINESS_ERROR,
+                    "模型返回的规划缺少 sections，请重试");
+        }
+        correctCitations(plan, retrieved, warnings);
+
+        AiPageDraftDoc draft = saveDraft(dto, context, userId, plan, parent, round,
+                previousPlan, answers, feedback);
+        supersedeParent(parent, draft, userId);
+
+        return PagePlanVO.builder()
+                .planId(draft.getId())
+                .parentPlanId(draft.getParentPlanId())
+                .round(draft.getRound())
+                .conversationId(draft.getConversationId())
+                .summary(text(plan, "summary"))
+                .sections(plan.get("sections"))
+                .citations(plan.get("citations"))
+                .risks(plan.get("risks"))
+                .openQuestions(plan.get("openQuestions"))
+                .confidence(text(plan, "confidence"))
+                .plan(plan)
+                .warnings(warnings)
+                .mode(retrieved.mode())
+                .vectorUsed(retrieved.vectorUsed())
+                .fallback(retrieved.fallback())
+                .build();
+    }
+
+    public PagePlanActionVO confirm(PagePlanConfirmDTO dto, Long userId) {
+        AiPageDraftDoc draft = getOwned(dto.getPlanId(), userId);
+        JsonNode plan = dto.getPlan();
+        if (plan == null || !plan.isObject()) {
+            throw new BusinessException(ResultCode.PARAM_ERROR, "plan 必须是 JSON 对象");
+        }
+        long updated = draftRepository.updateStatusAndPlan(draft.getId(), String.valueOf(userId),
+                STATUS_DRAFT, STATUS_CONFIRMED, aiJson.write(plan), LocalDateTime.now());
+        if (updated == 0) {
+            AiPageDraftDoc current = getOwned(draft.getId(), userId);
+            if (STATUS_CONFIRMED.equals(current.getStatus())) {
+                return new PagePlanActionVO(current.getId(), STATUS_CONFIRMED);
+            }
+            throw new BusinessException(ResultCode.BUSINESS_ERROR,
+                    "该规划已放弃/已被新版替代，不能确认");
+        }
+        return new PagePlanActionVO(draft.getId(), STATUS_CONFIRMED);
+    }
+
+    public PagePlanActionVO reject(String planId, Long userId) {
+        AiPageDraftDoc draft = getOwned(planId, userId);
+        long updated = draftRepository.updateStatus(draft.getId(), String.valueOf(userId),
+                STATUS_DRAFT, STATUS_REJECTED, LocalDateTime.now());
+        if (updated == 0) {
+            AiPageDraftDoc current = getOwned(draft.getId(), userId);
+            if (STATUS_REJECTED.equals(current.getStatus())) {
+                return new PagePlanActionVO(current.getId(), STATUS_REJECTED);
+            }
+            throw new BusinessException(ResultCode.BUSINESS_ERROR,
+                    "该规划已确认/已被新版替代，不能放弃");
+        }
+        return new PagePlanActionVO(draft.getId(), STATUS_REJECTED);
+    }
+
+    /**
+     * 生成接口使用：按 userId 隔离读取草稿；查不到返回 1100。
+     */
+    public AiPageDraftDoc getOwned(String planId, Long userId) {
+        if (!StringUtils.hasText(planId)) {
+            throw new BusinessException(ResultCode.PARAM_ERROR, "planId 不能为空");
+        }
+        return draftRepository.findByIdAndUserId(planId, String.valueOf(userId))
+                .orElseThrow(() -> new BusinessException(ResultCode.NOT_FOUND, "规划草稿不存在"));
+    }
+
+    private AiPageDraftDoc saveDraft(PagePlanDTO dto, PagePlanContextDTO context, Long userId,
+                                     ObjectNode plan, AiPageDraftDoc parent, int round,
+                                     JsonNode basePlan, List<ReplanAnswer> answers, String feedback) {
+        LocalDateTime now = LocalDateTime.now();
+        AiPageDraftDoc draft = new AiPageDraftDoc();
+        draft.setId(new ObjectId().toHexString());
+        draft.setUserId(String.valueOf(userId));
+        draft.setConversationId(dto.getConversationId());
+        draft.setPageId(context.getPageId());
+        draft.setMessage(dto.getMessage());
+        draft.setPlanJson(aiJson.write(plan));
+        draft.setParentPlanId(parent == null ? null : parent.getId());
+        draft.setRound(round);
+        draft.setAnswersJson(answers == null || answers.isEmpty() ? null : aiJson.write(answers));
+        draft.setFeedback(feedback);
+        draft.setBasePlanJson(basePlan == null || basePlan.isNull() ? null : aiJson.write(basePlan));
+        draft.setStatus(STATUS_DRAFT);
+        draft.setCreatedAt(now);
+        draft.setUpdatedAt(now);
+        draft.setExpiresAt(now.plusDays(DRAFT_TTL_DAYS));
+        try {
+            return draftRepository.save(draft);
+        } catch (Exception e) {
+            log.warn("保存 Plan 草稿失败 userId={}: {}", userId, e.getMessage());
+            throw new BusinessException(ResultCode.SYSTEM_ERROR, "规划草稿保存失败，请重试");
+        }
+    }
+
+    /**
+     * 新草稿保存成功后，把上一版置为 superseded；并发失败时删除新草稿，保证只有一条有效 Plan。
+     */
+    private void supersedeParent(AiPageDraftDoc parent, AiPageDraftDoc draft, Long userId) {
+        if (parent == null) {
+            return;
+        }
+        long updated = draftRepository.updateStatus(parent.getId(), String.valueOf(userId),
+                STATUS_DRAFT, STATUS_SUPERSEDED, LocalDateTime.now());
+        if (updated > 0) {
+            return;
+        }
+        try {
+            draftRepository.deleteById(draft.getId());
+        } catch (Exception e) {
+            log.warn("回滚新版 Plan 草稿失败 draftId={}: {}", draft.getId(), e.getMessage());
+        }
+        throw new BusinessException(ResultCode.BUSINESS_ERROR,
+                "该规划已被新的规划替代，请刷新后重试");
+    }
+
+    private void requireStatus(AiPageDraftDoc draft, String expected, String message) {
+        if (!expected.equals(draft.getStatus())) {
+            throw new BusinessException(ResultCode.BUSINESS_ERROR, message);
+        }
+    }
+
+    private int safeRound(Integer round) {
+        return round == null || round < 1 ? 1 : round;
+    }
+
+    private JsonNode resolvePreviousPlan(JsonNode basePlan, AiPageDraftDoc parent) {
+        if (basePlan != null && !basePlan.isNull()) {
+            if (!basePlan.isObject()) {
+                throw new BusinessException(ResultCode.PARAM_ERROR, "basePlan 必须是 JSON 对象");
+            }
+            if (aiJson.writeBytes(basePlan).length > MAX_BASE_PLAN_BYTES) {
+                throw new BusinessException(ResultCode.PARAM_ERROR, "basePlan 超过 "
+                        + (MAX_BASE_PLAN_BYTES / 1024) + " KB 上限");
+            }
+            return basePlan;
+        }
+        JsonNode stored = aiJson.tryRead(parent.getPlanJson());
+        if (stored == null || !stored.isObject()) {
+            throw new BusinessException(ResultCode.BUSINESS_ERROR,
+                    "上一版规划内容不可用，请重新发起规划");
+        }
+        return stored;
+    }
+
+    private void validateFeedback(String feedback) {
+        if (feedback != null && feedback.length() > MAX_FEEDBACK_CHARS) {
+            throw new BusinessException(ResultCode.PARAM_ERROR,
+                    "feedback 不能超过 " + MAX_FEEDBACK_CHARS + " 字符");
+        }
+    }
+
+    /**
+     * answers 与上一版 openQuestions 同序；空串表示未回答，不参与再规划。
+     */
+    private List<ReplanAnswer> buildAnswers(List<String> rawAnswers, JsonNode previousPlan) {
+        if (rawAnswers == null || rawAnswers.isEmpty()) {
+            return List.of();
+        }
+        if (rawAnswers.size() > MAX_ANSWERS) {
+            throw new BusinessException(ResultCode.PARAM_ERROR, "answers 最多 " + MAX_ANSWERS + " 项");
+        }
+        JsonNode questions = previousPlan == null ? null : previousPlan.get("openQuestions");
+        List<ReplanAnswer> answers = new ArrayList<>();
+        for (int i = 0; i < rawAnswers.size(); i++) {
+            String raw = rawAnswers.get(i);
+            if (!StringUtils.hasText(raw)) {
+                continue;
+            }
+            String answer = raw.trim();
+            if (answer.length() > MAX_ANSWER_CHARS) {
+                throw new BusinessException(ResultCode.PARAM_ERROR,
+                        "单条补充不能超过 " + MAX_ANSWER_CHARS + " 字符");
+            }
+            answers.add(new ReplanAnswer(questionAt(questions, i), answer));
+        }
+        return answers;
+    }
+
+    private String questionAt(JsonNode questions, int index) {
+        if (questions == null || !questions.isArray() || index >= questions.size()) {
+            return "";
+        }
+        JsonNode item = questions.get(index);
+        if (item == null || item.isNull()) {
+            return "";
+        }
+        if (item.isValueNode()) {
+            return item.asText();
+        }
+        if (item.isObject()) {
+            JsonNode text = item.get("question");
+            if (text == null) {
+                text = item.get("text");
+            }
+            if (text != null && text.isValueNode()) {
+                return text.asText();
+            }
+        }
+        return "";
+    }
+
+    /**
+     * 再规划时把原始需求 + 已回答问题 + 补充要求一起检索，否则补充信息不会进入召回。
+     */
+    private String buildRetrieveQuery(String message, List<ReplanAnswer> answers, String feedback) {
+        StringBuilder builder = new StringBuilder();
+        appendLine(builder, message);
+        for (ReplanAnswer answer : answers) {
+            appendLine(builder, StringUtils.hasText(answer.question())
+                    ? answer.question() + "：" + answer.answer() : answer.answer());
+        }
+        appendLine(builder, feedback);
+        String query = builder.toString();
+        return query.length() > MAX_RETRIEVE_QUERY_CHARS
+                ? query.substring(0, MAX_RETRIEVE_QUERY_CHARS) : query;
+    }
+
+    private void appendLine(StringBuilder builder, String value) {
+        if (!StringUtils.hasText(value)) {
+            return;
+        }
+        if (builder.length() > 0) {
+            builder.append('\n');
+        }
+        builder.append(value.trim());
+    }
+
+    private String joinText(String first, String second) {
+        if (!StringUtils.hasText(first)) {
+            return trimToNull(second);
+        }
+        if (!StringUtils.hasText(second)) {
+            return first;
+        }
+        return first + "\n" + second;
+    }
+
+    private String trimToNull(String value) {
+        if (!StringUtils.hasText(value)) {
+            return null;
+        }
+        return value.trim();
+    }
+
+    private List<ChatMessage> loadHistory(String conversationId, Long userId) {
+        if (!StringUtils.hasText(conversationId)) {
+            return List.of();
+        }
+        conversationService.getOwned(conversationId, userId);
+        List<com.free.ai.model.document.AiMessageDoc> docs = conversationService.recentMessages(
+                conversationId, userId, properties.getLimits().getMaxHistoryMessages());
+        return historyBuilder.build(docs, properties.getLimits().getMaxHistoryMessages(),
+                properties.getLimits().getMaxHistoryChars());
+    }
+
+    private JsonNode buildFilters(PagePlanContextDTO context) {
+        ObjectNode filters = aiJson.mapper().createObjectNode();
+        JsonNode custom = context.getKnowledgeFilters();
+        if (custom != null && custom.isObject()) {
+            filters.setAll((ObjectNode) custom.deepCopy());
+        }
+        if (StringUtils.hasText(context.getPageId())) {
+            filters.put("pageId", context.getPageId());
+        }
+        if (StringUtils.hasText(context.getModuleId())) {
+            filters.put("moduleId", context.getModuleId());
+        }
+        return filters;
+    }
+
+    private JsonNode knowledgePayload(KnowledgeClient.RetrieveResult retrieved) {
+        ObjectNode knowledge = aiJson.mapper().createObjectNode();
+        knowledge.put("mode", retrieved.mode());
+        knowledge.put("vectorUsed", retrieved.vectorUsed());
+        knowledge.put("fallback", retrieved.fallback());
+        ArrayNode chunks = knowledge.putArray("chunks");
+        if (retrieved.chunks() != null) {
+            for (KnowledgeClient.RetrievedChunk chunk : retrieved.chunks()) {
+                ObjectNode node = chunks.addObject();
+                node.put("chunkId", chunk.chunkId());
+                putIfPresent(node, "documentId", chunk.documentId());
+                putIfPresent(node, "documentTitle", chunk.documentTitle());
+                putIfPresent(node, "headingPath", chunk.headingPath());
+                putIfPresent(node, "chunkType", chunk.chunkType());
+                node.put("text", chunk.text());
+            }
+        }
+        return knowledge;
+    }
+
+    private JsonNode resourcePayload() {
+        ObjectNode resources = aiJson.mapper().createObjectNode();
+        PageResourceClient.ResourceSnapshot snapshot = pageResourceClient.snapshot();
+        if (snapshot.dataSourceAvailable()) {
+            putLimited(resources, "dataSourceCodes", snapshot.dataSources());
+        }
+        if (snapshot.dictAvailable()) {
+            putLimited(resources, "dictTypes", snapshot.dictTypes());
+        }
+        if (snapshot.variableAvailable()) {
+            putLimited(resources, "variableCodes", snapshot.variableCodes());
+        }
+        if (snapshot.moduleAvailable()) {
+            putLimited(resources, "moduleIds", snapshot.moduleKeys());
+        }
+        return resources;
+    }
+
+    private void putLimited(ObjectNode target, String field, Set<String> values) {
+        if (values == null || values.isEmpty()) {
+            return;
+        }
+        List<String> sorted = values.stream()
+                .filter(StringUtils::hasText)
+                .sorted(Comparator.naturalOrder())
+                .limit(MAX_RESOURCE_KEYS)
+                .toList();
+        ArrayNode array = target.putArray(field);
+        sorted.forEach(array::add);
+    }
+
+    /**
+     * @return false 表示缺少可用的 sections，属于不可恢复的模型错误
+     */
+    private boolean normalizePlan(ObjectNode plan, List<String> warnings) {
+        JsonNode sections = plan.get("sections");
+        if (sections == null || !sections.isArray() || sections.isEmpty()) {
+            return false;
+        }
+        if (!StringUtils.hasText(text(plan, "summary"))) {
+            warnings.add("模型未返回 summary");
+        }
+        String confidence = text(plan, "confidence");
+        if (!"high".equals(confidence) && !"medium".equals(confidence) && !"low".equals(confidence)) {
+            plan.put("confidence", "medium");
+            warnings.add("模型未返回合法的 confidence，已按 medium 处理");
+        }
+        if (!plan.has("risks") || !plan.get("risks").isArray()) {
+            plan.putArray("risks");
+        }
+        if (!plan.has("openQuestions") || !plan.get("openQuestions").isArray()) {
+            plan.putArray("openQuestions");
+        }
+        if (!plan.has("citations") || !plan.get("citations").isArray()) {
+            plan.putArray("citations");
+        }
+        return true;
+    }
+
+    /**
+     * 只保留检索结果里真实存在的 chunkId；未知引用丢弃并进 warnings。
+     */
+    private void correctCitations(ObjectNode plan, KnowledgeClient.RetrieveResult retrieved,
+                                  List<String> warnings) {
+        Set<String> allowed = new LinkedHashSet<>();
+        if (retrieved.chunks() != null) {
+            retrieved.chunks().forEach(chunk -> allowed.add(chunk.chunkId()));
+        }
+        int dropped = 0;
+        JsonNode citations = plan.get("citations");
+        ArrayNode corrected = aiJson.mapper().createArrayNode();
+        if (citations != null && citations.isArray()) {
+            for (JsonNode item : citations) {
+                String chunkId = citationId(item);
+                if (chunkId == null || !allowed.contains(chunkId)) {
+                    dropped++;
+                    continue;
+                }
+                corrected.add(item);
+            }
+        }
+        plan.set("citations", corrected);
+
+        JsonNode sections = plan.get("sections");
+        if (sections != null && sections.isArray()) {
+            for (JsonNode section : sections) {
+                if (!(section instanceof ObjectNode sectionNode)) {
+                    continue;
+                }
+                JsonNode sectionCitations = sectionNode.get("citations");
+                if (sectionCitations == null || !sectionCitations.isArray()) {
+                    continue;
+                }
+                ArrayNode kept = aiJson.mapper().createArrayNode();
+                for (JsonNode item : sectionCitations) {
+                    String chunkId = citationId(item);
+                    if (chunkId != null && allowed.contains(chunkId)) {
+                        kept.add(chunkId);
+                    } else {
+                        dropped++;
+                    }
+                }
+                sectionNode.set("citations", kept);
+            }
+        }
+        if (dropped > 0) {
+            warnings.add("已丢弃 " + dropped + " 条无法在检索结果中确认的引用");
+        }
+    }
+
+    private String citationId(JsonNode item) {
+        if (item == null || item.isNull()) {
+            return null;
+        }
+        if (item.isTextual() || item.isNumber()) {
+            return item.asText();
+        }
+        if (item.isObject()) {
+            JsonNode id = item.get("chunkId");
+            if (id == null) {
+                id = item.get("citationId");
+            }
+            if (id != null && (id.isTextual() || id.isNumber())) {
+                return id.asText();
+            }
+        }
+        return null;
+    }
+
+    private String text(JsonNode node, String field) {
+        if (node == null) {
+            return null;
+        }
+        JsonNode value = node.get(field);
+        if (value == null || value.isNull() || !value.isValueNode()) {
+            return null;
+        }
+        String text = value.asText();
+        return StringUtils.hasText(text) ? text : null;
+    }
+
+    private void putIfPresent(ObjectNode node, String field, String value) {
+        if (StringUtils.hasText(value)) {
+            node.put(field, value);
+        }
+    }
+
+    private AiProperties.SceneOptions sceneOptions() {
+        AiProperties.SceneOptions options = properties.getScenes().get(SCENE);
+        if (options == null) {
+            throw new BusinessException(ResultCode.SYSTEM_ERROR, "AI 场景未配置: " + SCENE);
+        }
+        return options;
+    }
+
+    private String modelOf(AiProperties.SceneOptions options) {
+        return StringUtils.hasText(options.getModel())
+                ? options.getModel() : properties.getModels().effectiveDefaultModel();
+    }
+
+    private void ensureConfigured() {
+        if (!properties.isEnabled()) {
+            throw new BusinessException(ResultCode.BUSINESS_ERROR, "AI 功能已禁用");
+        }
+        if (!StringUtils.hasText(properties.getProvider().getApiKey())) {
+            throw new BusinessException(ResultCode.BUSINESS_ERROR, "AI 服务未配置密钥");
+        }
+    }
+}

@@ -32,22 +32,27 @@ spring:
 ai:
   enabled: ${AI_ENABLED:true}
   provider:
-    name: new-api
+    # 仅用于 /api/ai/config 展示；协议固定为标准 `/chat/completions` 对话接口
+    name: ${AI_PROVIDER_NAME:chat-completions}
     base-url: ${AI_BASE_URL:http://192.168.9.188:13000/v1}
-    chat-path: /chat/completions
-    # 密钥只从环境变量 / Nacos 注入，禁止写进仓库
-    api-key: ${DEEPSEEK_API_KEY:}
+    chat-path: ${AI_CHAT_PATH:/chat/completions}
+    # 密钥只从环境变量 / Nacos 注入，禁止写进仓库。
+    # 保留 DEEPSEEK_API_KEY 作为旧变量名兼容，新部署统一使用 AI_API_KEY。
+    api-key: ${AI_API_KEY:${DEEPSEEK_API_KEY:}}
     connect-timeout: 5s
     response-timeout: 60s
     stream-timeout: 180s
     idle-timeout: 60s
     max-in-memory-size: 1048576
     # 内网网关是 HTTP，生产环境应改用 HTTPS 并关闭此项
-    allow-insecure-base-url: true
-    host-allowlist: [192.168.9.188]
+    allow-insecure-base-url: ${AI_ALLOW_INSECURE_BASE_URL:true}
+    # 为空表示信任当前 base-url；需要额外收紧时用 AI_HOST_ALLOWLIST 传逗号分隔的 host
+    host-allowlist: "${AI_HOST_ALLOWLIST:}"
   models:
-    default-model: deepseek-flash
-    allowed: [deepseek-flash, deepseek-v4-pro, deepseek-v4-flash]
+    # 模型名由部署方提供，可换成任意标准对话接口模型。
+    # 未配置 AI_DEFAULT_MODEL 时自动取 AI_MODELS 的第一个。
+    default-model: "${AI_DEFAULT_MODEL:}"
+    allowed: "${AI_MODELS:deepseek-flash,deepseek-v4-pro,deepseek-v4-flash}"
   # 前端逐字呈现的节奏：约 chunk-chars/interval 字符每秒。
   # 只重组 delta 事件，不影响 done.result；超出预算后自动全量下发。
   stream:
@@ -66,6 +71,19 @@ ai:
       # 修改场景要回吐整份 PageSchema，输出上限过低会截断成非法 JSON
       max-tokens: 131072
       temperature: 0.2
+      json-mode: true
+    # 先规划后生成：Plan 是轻量结构化输出，生成/修复仍要回吐整份 PageSchema
+    page_plan:
+      max-tokens: 16384
+      temperature: 0.2
+      json-mode: true
+    page_generate_from_plan:
+      max-tokens: 131072
+      temperature: 0.2
+      json-mode: true
+    page_repair:
+      max-tokens: 131072
+      temperature: 0.1
       json-mode: true
     # 10 个轻量结构化场景：code 取前端清单中的第一个候选值
     api_generate:
@@ -116,7 +134,9 @@ ai:
     max-history-chars: 12000
     daily-requests: 200
     daily-tokens: 2000000
-    stream-lock-ttl: 300s
+    # 心跳（heartbeat-seconds）会周期性续期，TTL 只需覆盖两次心跳之间；
+    # 进程崩溃 / 线程卡死后由该 TTL 自动释放，避免长期挡住同一用户
+    stream-lock-ttl: 120s
     max-concurrent-streams: 50
     fail-open: true
     heartbeat-seconds: 15
@@ -132,6 +152,24 @@ ai:
     max-components: 200
     cache-ttl: 5m
     failure-cache-ttl: 30s
+    # /internal/knowledge/retrieve 的凭证，必须与 free-knowledge 的 knowledge.internal.token 一致
+    internal-token: ${KNOWLEDGE_INTERNAL_TOKEN:}
+    retrieve-enabled: ${AI_KNOWLEDGE_RETRIEVE_ENABLED:true}
+    top-k: 8
+    retrieve-timeout: 2500ms
+    contract-cache-ttl: 5m
+    contract-failure-cache-ttl: 30s
+  # 生成结果的结构 + 引用校验；资源清单来自 free-page，不可达时只降级为 warning
+  validation:
+    enabled: ${AI_VALIDATION_ENABLED:true}
+    page-service-id: ${PAGE_SERVICE_ID:free-page}
+    connect-timeout: 500ms
+    read-timeout: 2s
+    cache-ttl: 5m
+    failure-cache-ttl: 30s
+    max-resources: 500
+    max-repair-rounds: 1
+    repair-budget-ratio: 0.7
 
 logging:
   level:

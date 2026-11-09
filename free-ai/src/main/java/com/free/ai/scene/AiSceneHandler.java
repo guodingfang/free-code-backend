@@ -1,6 +1,6 @@
 package com.free.ai.scene;
 
-import com.free.ai.client.ChatMessage;
+import com.free.ai.client.chat.ChatMessage;
 import com.free.ai.model.dto.ChatStreamDTO;
 import com.free.ai.service.ParsedResult;
 
@@ -23,6 +23,14 @@ public interface AiSceneHandler {
 
     /** 页面生成/修改需要 context.pageSchema；其它结构化场景由各自 context 字段驱动 */
     default boolean requiresPageSchema() {
+        return false;
+    }
+
+    /**
+     * 输出是否为 PageSchema，决定生成后是否需要跑 {@code PageSchemaValidator}。
+     * Plan / 结构化场景为 false。
+     */
+    default boolean producesPageSchema() {
         return false;
     }
 

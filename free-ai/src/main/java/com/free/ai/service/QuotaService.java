@@ -47,6 +47,11 @@ public class QuotaService {
             if redis.call('get', KEYS[1]) == ARGV[1] then return redis.call('del', KEYS[1]) else return 0 end
             """, Long.class);
 
+    /** 只续期自己持有的锁：锁已过期或被别人拿走时不动，避免误伤新流 */
+    private static final DefaultRedisScript<Long> RENEW_SCRIPT = new DefaultRedisScript<>("""
+            if redis.call('get', KEYS[1]) == ARGV[1] then return redis.call('pexpire', KEYS[1], ARGV[2]) else return 0 end
+            """, Long.class);
+
     private final StringRedisTemplate redis;
     private final AiProperties properties;
 
@@ -71,6 +76,8 @@ public class QuotaService {
                 throw new IllegalStateException("Redis 配额脚本返回 null");
             }
             if (result == -2L) {
+                log.warn("AI 流锁仍被占用 userId={}, 剩余 TTL={}ms（若上一请求已结束，属异常残留，等待 TTL 自动释放）",
+                        userId, lockTtlMillis(lockKey));
                 throw new BusinessException(ResultCode.BUSINESS_ERROR, "上一条 AI 请求仍在生成，请稍后再试");
             }
             if (result == -1L) {
@@ -102,6 +109,23 @@ public class QuotaService {
         }
     }
 
+    /**
+     * 续期流锁。心跳线程周期性调用：锁 TTL 只需覆盖「两次心跳之间」，
+     * 进程挂掉 / 线程卡死后锁会在 TTL 内自然释放，不必等完整 TTL。
+     */
+    public void renew(QuotaTicket ticket) {
+        if (ticket == null || !ticket.isLockHeld() || ticket.getToken() == null) {
+            return;
+        }
+        try {
+            long lockTtlMs = Math.max(1000L, properties.getLimits().getStreamLockTtl().toMillis());
+            redis.execute(RENEW_SCRIPT, List.of(ticket.getLockKey()), ticket.getToken(),
+                    String.valueOf(lockTtlMs));
+        } catch (Exception e) {
+            log.warn("续期 AI 流锁失败（等待 TTL 自动过期）: {}", e.getMessage());
+        }
+    }
+
     public void release(QuotaTicket ticket) {
         if (ticket == null || !ticket.isLockHeld() || ticket.getToken() == null) {
             return;
@@ -110,6 +134,15 @@ public class QuotaService {
             redis.execute(RELEASE_SCRIPT, List.of(ticket.getLockKey()), ticket.getToken());
         } catch (Exception e) {
             log.warn("释放 AI 流锁失败（将等待 TTL 自动过期）: {}", e.getMessage());
+        }
+    }
+
+    private long lockTtlMillis(String lockKey) {
+        try {
+            Long ttl = redis.getExpire(lockKey, java.util.concurrent.TimeUnit.MILLISECONDS);
+            return ttl == null ? -1L : ttl;
+        } catch (Exception e) {
+            return -1L;
         }
     }
 

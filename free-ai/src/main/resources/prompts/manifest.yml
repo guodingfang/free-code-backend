@@ -10,6 +10,19 @@ scenes:
     shared:
       - prompts/common/output-envelope.md
       - prompts/common/page-schema-guide.md
+  page_plan:
+    system: prompts/page-plan/system.md
+    shared: []
+  page_generate_from_plan:
+    system: prompts/page-generate-from-plan/system.md
+    shared:
+      - prompts/common/output-envelope.md
+      - prompts/common/page-schema-guide.md
+  page_repair:
+    system: prompts/page-repair/system.md
+    shared:
+      - prompts/common/output-envelope.md
+      - prompts/common/page-schema-guide.md
   api_generate:
     system: prompts/scenes/api-generate/system.md
     shared: [prompts/common/structured-output.md]

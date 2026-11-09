@@ -2,8 +2,8 @@ package com.free.ai.prompt;
 
 import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
-import com.free.ai.client.ChatMessage;
-import com.free.ai.client.ComponentCatalogProvider;
+import com.free.ai.client.chat.ChatMessage;
+import com.free.ai.client.knowledge.ComponentCatalogProvider;
 import com.free.ai.model.document.AiMessageDoc;
 import com.free.ai.model.dto.ChatContextDTO;
 import com.free.ai.model.dto.ChatStreamDTO;
