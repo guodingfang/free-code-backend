@@ -1,4 +1,4 @@
-package com.free.page.client;
+package com.free.page.client.system;
 
 import com.free.common.security.UserContext;
 import lombok.RequiredArgsConstructor;

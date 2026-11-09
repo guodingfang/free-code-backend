@@ -1,6 +1,6 @@
 package com.free.page.service.impl;
 
-import com.free.page.client.SystemSettingsClient;
+import com.free.page.client.system.SystemSettingsClient;
 import com.free.page.model.vo.ComponentConfigVO;
 import com.free.page.model.vo.ModuleVO;
 import com.free.page.model.vo.PageBootstrapVO;

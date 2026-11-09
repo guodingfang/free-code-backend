@@ -10,6 +10,7 @@ import com.free.page.model.dto.ComponentImportDTO;
 import com.free.page.model.dto.ComponentListDTO;
 import com.free.page.model.dto.ComponentUpdateDTO;
 import com.free.page.model.entity.PgComponent;
+import com.free.page.model.vo.ComponentCatalogVO;
 import com.free.page.model.vo.ComponentImportResultVO;
 import com.free.page.service.ComponentService;
 import io.swagger.v3.oas.annotations.Operation;
@@ -24,6 +25,8 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
+import java.util.List;
+
 @Tag(name = "组件资产管理", description = "自定义组件注册和配置，content 大 JSON 存 MongoDB")
 @RestController
 @RequestMapping("/api/components")
@@ -31,6 +34,16 @@ import org.springframework.web.bind.annotation.RestController;
 public class ComponentController {
 
     private final ComponentService service;
+
+    @Operation(summary = "组件精简目录",
+            description = "返回已启用组件的 type/name/group/source/desc/childTypes，供 Plan 生成选型；"
+                    + "withSchema=1 时附带 system/business 描述符。moduleId 为契约预留参数，当前不参与过滤")
+    @GetMapping("/catalog")
+    public R<List<ComponentCatalogVO>> catalog(
+            @RequestParam(required = false) Long moduleId,
+            @RequestParam(required = false) Integer withSchema) {
+        return R.ok(service.catalog(moduleId, withSchema));
+    }
 
     @Operation(summary = "组件列表",
             description = "分页查询组件。type 支持 system/composite/business 精确筛选，不传返回全部类别；"

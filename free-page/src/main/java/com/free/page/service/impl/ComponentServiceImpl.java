@@ -5,7 +5,7 @@ import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.free.common.constant.ResultCode;
 import com.free.common.core.PageResult;
 import com.free.common.exception.BusinessException;
-import com.free.page.client.UserNameClient;
+import com.free.page.client.system.UserNameClient;
 import com.free.page.mapper.PgComponentMapper;
 import com.free.page.model.document.ComponentContentDoc;
 import com.free.page.model.document.ComponentSchemaDoc;
@@ -13,6 +13,7 @@ import com.free.page.model.dto.ComponentCreateDTO;
 import com.free.page.model.dto.ComponentImportDTO;
 import com.free.page.model.dto.ComponentImportItemDTO;
 import com.free.page.model.entity.PgComponent;
+import com.free.page.model.vo.ComponentCatalogVO;
 import com.free.page.model.vo.ComponentImportResultVO;
 import com.free.page.repository.ComponentContentRepository;
 import com.free.page.repository.ComponentSchemaRepository;
@@ -78,6 +79,32 @@ public class ComponentServiceImpl implements ComponentService {
             }
         });
         return PageResult.of(result.getRecords(), result.getTotal());
+    }
+
+    @Override
+    public List<ComponentCatalogVO> catalog(Long moduleId, Integer withSchema) {
+        // moduleId 是契约预留：V6 起组件不再挂在模块下，传了也不过滤
+        List<PgComponent> components = mapper.selectList(
+                new LambdaQueryWrapper<PgComponent>()
+                        .eq(PgComponent::getStatus, 1)
+                        .orderByAsc(PgComponent::getGroupName)
+                        .orderByAsc(PgComponent::getSort)
+                        .orderByAsc(PgComponent::getCode));
+        if (withSchema != null && withSchema > 0) {
+            fillSchema(components);
+        }
+        return components.stream()
+                .map(component -> ComponentCatalogVO.builder()
+                        .type(component.getCode())
+                        .name(component.getName())
+                        .group(component.getGroupName())
+                        .source(component.getType())
+                        .desc(component.getDescription())
+                        .childTypes(component.getChildTypes() == null
+                                ? List.of() : component.getChildTypes())
+                        .schema(component.getSchema())
+                        .build())
+                .collect(Collectors.toList());
     }
 
     @Override
