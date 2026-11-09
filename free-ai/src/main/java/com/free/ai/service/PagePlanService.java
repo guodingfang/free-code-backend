@@ -539,6 +539,12 @@ public class PagePlanService {
             if (StringUtils.hasText(metric.definition())) {
                 node.put("definition", metric.definition());
             }
+            if (StringUtils.hasText(metric.calcMode())) {
+                node.put("calcMode", metric.calcMode());
+            }
+            if (StringUtils.hasText(metric.granularity())) {
+                node.put("granularity", metric.granularity());
+            }
             if (metric.dataSourceCodes() != null && !metric.dataSourceCodes().isEmpty()) {
                 ArrayNode codes = node.putArray("dataSourceCodes");
                 metric.dataSourceCodes().forEach(codes::add);

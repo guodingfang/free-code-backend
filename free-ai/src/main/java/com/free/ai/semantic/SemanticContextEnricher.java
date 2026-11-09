@@ -269,6 +269,8 @@ public class SemanticContextEnricher {
             putIfPresent(node, "name", metric.name());
             putIfPresent(node, "unit", metric.unit());
             putIfPresent(node, "definition", metric.definition());
+            putIfPresent(node, "calcMode", metric.calcMode());
+            putIfPresent(node, "granularity", metric.granularity());
             if (metric.dimensions() != null && !metric.dimensions().isEmpty()) {
                 ArrayNode dimensions = node.putArray("dimensions");
                 metric.dimensions().forEach(dimensions::add);

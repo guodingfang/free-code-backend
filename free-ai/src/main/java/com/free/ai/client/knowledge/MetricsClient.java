@@ -126,7 +126,8 @@ public class MetricsClient {
                 }
             }
             metrics.add(new MetricDef(code, text(item, "name"), text(item, "definition"),
-                    text(item, "unit"), dimensions, dataSourceCodes));
+                    text(item, "unit"), text(item, "calcMode"), text(item, "granularity"),
+                    dimensions, dataSourceCodes));
         }
         return ResolveResult.available(metrics);
     }
@@ -137,6 +138,7 @@ public class MetricsClient {
     }
 
     public record MetricDef(String code, String name, String definition, String unit,
+                            String calcMode, String granularity,
                             List<String> dimensions, List<String> dataSourceCodes) {
     }
 
