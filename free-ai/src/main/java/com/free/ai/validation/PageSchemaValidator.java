@@ -34,6 +34,11 @@ public class PageSchemaValidator {
             "string", "number", "integer", "int", "long", "float", "double",
             "boolean", "bool", "object", "array");
 
+    /** 需要数据绑定的展示型组件 */
+    private static final Set<String> DATA_COMPONENTS = Set.of(
+            "DataCard", "MetricCard", "LineChart", "BarChart", "PieChart",
+            "DataTable", "Table", "Chart", "List");
+
     private final ComponentCatalogProvider catalogProvider;
     private final ComponentContractProvider contractProvider;
     private final PageResourceClient resourceClient;
@@ -95,7 +100,51 @@ public class PageSchemaValidator {
         }
         String coverage = checkProps(byId, catalog, warnings, seen);
         checkResources(schema, warnings, errors, seen);
+        checkBindingCoverage(byId, warnings, seen);
         return coverage;
+    }
+
+    /**
+     * 数据展示组件没有接口绑定、也没有变量引用：该组件大概率只是静态占位。
+     */
+    private void checkBindingCoverage(Map<String, JsonNode> byId, List<ValidationIssue> warnings,
+                                      Set<String> seen) {
+        List<String> unbound = new ArrayList<>();
+        for (JsonNode element : byId.values()) {
+            String type = text(element, "type");
+            if (type == null || !DATA_COMPONENTS.contains(type)) {
+                continue;
+            }
+            if (hasApiId(element)) {
+                continue;
+            }
+            // 用 {{ vars.xxx }} 绑定的组件也算有数据来源
+            if (element.toString().contains("{{ vars.")) {
+                continue;
+            }
+            String id = text(element, "id");
+            unbound.add(type + (StringUtils.hasText(id) ? "(" + id + ")" : ""));
+        }
+        if (!unbound.isEmpty()) {
+            add(warnings, seen, issue("NO_DATA_BINDING", "/elements", null,
+                    "以下数据组件没有接口绑定也没有变量引用，可能是静态占位："
+                            + String.join("、", unbound.subList(0, Math.min(8, unbound.size())))
+                            + (unbound.size() > 8 ? " 等 " + unbound.size() + " 个" : "")
+                            + "；请先在数据源管理创建资源，或在平台变量中绑定"));
+        }
+    }
+
+    private boolean hasApiId(JsonNode element) {
+        JsonNode config = element.get("config");
+        if (config != null && config.isObject()) {
+            JsonNode api = config.get("api");
+            if (api != null && api.isObject() && StringUtils.hasText(text(api, "apiId"))) {
+                return true;
+            }
+        }
+        // 兼容旧写法：元素顶层 api
+        JsonNode api = element.get("api");
+        return api != null && api.isObject() && StringUtils.hasText(text(api, "apiId"));
     }
 
     // ---------------------------------------------------------------- 结构

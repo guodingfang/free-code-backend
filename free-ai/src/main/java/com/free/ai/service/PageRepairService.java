@@ -38,6 +38,10 @@ public class PageRepairService {
     private final AiJson aiJson;
 
     public RepairOutcome repair(JsonNode schema, ValidationResult validation) {
+        return repair(schema, validation, null);
+    }
+
+    public RepairOutcome repair(JsonNode schema, ValidationResult validation, JsonNode resources) {
         AiProperties.SceneOptions options = properties.getScenes().get(SCENE);
         if (options == null) {
             return null;
@@ -47,7 +51,11 @@ public class PageRepairService {
         ObjectNode report = payload.putObject("validation");
         report.set("errors", aiJson.valueToTree(validation.getErrors()));
         report.set("warnings", aiJson.valueToTree(validation.getWarnings()));
-        payload.put("instruction", "只修复 validation.errors 中的错误，输出完整 PageSchema。");
+        if (resources != null && !resources.isNull() && !resources.isEmpty()) {
+            payload.set("platformResources", resources);
+        }
+        payload.put("instruction", "只修复 validation.errors 中的错误，输出完整 PageSchema；"
+                + "资源引用只能使用 platformResources 里的 code，不要编造");
 
         List<ChatMessage> messages = List.of(
                 ChatMessage.system(systemPrompt()),

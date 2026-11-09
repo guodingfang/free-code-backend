@@ -16,6 +16,87 @@ PageSchema 是一个 JSON 对象，顶层字段如下（字段缺失时保持缺
 | `elementsMap` | object | 元素 id → 元素对象的映射 |
 | `version` | number | 页面 schema 版本号 |
 
+## 资源绑定写法（按真实页面）
+
+如果用户消息里有 `platformResources`，它是**唯一可信**的资源目录，只能引用其中的 code。
+
+### 变量
+
+顶层 `variables` 是数组；元素里用 `{{ vars.<name> }}` 引用：
+
+```json
+"variables": [
+  {"name": "biz_date", "defaultValue": "", "type": "string", "description": "业务日期"}
+]
+```
+
+```json
+"config": {"props": {"defaultValue": "{{ vars.biz_date }}"}}
+```
+
+### 字典
+
+顶层 `dicts` 是数组，引用平台字典；组件的 `api.dictType` 指向它：
+
+```json
+"dicts": [
+  {"dictType": "trade_type", "dictTypeName": "交易类型",
+   "source": {"mode": "reference", "moduleId": "2112373170365976578", "moduleCode": "xxx"},
+   "description": ""}
+]
+```
+
+```json
+"api": {"apiId": null, "sourceField": "", "dictType": "trade_type"}
+```
+
+### 接口（内联定义）
+
+`apis` 是对象，key 是 apiId；事件里用 `callApi` 引用：
+
+```json
+"apis": {
+  "api_query": {"id": "api_query", "name": "查询", "sourceType": "api", "autoLoad": true,
+                "url": "/api/xxx", "method": "POST",
+                "result": {"code": "code", "codeValue": 0, "data": "data", "msg": "msg"}}
+}
+```
+
+```json
+"events": [
+  {"nickName": "查询事件", "eventName": "onSearch",
+   "actions": [{"type": "callApi",
+                "params": {"apiId": "api_query", "args": {"month": "{{ vars.biz_date }}"}}}]}
+]
+```
+
+### 平台数据源
+
+平台数据源用 `apis` 条目声明 `dataSourceCode` / `dataSourceId`（校验器按这两个字段检查存在性），
+字段以 `platformResources.dataSources[].contract.responseData` 为准：
+
+```json
+"apis": {
+  "api_ds_trade": {"id": "api_ds_trade", "name": "交易明细", "sourceType": "dataSource",
+                   "autoLoad": true, "dataSourceCode": "ds_trade", "dataSourceId": "301",
+                   "result": {"code": "code", "codeValue": 0, "data": "data", "msg": "msg"}}
+}
+```
+
+> 如果前端当前只支持内联 `url` 接口，就退回上面的「接口」写法，**不要**同时写 `dataSourceCode`。
+
+### 指标
+
+PageSchema **没有**顶层 `metrics` 字段，不要发明。指标只用于决定文案、单位、粒度
+（例如指标卡标题写“中长期贷款余额（万元）/ 月度”）；数值通过数据源字段或变量绑定。
+
+### 没有匹配资源时
+
+- 不要编造 `dataSourceCode` / `dictType` / 变量名 / 组件类型；
+- 保留可渲染的静态结构，在 `warnings` 里说明“缺少 xx 资源”；
+- 只有 `platformResources`（或 Plan 的 `dataBindings`）里出现的 code 才能使用。
+
+
 ## elements / elementsMap 的硬性要求
 
 本平台没有在服务端公开元素内部结构，因此**必须以输入模板里已有的结构为准**：
@@ -30,6 +111,64 @@ PageSchema 是一个 JSON 对象，顶层字段如下（字段缺失时保持缺
 5. 不要删除模板中与用户指令无关的元素；除非用户明确要求清空。
 6. 组件类型只能来自 `componentCatalog`（若提供）；没有目录时，只能沿用模板中已经出现过的类型，不要发明新类型。
 7. 样式、属性、数据绑定的字段名沿用模板；没有把握时保留模板默认值，不要删除字段。
+
+## 元素绑定写法（重要）
+
+数据绑定块在元素的 **`config.api`** 里（不是顶层），统一结构：
+
+```json
+"config": {
+  "props": { "...": "..." },
+  "api": {"apiId": "api_x", "sourceField": "", "dictType": "trade_type"}
+}
+```
+
+- `apiId`：指向顶层 `apis` 的 key；`null` 表示不绑定接口；
+- `sourceField`：可选，接口返回里的数据字段；
+- `dictType`：绑定平台字典时填，指向 `dicts` 里的 `dictType`；
+- 三者可以只填一个。**只声明了 `apis` 却没有元素 `config.api.apiId` 引用，等于没绑定。**
+
+组件目录项如果带 `props` / `bindingProps`：
+
+- `props` 是这个组件**真实支持的 prop 名**，只能使用其中的名字；
+- `bindingProps` 是支持数据绑定的 prop（如 `dataField`、`xField`），字段映射写在这里；
+- 目录项没有 `props` 时，宁可不写不确定的 prop，也不要发明；
+- **`config.props` 的键必须全部来自该组件的 `props` 列表**；不在列表里的键一律不要写
+  （例如 DataCard 没有 `title` / `value` / `suffix` 时就不要写，用 `dataList` 或 `dataField`）。
+
+常见组件的绑定方式（以目录里的 props 为准）：
+
+| 组件 | 绑定方式 |
+| --- | --- |
+| `DataCard` | `config.api.apiId` + `config.props.dataField` / `labelField` / `valueField`；或 `dataList: [{label,value}]`（确需标题时优先用 `dataList` 的 label） |
+| `LineChart` / `BarChart` / `PieChart` | `config.api.apiId` + `config.props.dataField` + `xField` / `series` |
+| `Select` | 字典：`config.api.dictType`；接口：`config.api.apiId` + `config.props.options` |
+| `DataTable` | `config.api.apiId` + `config.props.dataField` / 列配置 |
+| `Input` / `DateRangePicker` | 值用 `{{ vars.xxx }}`，不需要 `apiId` |
+
+示例（指标卡 + 图表绑定同一个数据源接口）：
+
+```json
+"apis": {
+  "api_trade": {"id": "api_trade", "name": "交易明细", "sourceType": "dataSource",
+                "autoLoad": true, "dataSourceCode": "ds_trade",
+                "result": {"code": "code", "codeValue": 0, "data": "data", "msg": "msg"}}
+},
+"elementsMap": {
+  "el_card": {"id": "el_card", "type": "DataCard",
+              "config": {"props": {"dataField": "total", "labelField": "label", "valueField": "value"},
+                         "api": {"apiId": "api_trade", "sourceField": "", "dictType": ""}}},
+  "el_chart": {"id": "el_chart", "type": "LineChart",
+               "config": {"props": {"dataField": "list", "xField": "month"},
+                          "api": {"apiId": "api_trade", "sourceField": "", "dictType": ""}}}
+}
+```
+
+### 不要编造数值
+
+- 没有真实数据时，用 `"--"`、空数组或 `{{ vars.xxx }}` 占位；
+- **不要**生成 `12856.40`、`+6.2%` 这类看似真实的业务数字；
+- 需要示例数据时，明确放在 `warnings` 里说明是占位，不要把假数据写成页面默认值。
 
 ## 空模板
 

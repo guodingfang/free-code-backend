@@ -13,8 +13,11 @@ import com.free.ai.model.document.AiMessageDoc;
 import com.free.ai.model.dto.ChatStreamDTO;
 import com.free.ai.model.vo.AiConfigVO;
 import com.free.ai.prompt.HistoryBuilder;
+import com.free.ai.client.knowledge.ComponentCatalogProvider;
 import com.free.ai.scene.AiSceneHandler;
 import com.free.ai.scene.SceneRegistry;
+import com.free.ai.semantic.ComponentCatalogEnricher;
+import com.free.ai.semantic.PlatformResourceCatalog;
 import com.free.ai.semantic.SemanticContextEnricher;
 import com.free.ai.support.AiJson;
 import com.free.ai.validation.PageSchemaValidator;
@@ -62,6 +65,9 @@ public class AiChatService {
     private final PageSchemaValidator pageSchemaValidator;
     private final PageRepairService pageRepairService;
     private final SemanticContextEnricher semanticContextEnricher;
+    private final PlatformResourceCatalog platformResourceCatalog;
+    private final ComponentCatalogEnricher componentCatalogEnricher;
+    private final ComponentCatalogProvider componentCatalogProvider;
     private final ScheduledExecutorService aiHeartbeatScheduler;
     private final Semaphore aiStreamSemaphore;
 
@@ -141,6 +147,7 @@ public class AiChatService {
         AiMessageDoc userMessage;
         List<com.free.ai.client.chat.ChatMessage> messages;
         List<String> enrichWarnings = new ArrayList<>();
+        JsonNode platformResources = null;
         try {
             ticket = quotaService.acquire(userId);
             if (conversationRef == null) {
@@ -156,7 +163,19 @@ public class AiChatService {
                     properties.getLimits().getMaxHistoryMessages(),
                     properties.getLimits().getMaxHistoryChars());
 
-            // 先补齐 Plan 引用到的字典项 / 数据源契约 / 指标定义，再拼 prompt
+            // 页面场景：先注入真实资源目录（AI 助手直接生成时没有 Plan，模型只能靠它）
+            if (scene.producesPageSchema()) {
+                PlatformResourceCatalog.CatalogResult catalog =
+                        platformResourceCatalog.build(dto.getMessage(), moduleIdOf(dto));
+                platformResources = catalog.payload();
+                if (platformResources != null && !platformResources.isEmpty()) {
+                    dto.getContext().getExtra().put("platformResources", platformResources);
+                }
+                enrichWarnings.addAll(catalog.warnings());
+                fillAndEnrichComponentCatalog(dto);
+            }
+
+            // 再补齐 Plan 引用到的字典项 / 数据源契约 / 指标定义
             if (scene.producesPageSchema()) {
                 JsonNode plan = dto.getContext().getExtra().get("plan");
                 SemanticContextEnricher.EnrichResult enriched = semanticContextEnricher.enrich(plan);
@@ -208,6 +227,7 @@ public class AiChatService {
         state.ticket = ticket;
         state.startedAt = System.currentTimeMillis();
         state.enrichWarnings = enrichWarnings;
+        state.platformResources = platformResources;
         AiProperties.Stream streamOptions = properties.getStream();
         state.deltaPacer = streamOptions.isThrottleEnabled()
                 ? new DeltaPacer(streamOptions.getChunkChars(), streamOptions.getInterval(),
@@ -438,7 +458,7 @@ public class AiChatService {
 
         if (!truncated && !result.getErrors().isEmpty() && rounds < maxRounds && budgetLeft) {
             PageRepairService.RepairOutcome outcome =
-                    pageRepairService.repair(parsed.getSchema(), result);
+                    pageRepairService.repair(parsed.getSchema(), result, state.platformResources);
             if (outcome != null && outcome.parsed() != null && outcome.parsed().isParseOk()
                     && outcome.parsed().getSchema() != null && outcome.parsed().getSchema().isObject()) {
                 ParsedResult repaired = outcome.parsed();
@@ -795,8 +815,58 @@ public class AiChatService {
         return new ContextInfo(contextBytes.length, schemaBytes);
     }
 
-    private String resolvePageId(ChatStreamDTO dto) {
-        if (StringUtils.hasText(dto.getPageId())) {
+    /** 补齐组件目录，并注入真实 prop 名 / 可绑定字段；失败不影响生成 */
+    private void fillAndEnrichComponentCatalog(ChatStreamDTO dto) {
+        if (dto.getContext() == null) {
+            return;
+        }
+        JsonNode catalog = dto.getContext().getComponentCatalog();
+        if (catalog == null || catalog.isNull() || catalog.isEmpty()) {
+            try {
+                JsonNode fetched = componentCatalogProvider.fetchCatalog();
+                if (fetched != null && !fetched.isEmpty()) {
+                    dto.getContext().setComponentCatalog(fetched);
+                    catalog = fetched;
+                }
+            } catch (RuntimeException e) {
+                log.debug("组件目录补齐失败，跳过 prop 注入: {}", e.getMessage());
+                return;
+            }
+        }
+        componentCatalogEnricher.enrich(catalog);
+    }
+
+    /** 从 context.extra 或 pageSchema 上取 moduleId，用于筛选指标 / 资源目录 */
+    private Long moduleIdOf(ChatStreamDTO dto) {
+        if (dto.getContext() == null) {
+            return null;
+        }
+        Long fromExtra = parseLong(dto.getContext().getExtra().get("moduleId"));
+        if (fromExtra != null) {
+            return fromExtra;
+        }
+        JsonNode schema = dto.getContext().getPageSchema();
+        return schema != null && schema.isObject() ? parseLong(schema.get("moduleId")) : null;
+    }
+
+    private Long parseLong(JsonNode node) {
+        if (node == null || node.isNull()) {
+            return null;
+        }
+        if (node.isNumber()) {
+            return node.asLong();
+        }
+        if (node.isTextual()) {
+            try {
+                return Long.parseLong(node.asText().trim());
+            } catch (NumberFormatException e) {
+                return null;
+            }
+        }
+        return null;
+    }
+
+    private String resolvePageId(ChatStreamDTO dto) {        if (StringUtils.hasText(dto.getPageId())) {
             return dto.getPageId().trim();
         }
         JsonNode schema = dto.getContext().getPageSchema();
@@ -883,6 +953,7 @@ public class AiChatService {
         private QuotaService.QuotaTicket ticket;
         private long startedAt;
         private List<String> enrichWarnings = List.of();
+        private JsonNode platformResources;
 
         private final AtomicBoolean finalized = new AtomicBoolean(false);
         private final AtomicBoolean released = new AtomicBoolean(false);
