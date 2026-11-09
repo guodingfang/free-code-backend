@@ -13,7 +13,10 @@
 --
 -- 执行：docker exec -i free-mysql mysql -uroot -proot < sql/V13__metric_link_auto.sql
 
-SET @db := DATABASE();
+-- 迁移目标库：脚本可能被 docker-entrypoint 以「未选库」方式执行，因此显式 USE
+USE `free_knowledge`;
+
+SET @db := COALESCE(DATABASE(), 'free_knowledge');
 
 SET @sql := (
     SELECT IF(COUNT(*) = 0,
