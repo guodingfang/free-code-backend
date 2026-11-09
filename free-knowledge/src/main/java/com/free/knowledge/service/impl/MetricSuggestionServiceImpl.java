@@ -10,6 +10,7 @@ import com.free.knowledge.mapper.RqDocumentMapper;
 import com.free.knowledge.mapper.RqMetricSuggestionMapper;
 import com.free.knowledge.model.dto.MetricCreateDTO;
 import com.free.knowledge.model.dto.MetricSuggestionBatchCreateDTO;
+import com.free.knowledge.model.dto.MetricSuggestionBatchDeleteDTO;
 import com.free.knowledge.model.dto.MetricSuggestionCreateDTO;
 import com.free.knowledge.model.dto.MetricSuggestionListDTO;
 import com.free.knowledge.model.dto.MetricSuggestionRebuildDTO;
@@ -32,9 +33,11 @@ import org.springframework.util.StringUtils;
 import java.math.BigDecimal;
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
 import java.util.function.Function;
 import java.util.stream.Collectors;
 
@@ -192,6 +195,49 @@ public class MetricSuggestionServiceImpl implements MetricSuggestionService {
 
     @Override
     @Transactional
+    public void delete(Long id) {
+        RqMetricSuggestion suggestion = require(id);
+        if (KnowledgeConstants.METRIC_SUGGESTION_CREATED.equals(suggestion.getStatus())) {
+            throw new BusinessException(ResultCode.BUSINESS_ERROR,
+                    "已创建指标的候选不能移除，请到指标管理处理");
+        }
+        suggestionMapper.deleteById(id);
+    }
+
+    @Override
+    public BatchDeleteResult batchDelete(MetricSuggestionBatchDeleteDTO dto) {
+        List<Long> ids = dto.getIds() == null ? List.of()
+                : dto.getIds().stream()
+                .filter(java.util.Objects::nonNull)
+                .distinct()
+                .limit(100)
+                .toList();
+        if (ids.isEmpty()) {
+            throw new BusinessException(ResultCode.PARAM_ERROR, "ids 不能为空");
+        }
+        int deleted = 0;
+        List<Long> skipped = new ArrayList<>();
+        List<MetricSuggestionService.Failed> failed = new ArrayList<>();
+        for (Long id : ids) {
+            try {
+                RqMetricSuggestion suggestion = require(id);
+                if (KnowledgeConstants.METRIC_SUGGESTION_CREATED.equals(suggestion.getStatus())) {
+                    skipped.add(id);
+                    continue;
+                }
+                suggestionMapper.deleteById(id);
+                deleted++;
+            } catch (RuntimeException e) {
+                failed.add(new MetricSuggestionService.Failed(id, e.getMessage()));
+            }
+        }
+        log.info("批量移除待建指标: requested={}, deleted={}, skipped={}, failed={}",
+                ids.size(), deleted, skipped.size(), failed.size());
+        return new BatchDeleteResult(deleted, skipped, failed);
+    }
+
+    @Override
+    @Transactional
     public SuggestionResult rebuild(MetricSuggestionRebuildDTO dto, Long userId, String username) {
         RqDocument document = documentMapper.selectById(dto.getDocumentId());
         if (document == null) {
@@ -221,7 +267,13 @@ public class MetricSuggestionServiceImpl implements MetricSuggestionService {
         int created = 0;
         int updated = 0;
         int skipped = 0;
+        // 用户主动移除过的候选不再自动生成（同文档同名抑制）
+        Set<String> suppressed = new HashSet<>(suggestionMapper.selectDeletedNames(documentId));
         for (MetricCandidateExtractor.Candidate candidate : candidates) {
+            if (suppressed.contains(candidate.normalizedName())) {
+                skipped++;
+                continue;
+            }
             RqMetricSuggestion current = existing.get(candidate.normalizedName());
             if (current == null) {
                 suggestionMapper.insert(newSuggestion(documentId, version, candidate));

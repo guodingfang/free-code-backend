@@ -8,6 +8,7 @@ import com.free.knowledge.model.dto.MetricCreateDTO;
 import com.free.knowledge.model.dto.MetricListDTO;
 import com.free.knowledge.model.dto.MetricSuggestionActionDTO;
 import com.free.knowledge.model.dto.MetricSuggestionBatchCreateDTO;
+import com.free.knowledge.model.dto.MetricSuggestionBatchDeleteDTO;
 import com.free.knowledge.model.dto.MetricSuggestionCreateDTO;
 import com.free.knowledge.model.dto.MetricSuggestionListDTO;
 import com.free.knowledge.model.dto.MetricSuggestionRebuildDTO;
@@ -103,6 +104,22 @@ public class MetricController {
     public R<MetricSuggestionVO> ignoreSuggestion(
             @Valid @RequestBody MetricSuggestionActionDTO dto) {
         return R.ok(metricSuggestionService.ignore(dto.getId()));
+    }
+
+    @Operation(summary = "移除待建候选",
+            description = "逻辑删除，从列表消失；同一文档重新抽取不会再生成该候选。已创建指标的候选不能移除")
+    @PostMapping("/suggestions/delete")
+    public R<Void> deleteSuggestion(@Valid @RequestBody MetricSuggestionActionDTO dto) {
+        metricSuggestionService.delete(dto.getId());
+        return R.ok(null);
+    }
+
+    @Operation(summary = "批量移除待建候选",
+            description = "最多 100 个；已创建指标的候选会进入 skipped，单条失败不影响其它")
+    @PostMapping("/suggestions/batch-delete")
+    public R<MetricSuggestionService.BatchDeleteResult> batchDeleteSuggestions(
+            @Valid @RequestBody MetricSuggestionBatchDeleteDTO dto) {
+        return R.ok(metricSuggestionService.batchDelete(dto));
     }
 
     @Operation(summary = "重新抽取待建候选",

@@ -3,6 +3,7 @@ package com.free.knowledge.service;
 import com.free.common.core.PageResult;
 import com.free.knowledge.model.dto.MetricSuggestionActionDTO;
 import com.free.knowledge.model.dto.MetricSuggestionBatchCreateDTO;
+import com.free.knowledge.model.dto.MetricSuggestionBatchDeleteDTO;
 import com.free.knowledge.model.dto.MetricSuggestionCreateDTO;
 import com.free.knowledge.model.dto.MetricSuggestionListDTO;
 import com.free.knowledge.model.dto.MetricSuggestionRebuildDTO;
@@ -20,6 +21,12 @@ public interface MetricSuggestionService {
 
     /** 忽略候选，后续重复导入不再打扰 */
     MetricSuggestionVO ignore(Long id);
+
+    /** 移除候选（逻辑删除）；之后同一文档重新抽取不会再生成它 */
+    void delete(Long id);
+
+    /** 批量移除，最多 100 个；单条失败不影响其它 */
+    BatchDeleteResult batchDelete(MetricSuggestionBatchDeleteDTO dto);
 
     /** 重新抽取某篇文档的候选 */
     SuggestionResult rebuild(MetricSuggestionRebuildDTO dto, Long userId, String username);
@@ -42,5 +49,9 @@ public interface MetricSuggestionService {
     }
 
     record Failed(Long suggestionId, String message) {
+    }
+
+    record BatchDeleteResult(int deleted, java.util.List<Long> skipped,
+                             java.util.List<Failed> failed) {
     }
 }
