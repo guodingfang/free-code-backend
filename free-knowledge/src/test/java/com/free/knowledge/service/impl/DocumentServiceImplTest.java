@@ -22,6 +22,7 @@ import com.free.knowledge.service.support.ChunkTypeClassifier;
 import com.free.knowledge.service.support.KnowledgeConstants;
 import com.free.knowledge.service.support.MarkdownChunker;
 import com.free.knowledge.service.support.MarkdownParser;
+import com.free.knowledge.service.support.MetricLinkSuggester;
 import org.apache.ibatis.builder.MapperBuilderAssistant;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
@@ -51,6 +52,7 @@ class DocumentServiceImplTest {
     private final JobService jobService = mock(JobService.class);
     private final DocLinkService docLinkService = mock(DocLinkService.class);
     private final QdrantClient qdrantClient = mock(QdrantClient.class);
+    private final MetricLinkSuggester metricLinkSuggester = mock(MetricLinkSuggester.class);
     private final KnowledgeProperties properties = new KnowledgeProperties();
     private final ChunkTypeClassifier classifier = new ChunkTypeClassifier();
     private final MarkdownParser markdownParser = new MarkdownParser();
@@ -60,7 +62,7 @@ class DocumentServiceImplTest {
     private final DocumentServiceImpl service = new DocumentServiceImpl(
             documentMapper, versionMapper, chunkMapper, contentRepository,
             markdownParser, chunker, classifier, properties, jobService,
-            docLinkService, converter, qdrantClient);
+            docLinkService, converter, qdrantClient, metricLinkSuggester);
 
     @BeforeAll
     static void initTableInfo() {

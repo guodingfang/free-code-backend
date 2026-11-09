@@ -79,8 +79,13 @@ public final class KnowledgeConstants {
     public static final String LINK_ACTION_BIND = "bind";
     public static final String LINK_ACTION_UNBIND = "unbind";
     public static final String LINK_ACTION_LIST = "list";
+    /** 确认自动发现的关联（指标） */
+    public static final String LINK_ACTION_CONFIRM = "confirm";
+    /** 忽略自动发现的关联（指标） */
+    public static final String LINK_ACTION_REJECT = "reject";
     public static final Set<String> LINK_ACTIONS =
-            Set.of(LINK_ACTION_BIND, LINK_ACTION_UNBIND, LINK_ACTION_LIST);
+            Set.of(LINK_ACTION_BIND, LINK_ACTION_UNBIND, LINK_ACTION_LIST,
+                    LINK_ACTION_CONFIRM, LINK_ACTION_REJECT);
 
     // ---- 统一关联节点类型 ----
     public static final String NODE_DOCUMENT = "document";
@@ -99,4 +104,12 @@ public final class KnowledgeConstants {
     public static final String PAGE_RELATION_IMPLEMENTS = "implements";
     public static final String METRIC_RELATION_DEFINES = "defines";
     public static final String LINK_SOURCE_MANUAL = "manual";
+    public static final String LINK_SOURCE_AUTO = "auto";
+
+    /** 指标关联状态：自动发现 → 待确认；人工绑定 / 确认 → 已确认；用户忽略 → rejected */
+    public static final String LINK_STATUS_SUGGESTED = "suggested";
+    public static final String LINK_STATUS_CONFIRMED = "confirmed";
+    public static final String LINK_STATUS_REJECTED = "rejected";
+    public static final Set<String> METRIC_LINK_STATUSES =
+            Set.of(LINK_STATUS_SUGGESTED, LINK_STATUS_CONFIRMED, LINK_STATUS_REJECTED);
 }

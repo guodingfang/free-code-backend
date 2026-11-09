@@ -203,6 +203,9 @@ CREATE TABLE IF NOT EXISTS `rq_doc_metric_link` (
     `relation_type` VARCHAR(20) NOT NULL DEFAULT 'defines'
         COMMENT 'defines 定义 / uses 使用 / acceptance 验收',
     `evidence_chunk_id` BIGINT DEFAULT NULL COMMENT '证据切块 rq_chunk.id',
+    `confidence` DECIMAL(5,4) DEFAULT NULL COMMENT '自动匹配置信度 0–1',
+    `source` VARCHAR(20) NOT NULL DEFAULT 'manual' COMMENT 'manual / auto',
+    `status` VARCHAR(20) NOT NULL DEFAULT 'confirmed' COMMENT 'suggested / confirmed / rejected',
     `deleted` TINYINT NOT NULL DEFAULT 0,
     `created_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
     `updated_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
@@ -211,7 +214,8 @@ CREATE TABLE IF NOT EXISTS `rq_doc_metric_link` (
         ((IF(`deleted` = 0, CONCAT(`document_id`, '/', `metric_id`, '/', `relation_type`), NULL))),
     KEY `idx_document` (`document_id`),
     KEY `idx_metric` (`metric_id`),
-    KEY `idx_chunk` (`evidence_chunk_id`)
+    KEY `idx_chunk` (`evidence_chunk_id`),
+    KEY `idx_status` (`status`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='需求文档与指标关联';
 
 -- -----------------------------------------------------

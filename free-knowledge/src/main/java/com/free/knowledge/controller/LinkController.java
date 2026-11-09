@@ -75,7 +75,8 @@ public class LinkController {
     @Operation(summary = "文档 ↔ 指标",
             description = "body.action：bind 绑定（按 documentId + metricId + relationType upsert，缺省 relationType=defines；"
                     + "evidenceChunkId 必须属于该文档）、unbind 解绑（优先 id，否则 documentId + metricId（+ relationType），幂等）、"
-                    + "list 查询（documentId 与 metricId 至少一个）")
+                    + "list 查询（documentId 与 metricId 至少一个）、"
+                    + "confirm / reject 确认或忽略自动发现的关联（优先 id，否则 documentId + metricId）")
     @PostMapping("/metric")
     public R<?> metric(@Valid @RequestBody DocLinkDTO dto) {
         String action = resolveAction(dto.getAction());
@@ -87,6 +88,10 @@ public class LinkController {
             }
             case KnowledgeConstants.LINK_ACTION_LIST ->
                     R.ok(docLinkService.listMetricLinks(dto.getDocumentId(), dto.getMetricId()));
+            case KnowledgeConstants.LINK_ACTION_CONFIRM ->
+                    R.ok(docLinkService.updateMetricStatus(dto, KnowledgeConstants.LINK_STATUS_CONFIRMED));
+            case KnowledgeConstants.LINK_ACTION_REJECT ->
+                    R.ok(docLinkService.updateMetricStatus(dto, KnowledgeConstants.LINK_STATUS_REJECTED));
             default -> throw unsupportedAction(dto.getAction());
         };
     }

@@ -35,6 +35,15 @@ public class LinkItemVO {
 
     private Long evidenceChunkId;
 
+    /** 指标关联：自动匹配置信度；人工关联为空 */
+    private java.math.BigDecimal confidence;
+
+    /** 指标关联：manual / auto */
+    private String source;
+
+    /** 指标关联：suggested / confirmed / rejected */
+    private String status;
+
     private String env;
 
     private Integer priority;

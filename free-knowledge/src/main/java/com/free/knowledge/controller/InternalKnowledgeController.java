@@ -2,7 +2,9 @@ package com.free.knowledge.controller;
 
 import com.free.common.core.R;
 import com.free.knowledge.model.dto.KnowledgeRetrieveDTO;
+import com.free.knowledge.model.dto.MetricResolveDTO;
 import com.free.knowledge.model.dto.PageIndexRebuildDTO;
+import com.free.knowledge.service.MetricService;
 import com.free.knowledge.service.PageIndexService;
 import com.free.knowledge.service.SearchService;
 import io.swagger.v3.oas.annotations.Operation;
@@ -28,6 +30,7 @@ public class InternalKnowledgeController {
 
     private final PageIndexService pageIndexService;
     private final SearchService searchService;
+    private final MetricService metricService;
 
     @Operation(summary = "重建页面索引（内部）",
             description = "建议由 free-page 发布回调直接推送 schema；也支持只传 pageId 由本服务回查")
@@ -42,5 +45,13 @@ public class InternalKnowledgeController {
     @PostMapping("/retrieve")
     public R<?> retrieve(@Valid @RequestBody KnowledgeRetrieveDTO dto) {
         return R.ok(searchService.retrieve(dto));
+    }
+
+    @Operation(summary = "指标解析（内部）",
+            description = "供 free-ai 注入规划 / 生成上下文：按 code 列表或关键词返回 active 指标，"
+                    + "只带定义与绑定数据源 code，不带数据源契约")
+    @PostMapping("/metrics/resolve")
+    public R<?> resolveMetrics(@Valid @RequestBody MetricResolveDTO dto) {
+        return R.ok(metricService.resolve(dto));
     }
 }

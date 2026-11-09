@@ -1,0 +1,65 @@
+-- 指标关联自动发现（P2）
+--
+-- rq_doc_metric_link 增加三项元数据：
+--   confidence  自动匹配的置信度（0–1），手工关联为 NULL
+--   source      manual / auto
+--   status      suggested 待确认 / confirmed 已确认 / rejected 已忽略
+--
+-- 说明：
+--   1. 脚本必须可重复执行：MySQL 8 不支持 ADD COLUMN IF NOT EXISTS，这里查 information_schema
+--      后再拼动态 SQL；列已存在时执行 SELECT 1（无副作用）。
+--   2. 全新数据卷的最终结构已直接写进 V8__init_knowledge.sql；本脚本只服务已有数据卷。
+--   3. 存量关联都是人工建立的，回填为 confirmed + manual。
+--
+-- 执行：docker exec -i free-mysql mysql -uroot -proot < sql/V13__metric_link_auto.sql
+
+SET @db := DATABASE();
+
+SET @sql := (
+    SELECT IF(COUNT(*) = 0,
+              'ALTER TABLE `rq_doc_metric_link` ADD COLUMN `confidence` DECIMAL(5,4) DEFAULT NULL COMMENT ''自动匹配置信度 0–1'' AFTER `evidence_chunk_id`',
+              'SELECT 1')
+    FROM information_schema.COLUMNS
+    WHERE TABLE_SCHEMA = @db AND TABLE_NAME = 'rq_doc_metric_link' AND COLUMN_NAME = 'confidence'
+);
+PREPARE stmt FROM @sql;
+EXECUTE stmt;
+DEALLOCATE PREPARE stmt;
+
+SET @sql := (
+    SELECT IF(COUNT(*) = 0,
+              'ALTER TABLE `rq_doc_metric_link` ADD COLUMN `source` VARCHAR(20) NOT NULL DEFAULT ''manual'' COMMENT ''manual / auto'' AFTER `confidence`',
+              'SELECT 1')
+    FROM information_schema.COLUMNS
+    WHERE TABLE_SCHEMA = @db AND TABLE_NAME = 'rq_doc_metric_link' AND COLUMN_NAME = 'source'
+);
+PREPARE stmt FROM @sql;
+EXECUTE stmt;
+DEALLOCATE PREPARE stmt;
+
+SET @sql := (
+    SELECT IF(COUNT(*) = 0,
+              'ALTER TABLE `rq_doc_metric_link` ADD COLUMN `status` VARCHAR(20) NOT NULL DEFAULT ''confirmed'' COMMENT ''suggested / confirmed / rejected'' AFTER `source`',
+              'SELECT 1')
+    FROM information_schema.COLUMNS
+    WHERE TABLE_SCHEMA = @db AND TABLE_NAME = 'rq_doc_metric_link' AND COLUMN_NAME = 'status'
+);
+PREPARE stmt FROM @sql;
+EXECUTE stmt;
+DEALLOCATE PREPARE stmt;
+
+SET @sql := (
+    SELECT IF(COUNT(*) = 0,
+              'ALTER TABLE `rq_doc_metric_link` ADD KEY `idx_status` (`status`)',
+              'SELECT 1')
+    FROM information_schema.STATISTICS
+    WHERE TABLE_SCHEMA = @db AND TABLE_NAME = 'rq_doc_metric_link' AND INDEX_NAME = 'idx_status'
+);
+PREPARE stmt FROM @sql;
+EXECUTE stmt;
+DEALLOCATE PREPARE stmt;
+
+-- 存量数据回填：此前没有自动发现能力，全部视为人工确认
+UPDATE `rq_doc_metric_link`
+SET `source` = 'manual', `status` = 'confirmed'
+WHERE `source` IS NULL OR `source` = '' OR `status` IS NULL OR `status` = '';

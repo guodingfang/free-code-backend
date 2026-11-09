@@ -193,6 +193,10 @@ public class DocLinkServiceImpl implements DocLinkService {
             link.setRelationType(relationType);
             link.setDocVersion(docVersion);
             link.setEvidenceChunkId(evidenceChunkId);
+            link.setConfidence(normalizeConfidence(dto.getConfidence()));
+            link.setSource(normalizeEnum(dto.getSource(), KnowledgeConstants.LINK_SOURCES,
+                    KnowledgeConstants.LINK_SOURCE_MANUAL, "source"));
+            link.setStatus(KnowledgeConstants.LINK_STATUS_CONFIRMED);
             try {
                 metricLinkMapper.insert(link);
                 return toVO(link, metricMapper.selectById(metricId));
@@ -205,8 +209,45 @@ public class DocLinkServiceImpl implements DocLinkService {
         }
         link.setDocVersion(docVersion);
         link.setEvidenceChunkId(evidenceChunkId);
+        if (dto.getConfidence() != null) {
+            link.setConfidence(normalizeConfidence(dto.getConfidence()));
+        }
+        // 人工绑定意味着认可：自动发现的 suggested / rejected 一律转为 confirmed
+        link.setSource(KnowledgeConstants.LINK_SOURCE_MANUAL);
+        link.setStatus(KnowledgeConstants.LINK_STATUS_CONFIRMED);
         metricLinkMapper.updateById(link);
         return toVO(link, metricMapper.selectById(metricId));
+    }
+
+    @Override
+    @Transactional
+    public DocMetricLinkVO updateMetricStatus(DocLinkDTO dto, String status) {
+        if (!KnowledgeConstants.METRIC_LINK_STATUSES.contains(status)) {
+            throw new BusinessException(ResultCode.PARAM_ERROR, "不支持的关联状态: " + status);
+        }
+        RqDocMetricLink link;
+        if (dto.getId() != null) {
+            link = metricLinkMapper.selectById(dto.getId());
+            if (link == null) {
+                throw new BusinessException(ResultCode.NOT_FOUND, "文档指标关联不存在: " + dto.getId());
+            }
+            if (dto.getDocumentId() != null && !dto.getDocumentId().equals(link.getDocumentId())) {
+                throw new BusinessException(ResultCode.PARAM_ERROR, "documentId 与关联记录不一致");
+            }
+        } else {
+            Long documentId = requireId(dto.getDocumentId(), "documentId");
+            Long metricId = requireId(dto.getMetricId(), "metricId");
+            String relationType = normalizeEnum(relationTypeOf(dto),
+                    KnowledgeConstants.METRIC_RELATION_TYPES,
+                    KnowledgeConstants.METRIC_RELATION_DEFINES, "relationType");
+            link = findMetricLink(documentId, metricId, relationType);
+            if (link == null) {
+                throw new BusinessException(ResultCode.NOT_FOUND, "文档指标关联不存在");
+            }
+        }
+        link.setStatus(status);
+        metricLinkMapper.updateById(link);
+        return toVO(link, metricMapper.selectById(link.getMetricId()));
     }
 
     @Override
@@ -352,6 +393,9 @@ public class DocLinkServiceImpl implements DocLinkService {
                         KnowledgeConstants.NODE_METRIC, link.getMetricId(),
                         metric == null ? null : metric.getName(), link.getRelationType());
                 item.setEvidenceChunkId(link.getEvidenceChunkId());
+                item.setConfidence(link.getConfidence());
+                item.setSource(link.getSource());
+                item.setStatus(link.getStatus());
                 item.setStale(metric == null);
                 item.setStaleReason(metric == null ? STALE_MISSING : null);
                 item.setCreatedAt(link.getCreatedAt());
@@ -416,6 +460,9 @@ public class DocLinkServiceImpl implements DocLinkService {
                         KnowledgeConstants.NODE_DOCUMENT, link.getDocumentId(),
                         document == null ? null : document.getTitle(), link.getRelationType());
                 item.setEvidenceChunkId(link.getEvidenceChunkId());
+                item.setConfidence(link.getConfidence());
+                item.setSource(link.getSource());
+                item.setStatus(link.getStatus());
                 item.setStale(document == null);
                 item.setStaleReason(document == null ? STALE_MISSING : null);
                 item.setCreatedAt(link.getCreatedAt());

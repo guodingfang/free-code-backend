@@ -3,6 +3,7 @@ package com.free.knowledge.model.vo;
 import io.swagger.v3.oas.annotations.media.Schema;
 import lombok.Data;
 
+import java.math.BigDecimal;
 import java.time.LocalDateTime;
 
 @Data
@@ -24,6 +25,15 @@ public class DocMetricLinkVO {
     private String relationType;
 
     private Long evidenceChunkId;
+
+    /** 自动匹配置信度 0–1；人工关联为空 */
+    private BigDecimal confidence;
+
+    /** manual / auto */
+    private String source;
+
+    /** suggested / confirmed / rejected */
+    private String status;
 
     private LocalDateTime createdAt;
 }

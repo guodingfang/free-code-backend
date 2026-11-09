@@ -40,6 +40,7 @@ import com.free.knowledge.service.support.ContentHash;
 import com.free.knowledge.service.support.KnowledgeConstants;
 import com.free.knowledge.service.support.MarkdownChunker;
 import com.free.knowledge.service.support.MarkdownParser;
+import com.free.knowledge.service.support.MetricLinkSuggester;
 import com.free.knowledge.util.HashUtils;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -78,6 +79,7 @@ public class DocumentServiceImpl implements DocumentService {
     private final DocLinkService docLinkService;
     private final DocumentConverter documentConverter;
     private final QdrantClient qdrantClient;
+    private final MetricLinkSuggester metricLinkSuggester;
 
     @Override
     public PageResult<DocumentVO> list(DocumentListDTO dto) {
@@ -237,6 +239,9 @@ public class DocumentServiceImpl implements DocumentService {
             versionMapper.updateById(documentVersion);
 
             insertChunks(document, version, drafts, tags);
+
+            // 指标自动发现：只生成 suggested 关联，不覆盖人工结果；失败不影响入库
+            suggestMetricLinks(document.getId(), version);
 
             document.setCurrentVersion(version);
             documentMapper.updateById(document);
@@ -458,6 +463,7 @@ public class DocumentServiceImpl implements DocumentService {
             qdrantClient.deleteByDocumentVersion(document.getId(), versionNo);
             insertChunks(document, versionNo, drafts,
                     document.getTags() == null ? List.of() : document.getTags());
+            suggestMetricLinks(document.getId(), versionNo);
 
             documentVersion.setCharCount(rawText.length());
             documentVersion.setHeadingCount(parsed.headingCount());
@@ -490,8 +496,7 @@ public class DocumentServiceImpl implements DocumentService {
     }
 
     private void insertChunks(RqDocument document, int version,
-                              List<MarkdownChunker.ChunkDraft> drafts, List<String> tags) {
-        for (MarkdownChunker.ChunkDraft draft : drafts) {
+                              List<MarkdownChunker.ChunkDraft> drafts, List<String> tags) {        for (MarkdownChunker.ChunkDraft draft : drafts) {
             RqChunk chunk = new RqChunk();
             chunk.setDocumentId(document.getId());
             chunk.setVersion(version);
@@ -507,6 +512,16 @@ public class DocumentServiceImpl implements DocumentService {
             chunk.setEmbeddingStatus(KnowledgeConstants.EMBEDDING_NONE);
             chunk.setMetricCodes(chunkTypeClassifier.extractMetricCodes(draft.text()));
             chunkMapper.insert(chunk);
+        }
+    }
+
+    /** 指标自动发现是增强能力：任何异常都只告警，不影响文档入库 */
+    private void suggestMetricLinks(Long documentId, int version) {
+        try {
+            metricLinkSuggester.suggest(documentId, version);
+        } catch (RuntimeException e) {
+            log.warn("指标自动发现失败，跳过: documentId={}, version={}, error={}",
+                    documentId, version, e.getMessage());
         }
     }
 

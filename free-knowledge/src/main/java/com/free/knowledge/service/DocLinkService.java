@@ -21,6 +21,9 @@ public interface DocLinkService {
 
     DocMetricLinkVO bindMetric(DocLinkDTO dto);
 
+    /** 确认 / 忽略一条自动发现的指标关联（status = confirmed / rejected） */
+    DocMetricLinkVO updateMetricStatus(DocLinkDTO dto, String status);
+
     void unbindMetric(DocLinkDTO dto);
 
     /** documentId 与 metricId 至少传一个 */
