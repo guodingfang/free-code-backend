@@ -9,6 +9,7 @@ import com.free.knowledge.model.dto.DocumentReindexDTO;
 import com.free.knowledge.model.dto.DocumentUpdateDTO;
 import com.free.knowledge.model.dto.DocumentVersionListDTO;
 import com.free.knowledge.model.vo.ChunkVO;
+import com.free.knowledge.model.vo.DocumentContentVO;
 import com.free.knowledge.model.vo.DocumentDetailVO;
 import com.free.knowledge.model.vo.DocumentVO;
 import com.free.knowledge.model.vo.DocumentVersionVO;
@@ -45,6 +46,9 @@ public interface DocumentService {
     boolean reactivate(Long id);
 
     DocumentDetailVO detail(Long id);
+
+    /** 原文（规范 Markdown）；version 缺省为当前版本 */
+    DocumentContentVO content(Long id, Integer version);
 
     /** 切块分页；version 缺省为当前版本 */
     PageResult<ChunkVO> listChunks(DocumentChunkListDTO dto);

@@ -25,6 +25,7 @@ import com.free.knowledge.model.entity.RqChunk;
 import com.free.knowledge.model.entity.RqDocument;
 import com.free.knowledge.model.entity.RqDocumentVersion;
 import com.free.knowledge.model.vo.ChunkVO;
+import com.free.knowledge.model.vo.DocumentContentVO;
 import com.free.knowledge.model.vo.DocumentDetailVO;
 import com.free.knowledge.model.vo.DocumentVO;
 import com.free.knowledge.model.vo.DocumentVersionVO;
@@ -348,6 +349,29 @@ public class DocumentServiceImpl implements DocumentService {
         vo.setChunks(chunks.stream().map(chunk -> documentConverter.toChunkVO(chunk, true)).toList());
         vo.setPageLinks(docLinkService.listPageLinksByDocument(id));
         vo.setMetricLinks(docLinkService.listMetricLinksByDocument(id));
+        return vo;
+    }
+
+    @Override
+    public DocumentContentVO content(Long id, Integer version) {
+        RqDocument document = requireDocument(id);
+        int target = version != null ? version : safeInt(document.getCurrentVersion());
+        if (target <= 0) {
+            throw new BusinessException(ResultCode.BUSINESS_ERROR, "文档尚未成功入库，暂无原文");
+        }
+        DocumentContentDoc content = contentRepository.findByDocumentIdAndVersion(id, target)
+                .orElseThrow(() -> new BusinessException(ResultCode.NOT_FOUND,
+                        "原文不存在: version=" + target));
+        DocumentContentVO vo = new DocumentContentVO();
+        vo.setDocumentId(id);
+        vo.setVersion(target);
+        vo.setTitle(document.getTitle());
+        vo.setFormat(content.getFormat());
+        vo.setSourceFormat(content.getSourceFormat());
+        vo.setContent(content.getRawText());
+        vo.setCharCount(content.getRawText() == null ? 0 : content.getRawText().length());
+        vo.setOutline(content.getOutline());
+        vo.setCreatedAt(content.getCreatedAt());
         return vo;
     }
 

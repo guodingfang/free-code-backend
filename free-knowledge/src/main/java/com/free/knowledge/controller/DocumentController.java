@@ -16,6 +16,7 @@ import com.free.knowledge.model.dto.DocumentVersionListDTO;
 import com.free.knowledge.model.vo.ChunkVO;
 import com.free.knowledge.model.vo.ConfluenceStatusVO;
 import com.free.knowledge.model.vo.ConfluenceSyncResultVO;
+import com.free.knowledge.model.vo.DocumentContentVO;
 import com.free.knowledge.model.vo.DocumentDetailVO;
 import com.free.knowledge.model.vo.DocumentVO;
 import com.free.knowledge.model.vo.DocumentVersionVO;
@@ -101,6 +102,15 @@ public class DocumentController {
     @GetMapping("/detail")
     public R<DocumentDetailVO> detail(@RequestParam Long id) {
         return R.ok(documentService.detail(id));
+    }
+
+    @Operation(summary = "文档原文",
+            description = "返回指定版本的规范 Markdown；version 缺省当前版本。"
+                    + "上传文件不保留原始二进制，返回的是解析后的原文")
+    @GetMapping("/content")
+    public R<DocumentContentVO> content(@RequestParam Long id,
+                                        @RequestParam(required = false) Integer version) {
+        return R.ok(documentService.content(id, version));
     }
 
     @Operation(summary = "切块分页",
