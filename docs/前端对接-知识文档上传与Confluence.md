@@ -366,6 +366,43 @@ export async function uploadDocument(file: File, form: UploadForm = {}) {
   完整切块走 `POST /documents/chunks`（`pageSize` 1–200）。
 - `currentVersion` 在详情里是完整对象（含 `parserVersion`），列表里是版本号数字。
 
+### 5.1 查看原文（新增）
+
+```http
+GET /api/knowledge/documents/content?id=123&version=2
+```
+
+- `version` 可省略，缺省为当前版本；
+- 返回该版本**完整的规范 Markdown**，用于详情页「查看原文 / 下载」；
+- 返回 `R<DocumentContentVO>`。
+
+| 字段 | 类型 | 说明 |
+| --- | --- | --- |
+| `documentId` | string | 文档 ID |
+| `version` | number | 实际返回的版本 |
+| `title` | string | 文档标题 |
+| `format` | string | 规范格式，当前为 `markdown` |
+| `sourceFormat` | string \| null | 原始来源：`markdown` / `text` / `pdf` / `docx` / `confluence` |
+| `content` | string | Markdown 全文 |
+| `charCount` | number | 字符数 |
+| `outline` | string[] | 标题大纲（可用于目录/锚点） |
+| `createdAt` | string | 该版本入库时间 |
+
+⚠️ 重要：上传只保存**转换后的 Markdown**，不保留原始 PDF/DOCX 二进制，也不做原始排版还原。
+「查看原文」看到的是解析后的正文；扫描件没有文本层时本来就无法提取。
+
+错误：
+
+- 文档不存在 / 已删除：`1100`；
+- 指定版本没有原文（例如旧版本或解析失败）：`1100`「原文不存在」；
+- 文档尚未成功入库：`1200`「暂无原文」。
+
+前端建议：
+
+- 详情页加「查看原文」按钮，打开只读 Markdown 预览（或代码块 + 复制/下载 `.md`）；
+- 切换版本时带 `version` 重新请求；
+- 大文档（几十万字）不要一次性渲染 Markdown，先展示 `outline`，正文按需加载或懒渲染。
+
 ---
 
 ## 6. 任务 / 操作记录
