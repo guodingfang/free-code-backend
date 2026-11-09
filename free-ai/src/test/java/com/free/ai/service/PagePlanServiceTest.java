@@ -7,6 +7,7 @@ import com.free.ai.client.chat.ChatRequest;
 import com.free.ai.client.chat.UpstreamErrorMapper;
 import com.free.ai.client.knowledge.ComponentCatalogProvider;
 import com.free.ai.client.knowledge.KnowledgeClient;
+import com.free.ai.client.knowledge.MetricsClient;
 import com.free.ai.client.page.PageResourceClient;
 import com.free.ai.config.AiProperties;
 import com.free.ai.model.document.AiPageDraftDoc;
@@ -48,6 +49,7 @@ class PagePlanServiceTest {
     private final ConversationService conversationService = mock(ConversationService.class);
     private final KnowledgeClient knowledgeClient = mock(KnowledgeClient.class);
     private final ComponentCatalogProvider catalogProvider = mock(ComponentCatalogProvider.class);
+    private final MetricsClient metricsClient = mock(MetricsClient.class);
     private final PageResourceClient resourceClient = mock(PageResourceClient.class);
     private final AiPageDraftRepository draftRepository = mock(AiPageDraftRepository.class);
 
@@ -61,13 +63,15 @@ class PagePlanServiceTest {
         properties.getScenes().put("page_plan", new AiProperties.SceneOptions());
 
         service = new PagePlanService(properties, planScene, chatProvider, conversationService,
-                new HistoryBuilder(), knowledgeClient, catalogProvider, resourceClient,
-                draftRepository, aiJson, new UpstreamErrorMapper());
+                new HistoryBuilder(), knowledgeClient, catalogProvider, metricsClient,
+                resourceClient, draftRepository, aiJson, new UpstreamErrorMapper());
 
         when(catalogProvider.fetchCatalog()).thenReturn(aiJson.read("[{\"type\":\"line-chart\"}]"));
         when(resourceClient.snapshot()).thenReturn(new PageResourceClient.ResourceSnapshot(
                 true, Set.of("ds1"), true, Set.of("tradeType"),
                 true, Set.of("month"), true, Set.of("101")));
+        when(metricsClient.resolve(any(), any(), any(), anyInt()))
+                .thenReturn(MetricsClient.ResolveResult.available(List.of()));
         when(planScene.buildMessages(any(), any(), any(), any(), any(), any()))
                 .thenReturn(List.of());
         when(draftRepository.save(any(AiPageDraftDoc.class)))

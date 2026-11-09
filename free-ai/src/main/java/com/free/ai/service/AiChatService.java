@@ -15,6 +15,7 @@ import com.free.ai.model.vo.AiConfigVO;
 import com.free.ai.prompt.HistoryBuilder;
 import com.free.ai.scene.AiSceneHandler;
 import com.free.ai.scene.SceneRegistry;
+import com.free.ai.semantic.SemanticContextEnricher;
 import com.free.ai.support.AiJson;
 import com.free.ai.validation.PageSchemaValidator;
 import com.free.ai.validation.ValidationResult;
@@ -60,6 +61,7 @@ public class AiChatService {
     private final UpstreamErrorMapper errorMapper;
     private final PageSchemaValidator pageSchemaValidator;
     private final PageRepairService pageRepairService;
+    private final SemanticContextEnricher semanticContextEnricher;
     private final ScheduledExecutorService aiHeartbeatScheduler;
     private final Semaphore aiStreamSemaphore;
 
@@ -138,6 +140,7 @@ public class AiChatService {
         AiConversationDoc conversationRef = conversation;
         AiMessageDoc userMessage;
         List<com.free.ai.client.chat.ChatMessage> messages;
+        List<String> enrichWarnings = new ArrayList<>();
         try {
             ticket = quotaService.acquire(userId);
             if (conversationRef == null) {
@@ -152,6 +155,18 @@ public class AiChatService {
                     historyDocs,
                     properties.getLimits().getMaxHistoryMessages(),
                     properties.getLimits().getMaxHistoryChars());
+
+            // 先补齐 Plan 引用到的字典项 / 数据源契约 / 指标定义，再拼 prompt
+            if (scene.producesPageSchema()) {
+                JsonNode plan = dto.getContext().getExtra().get("plan");
+                SemanticContextEnricher.EnrichResult enriched = semanticContextEnricher.enrich(plan);
+                if (enriched.payload() != null && !enriched.payload().isEmpty()) {
+                    enriched.payload().fields().forEachRemaining(entry ->
+                            dto.getContext().getExtra().put(entry.getKey(), entry.getValue()));
+                }
+                enrichWarnings.addAll(enriched.warnings());
+            }
+
             messages = scene.buildMessages(dto, history);
 
             userMessage = buildUserMessage(conversationRef, dto, scene, userId, requestedModel, promptVersion);
@@ -192,6 +207,7 @@ public class AiChatService {
         state.writer = writer;
         state.ticket = ticket;
         state.startedAt = System.currentTimeMillis();
+        state.enrichWarnings = enrichWarnings;
         AiProperties.Stream streamOptions = properties.getStream();
         state.deltaPacer = streamOptions.isThrottleEnabled()
                 ? new DeltaPacer(streamOptions.getChunkChars(), streamOptions.getInterval(),
@@ -340,6 +356,13 @@ public class AiChatService {
         }
         if (parsed.getWarnings() == null) {
             parsed.setWarnings(new ArrayList<>());
+        }
+        if (state.enrichWarnings != null) {
+            for (String warning : state.enrichWarnings) {
+                if (!parsed.getWarnings().contains(warning)) {
+                    parsed.getWarnings().add(warning);
+                }
+            }
         }
         String byteLimitMessage = "生成结果超过 " + properties.getLimits().getMaxSchemaBytes()
                 + " 字节上限，应用前请确认完整性";
@@ -859,6 +882,7 @@ public class AiChatService {
         private DeltaPacer deltaPacer;
         private QuotaService.QuotaTicket ticket;
         private long startedAt;
+        private List<String> enrichWarnings = List.of();
 
         private final AtomicBoolean finalized = new AtomicBoolean(false);
         private final AtomicBoolean released = new AtomicBoolean(false);

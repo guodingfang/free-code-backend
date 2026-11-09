@@ -170,6 +170,19 @@ ai:
     max-resources: 500
     max-repair-rounds: 1
     repair-budget-ratio: 0.7
+  # P2 业务语义注入：按 Plan 引用按需带字典项 / 数据源契约 / 指标定义
+  semantics:
+    enabled: ${AI_SEMANTICS_ENABLED:true}
+    max-dict-types: 20
+    max-dict-items-per-type: 50
+    max-dict-bytes: 8192
+    max-data-sources: 10
+    max-contract-bytes: 4096
+    max-contract-total-bytes: 20480
+    max-metrics: 10
+    max-metric-bytes: 8192
+    max-contract-depth: 3
+    max-contract-fields: 50
 
 logging:
   level:

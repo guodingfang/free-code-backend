@@ -31,6 +31,7 @@ public class AiProperties {
     private Mongo mongo = new Mongo();
     private Knowledge knowledge = new Knowledge();
     private Validation validation = new Validation();
+    private Semantics semantics = new Semantics();
 
     @Data
     public static class Provider {
@@ -195,5 +196,36 @@ public class AiProperties {
         private int maxRepairRounds = 1;
         /** 已耗时超过总预算的该比例时跳过修复 */
         private double repairBudgetRatio = 0.7;
+    }
+
+    /**
+     * 业务语义注入（P2）。
+     * <p>
+     * 组件目录之外，再按需把「字典项、数据源契约、指标定义」带进 Plan / 生成上下文。
+     * 所有上限都按「条数 + 字节」双重约束，超限只丢弃并告警，不阻塞生成。
+     */
+    @Data
+    public static class Semantics {
+        private boolean enabled = true;
+        /** 单次注入的字典类型数上限 */
+        private int maxDictTypes = 20;
+        /** 每个字典最多注入的选项数 */
+        private int maxDictItemsPerType = 50;
+        /** 字典项总字节上限 */
+        private int maxDictBytes = 8 * 1024;
+        /** 单次注入的数据源契约数上限 */
+        private int maxDataSources = 10;
+        /** 单个契约裁剪后的字节上限 */
+        private int maxContractBytes = 4 * 1024;
+        /** 契约总字节上限 */
+        private int maxContractTotalBytes = 20 * 1024;
+        /** 单次注入的指标数上限 */
+        private int maxMetrics = 10;
+        /** 指标总字节上限 */
+        private int maxMetricBytes = 8 * 1024;
+        /** 契约裁剪的字段深度 */
+        private int maxContractDepth = 3;
+        /** 契约裁剪的字段数上限 */
+        private int maxContractFields = 50;
     }
 }

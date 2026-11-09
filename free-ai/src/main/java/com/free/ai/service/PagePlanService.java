@@ -9,6 +9,7 @@ import com.free.ai.client.chat.ChatProvider;
 import com.free.ai.client.chat.ChatRequest;
 import com.free.ai.client.knowledge.ComponentCatalogProvider;
 import com.free.ai.client.knowledge.KnowledgeClient;
+import com.free.ai.client.knowledge.MetricsClient;
 import com.free.ai.client.chat.MappedError;
 import com.free.ai.client.page.PageResourceClient;
 import com.free.ai.client.chat.UpstreamErrorMapper;
@@ -71,6 +72,7 @@ public class PagePlanService {
     private final HistoryBuilder historyBuilder;
     private final KnowledgeClient knowledgeClient;
     private final ComponentCatalogProvider componentCatalogProvider;
+    private final MetricsClient metricsClient;
     private final PageResourceClient pageResourceClient;
     private final AiPageDraftRepository draftRepository;
     private final AiJson aiJson;
@@ -138,7 +140,7 @@ public class PagePlanService {
         if (catalog == null || catalog.isNull() || catalog.isEmpty()) {
             warnings.add("组件目录不可用，规划中的组件类型未经真实目录确认");
         }
-        JsonNode resources = resourcePayload();
+        JsonNode resources = resourcePayload(retrieveQuery, context.getModuleId(), warnings);
         if (resources.isEmpty()) {
             warnings.add("资源清单不可用，规划中的数据源/字典/变量绑定未经确认");
         }
@@ -428,6 +430,17 @@ public class PagePlanService {
         return value.trim();
     }
 
+    private Long parseLongOrNull(String value) {
+        if (!StringUtils.hasText(value)) {
+            return null;
+        }
+        try {
+            return Long.parseLong(value.trim());
+        } catch (NumberFormatException e) {
+            return null;
+        }
+    }
+
     private List<ChatMessage> loadHistory(String conversationId, Long userId) {
         if (!StringUtils.hasText(conversationId)) {
             return List.of();
@@ -474,7 +487,7 @@ public class PagePlanService {
         return knowledge;
     }
 
-    private JsonNode resourcePayload() {
+    private JsonNode resourcePayload(String query, String moduleIdText, List<String> warnings) {
         ObjectNode resources = aiJson.mapper().createObjectNode();
         PageResourceClient.ResourceSnapshot snapshot = pageResourceClient.snapshot();
         if (snapshot.dataSourceAvailable()) {
@@ -489,7 +502,53 @@ public class PagePlanService {
         if (snapshot.moduleAvailable()) {
             putLimited(resources, "moduleIds", snapshot.moduleKeys());
         }
+        putMetrics(resources, query, moduleIdText, warnings);
         return resources;
+    }
+
+    /**
+     * 指标定义只注入「与本次需求相关」的少量条目（默认 10 条），用于约束口径 / 单位 / 字段命名。
+     * 知识域不可用时只降级为 warning。
+     */
+    private void putMetrics(ObjectNode resources, String query, String moduleIdText,
+                            List<String> warnings) {
+        AiProperties.Semantics semantics = properties.getSemantics();
+        if (semantics == null || !semantics.isEnabled() || !StringUtils.hasText(query)) {
+            return;
+        }
+        MetricsClient.ResolveResult resolved = metricsClient.resolve(
+                null, query, parseLongOrNull(moduleIdText), semantics.getMaxMetrics());
+        if (!resolved.available()) {
+            warnings.add("指标定义不可用（" + resolved.message() + "），本次规划不含指标口径");
+            return;
+        }
+        if (resolved.isEmpty()) {
+            return;
+        }
+        ArrayNode metrics = resources.putArray("metrics");
+        int usedBytes = 0;
+        for (MetricsClient.MetricDef metric : resolved.metrics()) {
+            ObjectNode node = metrics.addObject();
+            node.put("code", metric.code());
+            if (StringUtils.hasText(metric.name())) {
+                node.put("name", metric.name());
+            }
+            if (StringUtils.hasText(metric.unit())) {
+                node.put("unit", metric.unit());
+            }
+            if (StringUtils.hasText(metric.definition())) {
+                node.put("definition", metric.definition());
+            }
+            if (metric.dataSourceCodes() != null && !metric.dataSourceCodes().isEmpty()) {
+                ArrayNode codes = node.putArray("dataSourceCodes");
+                metric.dataSourceCodes().forEach(codes::add);
+            }
+            usedBytes += aiJson.writeBytes(node).length;
+            if (usedBytes > semantics.getMaxMetricBytes()) {
+                warnings.add("指标超过注入上限（" + semantics.getMaxMetricBytes() + " 字节），部分指标未注入");
+                break;
+            }
+        }
     }
 
     private void putLimited(ObjectNode target, String field, Set<String> values) {

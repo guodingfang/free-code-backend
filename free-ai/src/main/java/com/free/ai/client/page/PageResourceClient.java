@@ -79,21 +79,21 @@ public class PageResourceClient {
         }
         int pageSize = Math.max(1, config.getMaxResources());
         ResourceType dataSources = loadList(serviceId, DATA_SOURCE_PATH, pageSize,
-                "dataSources", item -> {
+                "dataSources", true, item -> {
                     Set<String> keys = new HashSet<>();
                     add(keys, item, "id");
                     add(keys, item, "code");
                     return keys;
                 });
         ResourceType dicts = loadList(serviceId, DICT_PATH, pageSize,
-                "dicts", item -> {
+                "dicts", false, item -> {
                     Set<String> keys = new HashSet<>();
                     add(keys, item, "id");
                     add(keys, item, "dictType");
                     return keys;
                 });
         ResourceType variables = loadList(serviceId, VARIABLE_PATH, pageSize,
-                "variables", item -> {
+                "variables", false, item -> {
                     Set<String> keys = new HashSet<>();
                     add(keys, item, "id");
                     add(keys, item, "code");
@@ -101,7 +101,7 @@ public class PageResourceClient {
                 });
         // modules/list 直接返回数组
         ResourceType modules = loadList(serviceId, MODULE_PATH, pageSize,
-                "modules", item -> {
+                "modules", false, item -> {
                     Set<String> keys = new HashSet<>();
                     add(keys, item, "id");
                     add(keys, item, "code");
@@ -109,13 +109,15 @@ public class PageResourceClient {
                 });
         return new ResourceSnapshot(
                 dataSources.available(), Set.copyOf(dataSources.keys()),
+                dataSources.idByCode(),
                 dicts.available(), Set.copyOf(dicts.keys()),
                 variables.available(), Set.copyOf(variables.keys()),
                 modules.available(), Set.copyOf(modules.keys()));
     }
 
     private ResourceType loadList(String serviceId, String path, int pageSize,
-                                  String label, KeyExtractor extractor) {
+                                  String label, boolean keepIdMapping,
+                                  KeyExtractor extractor) {
         try {
             Map<String, Object> body = new LinkedHashMap<>();
             body.put("page", 1);
@@ -145,11 +147,15 @@ public class PageResourceClient {
                 return ResourceType.unavailable();
             }
             Set<String> keys = new HashSet<>();
+            Map<String, Long> idByCode = new java.util.LinkedHashMap<>();
             for (JsonNode item : list) {
                 keys.addAll(extractor.extract(item));
+                if (keepIdMapping) {
+                    collectIdByCode(item, idByCode);
+                }
             }
             keys.remove("");
-            return new ResourceType(true, keys);
+            return new ResourceType(true, keys, keepIdMapping ? Map.copyOf(idByCode) : Map.of());
         } catch (Exception e) {
             log.debug("{} 清单拉取失败，资源校验降级: service={}, error={}", label, serviceId, e.getMessage());
             return ResourceType.unavailable();
@@ -167,23 +173,47 @@ public class PageResourceClient {
         }
     }
 
+    /** code → id，供按 code 拉取数据源契约时使用 */
+    private void collectIdByCode(JsonNode item, Map<String, Long> target) {
+        JsonNode id = item.get("id");
+        JsonNode code = item.get("code");
+        if (id == null || !id.isNumber() || code == null || !code.isValueNode()) {
+            return;
+        }
+        String key = code.asText();
+        if (StringUtils.hasText(key)) {
+            target.putIfAbsent(key.trim(), id.asLong());
+        }
+    }
+
     public record ResourceSnapshot(boolean dataSourceAvailable, Set<String> dataSources,
+                                   Map<String, Long> dataSourceIdByCode,
                                    boolean dictAvailable, Set<String> dictTypes,
                                    boolean variableAvailable, Set<String> variableCodes,
                                    boolean moduleAvailable, Set<String> moduleKeys,
                                    String unavailableReason) {
 
-        public static ResourceSnapshot unavailable(String reason) {
-            return new ResourceSnapshot(false, Set.of(), false, Set.of(),
-                    false, Set.of(), false, Set.of(), reason);
-        }
-
+        /** 兼容既有调用方：没有 code→id 映射 */
         public ResourceSnapshot(boolean dataSourceAvailable, Set<String> dataSources,
                                 boolean dictAvailable, Set<String> dictTypes,
                                 boolean variableAvailable, Set<String> variableCodes,
                                 boolean moduleAvailable, Set<String> moduleKeys) {
-            this(dataSourceAvailable, dataSources, dictAvailable, dictTypes,
+            this(dataSourceAvailable, dataSources, Map.of(), dictAvailable, dictTypes,
                     variableAvailable, variableCodes, moduleAvailable, moduleKeys, null);
+        }
+
+        public ResourceSnapshot(boolean dataSourceAvailable, Set<String> dataSources,
+                                Map<String, Long> dataSourceIdByCode,
+                                boolean dictAvailable, Set<String> dictTypes,
+                                boolean variableAvailable, Set<String> variableCodes,
+                                boolean moduleAvailable, Set<String> moduleKeys) {
+            this(dataSourceAvailable, dataSources, dataSourceIdByCode, dictAvailable, dictTypes,
+                    variableAvailable, variableCodes, moduleAvailable, moduleKeys, null);
+        }
+
+        public static ResourceSnapshot unavailable(String reason) {
+            return new ResourceSnapshot(false, Set.of(), Map.of(), false, Set.of(),
+                    false, Set.of(), false, Set.of(), reason);
         }
 
         public boolean anyAvailable() {
@@ -191,9 +221,9 @@ public class PageResourceClient {
         }
     }
 
-    private record ResourceType(boolean available, Set<String> keys) {
+    private record ResourceType(boolean available, Set<String> keys, Map<String, Long> idByCode) {
         static ResourceType unavailable() {
-            return new ResourceType(false, Set.of());
+            return new ResourceType(false, Set.of(), Map.of());
         }
     }
 
