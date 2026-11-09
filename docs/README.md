@@ -15,6 +15,8 @@
 - **运维 / 部署**：[`docs/nacos/README.md`](./nacos/README.md)、[`docs/openapi/README.md`](./openapi/README.md)、
   [`SpringCloud后端服务设计文档.md`](./SpringCloud后端服务设计文档.md) 的部署章节。
 - **查「某个功能归哪个服务 / 对应哪个前端页面」**：[`功能模块与接口总览.md`](./功能模块与接口总览.md)。
+- **想彻底搞懂 free-ai / free-knowledge**：[`深入理解-free-ai与free-knowledge.md`](./深入理解-free-ai与free-knowledge.md)
+  （按一次请求的生命周期逐层拆解，含设计取舍、坑与自测题）。
 
 ## 功能模块总览
 
