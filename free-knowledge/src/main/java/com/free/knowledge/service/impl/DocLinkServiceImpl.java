@@ -15,6 +15,7 @@ import com.free.knowledge.mapper.RqMetricDataSourceMapper;
 import com.free.knowledge.mapper.RqMetricMapper;
 import com.free.knowledge.model.dto.DocLinkDTO;
 import com.free.knowledge.model.dto.LinkListDTO;
+import com.free.knowledge.model.dto.MetricBatchLinkDTO;
 import com.free.knowledge.model.entity.RqChunk;
 import com.free.knowledge.model.entity.RqDocMetricLink;
 import com.free.knowledge.model.entity.RqDocPageLink;
@@ -213,10 +214,47 @@ public class DocLinkServiceImpl implements DocLinkService {
             link.setConfidence(normalizeConfidence(dto.getConfidence()));
         }
         // 人工绑定意味着认可：自动发现的 suggested / rejected 一律转为 confirmed
-        link.setSource(KnowledgeConstants.LINK_SOURCE_MANUAL);
+        if (dto.getSource() != null && !dto.getSource().isBlank()) {
+            link.setSource(normalizeEnum(dto.getSource(), KnowledgeConstants.LINK_SOURCES,
+                    KnowledgeConstants.LINK_SOURCE_MANUAL, "source"));
+        } else if (link.getSource() == null) {
+            link.setSource(KnowledgeConstants.LINK_SOURCE_MANUAL);
+        }
         link.setStatus(KnowledgeConstants.LINK_STATUS_CONFIRMED);
         metricLinkMapper.updateById(link);
         return toVO(link, metricMapper.selectById(metricId));
+    }
+
+    @Override
+    @Transactional
+    public BatchResult batchBindMetric(MetricBatchLinkDTO dto) {
+        Long documentId = requireId(dto.getDocumentId(), "documentId");
+        requireDocument(documentId);
+        List<Long> metricIds = dto.getMetricIds() == null ? List.of()
+                : dto.getMetricIds().stream()
+                .filter(Objects::nonNull)
+                .distinct()
+                .limit(100)
+                .toList();
+        if (metricIds.isEmpty()) {
+            throw new BusinessException(ResultCode.PARAM_ERROR, "metricIds 不能为空");
+        }
+        List<DocMetricLinkVO> bound = new ArrayList<>();
+        List<Failure> failed = new ArrayList<>();
+        for (Long metricId : metricIds) {
+            DocLinkDTO single = new DocLinkDTO();
+            single.setDocumentId(documentId);
+            single.setMetricId(metricId);
+            single.setRelationType(dto.getRelationType());
+            single.setEvidenceChunkId(dto.getEvidenceChunkId());
+            single.setSource(KnowledgeConstants.LINK_SOURCE_MANUAL);
+            try {
+                bound.add(bindMetric(single));
+            } catch (BusinessException e) {
+                failed.add(new Failure(metricId, e.getMessage()));
+            }
+        }
+        return new BatchResult(bound, failed);
     }
 
     @Override

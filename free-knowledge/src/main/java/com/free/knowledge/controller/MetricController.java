@@ -7,6 +7,7 @@ import com.free.common.security.UserContext;
 import com.free.knowledge.model.dto.MetricCreateDTO;
 import com.free.knowledge.model.dto.MetricListDTO;
 import com.free.knowledge.model.dto.MetricSuggestionActionDTO;
+import com.free.knowledge.model.dto.MetricSuggestionBatchCreateDTO;
 import com.free.knowledge.model.dto.MetricSuggestionCreateDTO;
 import com.free.knowledge.model.dto.MetricSuggestionListDTO;
 import com.free.knowledge.model.dto.MetricSuggestionRebuildDTO;
@@ -85,6 +86,15 @@ public class MetricController {
     public R<MetricSuggestionVO> createFromSuggestion(
             @Valid @RequestBody MetricSuggestionCreateDTO dto) {
         return R.ok(metricSuggestionService.create(dto, UserContext.getUserId(),
+                UserContext.getUsername()));
+    }
+
+    @Operation(summary = "批量创建待建指标",
+            description = "最多 50 个；逐条创建为 draft 并自动关联来源文档，单条失败不影响其它")
+    @PostMapping("/suggestions/batch-create")
+    public R<MetricSuggestionService.BatchCreateResult> batchCreateFromSuggestions(
+            @Valid @RequestBody MetricSuggestionBatchCreateDTO dto) {
+        return R.ok(metricSuggestionService.batchCreate(dto, UserContext.getUserId(),
                 UserContext.getUsername()));
     }
 

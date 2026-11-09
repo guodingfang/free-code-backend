@@ -6,6 +6,7 @@ import com.free.common.constant.ResultCode;
 import com.free.knowledge.model.dto.DocLinkDTO;
 import com.free.knowledge.model.dto.LinkDeleteDTO;
 import com.free.knowledge.model.dto.LinkListDTO;
+import com.free.knowledge.model.dto.MetricBatchLinkDTO;
 import com.free.knowledge.model.dto.MetricDataSourceLinkDTO;
 import com.free.knowledge.model.vo.LinkListResultVO;
 import com.free.knowledge.service.DocLinkService;
@@ -94,6 +95,15 @@ public class LinkController {
                     R.ok(docLinkService.updateMetricStatus(dto, KnowledgeConstants.LINK_STATUS_REJECTED));
             default -> throw unsupportedAction(dto.getAction());
         };
+    }
+
+    @Operation(summary = "批量绑定文档与指标",
+            description = "一个文档绑定多个指标；逐条校验，单条失败不影响其它。"
+                    + "已存在的关联会更新为 confirmed，返回 bound / failed 两部分")
+    @PostMapping("/metric/batch")
+    public R<DocLinkService.BatchResult> batchMetric(
+            @Valid @RequestBody MetricBatchLinkDTO dto) {
+        return R.ok(docLinkService.batchBindMetric(dto));
     }
 
     @Operation(summary = "统一查询关联",

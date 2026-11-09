@@ -9,12 +9,16 @@ import com.free.knowledge.convert.MetricSuggestionConverter;
 import com.free.knowledge.mapper.RqDocumentMapper;
 import com.free.knowledge.mapper.RqMetricSuggestionMapper;
 import com.free.knowledge.model.dto.MetricCreateDTO;
+import com.free.knowledge.model.dto.MetricSuggestionBatchCreateDTO;
 import com.free.knowledge.model.dto.MetricSuggestionCreateDTO;
 import com.free.knowledge.model.dto.MetricSuggestionListDTO;
 import com.free.knowledge.model.dto.MetricSuggestionRebuildDTO;
+import com.free.knowledge.model.dto.DocLinkDTO;
 import com.free.knowledge.model.entity.RqDocument;
 import com.free.knowledge.model.entity.RqMetricSuggestion;
+import com.free.knowledge.model.vo.DocMetricLinkVO;
 import com.free.knowledge.model.vo.MetricSuggestionVO;
+import com.free.knowledge.service.DocLinkService;
 import com.free.knowledge.service.MetricService;
 import com.free.knowledge.service.MetricSuggestionService;
 import com.free.knowledge.service.support.KnowledgeConstants;
@@ -46,6 +50,7 @@ public class MetricSuggestionServiceImpl implements MetricSuggestionService {
     private final MetricCandidateExtractor extractor;
     private final MetricSuggestionConverter converter;
     private final MetricService metricService;
+    private final DocLinkService docLinkService;
 
     @Override
     public PageResult<MetricSuggestionVO> list(MetricSuggestionListDTO dto) {
@@ -71,6 +76,10 @@ public class MetricSuggestionServiceImpl implements MetricSuggestionService {
     @Override
     @Transactional
     public MetricSuggestionVO create(MetricSuggestionCreateDTO dto, Long userId, String username) {
+        return createOne(dto, userId, username);
+    }
+
+    private MetricSuggestionVO createOne(MetricSuggestionCreateDTO dto, Long userId, String username) {
         RqMetricSuggestion suggestion = require(dto.getId());
         if (KnowledgeConstants.METRIC_SUGGESTION_CREATED.equals(suggestion.getStatus())
                 && suggestion.getMetricId() != null) {
@@ -96,9 +105,75 @@ public class MetricSuggestionServiceImpl implements MetricSuggestionService {
         suggestion.setStatus(KnowledgeConstants.METRIC_SUGGESTION_CREATED);
         suggestion.setMetricId(metric.getId());
         suggestionMapper.updateById(suggestion);
+        // 由本文档的候选创建，天然说明「文档 ↔ 指标」有关系：自动建立并确认关联
+        autoLink(suggestion.getDocumentId(), metric.getId(), suggestion.getChunkId());
         log.info("由待建候选创建指标: suggestionId={}, metricId={}, code={}",
                 suggestion.getId(), metric.getId(), metric.getCode());
         return toVOs(List.of(suggestion)).get(0);
+    }
+
+    @Override
+    public BatchCreateResult batchCreate(MetricSuggestionBatchCreateDTO dto, Long userId, String username) {
+        List<Long> ids = dto.getIds() == null ? List.of()
+                : dto.getIds().stream()
+                .filter(java.util.Objects::nonNull)
+                .distinct()
+                .limit(50)
+                .toList();
+        if (ids.isEmpty()) {
+            throw new BusinessException(ResultCode.PARAM_ERROR, "ids 不能为空");
+        }
+        List<MetricSuggestionService.Created> created = new ArrayList<>();
+        List<MetricSuggestionService.Skipped> skipped = new ArrayList<>();
+        List<MetricSuggestionService.Failed> failed = new ArrayList<>();
+        for (Long id : ids) {
+            try {
+                RqMetricSuggestion suggestion = require(id);
+                if (KnowledgeConstants.METRIC_SUGGESTION_CREATED.equals(suggestion.getStatus())
+                        && suggestion.getMetricId() != null) {
+                    skipped.add(new MetricSuggestionService.Skipped(
+                            id, suggestion.getMetricId(), "已创建"));
+                    continue;
+                }
+                if (!KnowledgeConstants.METRIC_SUGGESTION_PENDING.equals(suggestion.getStatus())) {
+                    failed.add(new MetricSuggestionService.Failed(id, "该候选已忽略"));
+                    continue;
+                }
+                MetricSuggestionCreateDTO single = new MetricSuggestionCreateDTO();
+                single.setId(id);
+                MetricSuggestionVO vo = createOne(single, userId, username);
+                created.add(new MetricSuggestionService.Created(
+                        id, vo.getMetricId(), defaultCode(null, id), vo.getName()));
+            } catch (RuntimeException e) {
+                failed.add(new MetricSuggestionService.Failed(id, e.getMessage()));
+            }
+        }
+        log.info("批量创建待建指标: requested={}, created={}, skipped={}, failed={}",
+                ids.size(), created.size(), skipped.size(), failed.size());
+        return new BatchCreateResult(created, skipped, failed);
+    }
+
+    /** 创建指标后自动建立文档关联；已有关联则直接确认，失败只告警 */
+    private void autoLink(Long documentId, Long metricId, Long chunkId) {
+        try {
+            List<DocMetricLinkVO> existing = docLinkService.listMetricLinks(documentId, metricId);
+            if (!existing.isEmpty()) {
+                DocLinkDTO confirm = new DocLinkDTO();
+                confirm.setId(existing.get(0).getId());
+                docLinkService.updateMetricStatus(confirm, KnowledgeConstants.LINK_STATUS_CONFIRMED);
+                return;
+            }
+            DocLinkDTO bind = new DocLinkDTO();
+            bind.setDocumentId(documentId);
+            bind.setMetricId(metricId);
+            bind.setRelationType(KnowledgeConstants.METRIC_RELATION_DEFINES);
+            bind.setEvidenceChunkId(chunkId);
+            bind.setSource(KnowledgeConstants.LINK_SOURCE_AUTO);
+            docLinkService.bindMetric(bind);
+        } catch (RuntimeException e) {
+            log.warn("由候选创建指标后自动关联文档失败: documentId={}, metricId={}, error={}",
+                    documentId, metricId, e.getMessage());
+        }
     }
 
     @Override
