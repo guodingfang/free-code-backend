@@ -112,4 +112,11 @@ public final class KnowledgeConstants {
     public static final String LINK_STATUS_REJECTED = "rejected";
     public static final Set<String> METRIC_LINK_STATUSES =
             Set.of(LINK_STATUS_SUGGESTED, LINK_STATUS_CONFIRMED, LINK_STATUS_REJECTED);
+
+    /** 待建指标候选状态 */
+    public static final String METRIC_SUGGESTION_PENDING = "pending";
+    public static final String METRIC_SUGGESTION_CREATED = "created";
+    public static final String METRIC_SUGGESTION_IGNORED = "ignored";
+    public static final Set<String> METRIC_SUGGESTION_STATUSES =
+            Set.of(METRIC_SUGGESTION_PENDING, METRIC_SUGGESTION_CREATED, METRIC_SUGGESTION_IGNORED);
 }

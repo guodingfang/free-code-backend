@@ -18,6 +18,7 @@ import com.free.knowledge.model.vo.ReindexResultVO;
 import com.free.knowledge.repository.DocumentContentRepository;
 import com.free.knowledge.service.DocLinkService;
 import com.free.knowledge.service.JobService;
+import com.free.knowledge.service.MetricSuggestionService;
 import com.free.knowledge.service.support.ChunkTypeClassifier;
 import com.free.knowledge.service.support.KnowledgeConstants;
 import com.free.knowledge.service.support.MarkdownChunker;
@@ -53,6 +54,7 @@ class DocumentServiceImplTest {
     private final DocLinkService docLinkService = mock(DocLinkService.class);
     private final QdrantClient qdrantClient = mock(QdrantClient.class);
     private final MetricLinkSuggester metricLinkSuggester = mock(MetricLinkSuggester.class);
+    private final MetricSuggestionService metricSuggestionService = mock(MetricSuggestionService.class);
     private final KnowledgeProperties properties = new KnowledgeProperties();
     private final ChunkTypeClassifier classifier = new ChunkTypeClassifier();
     private final MarkdownParser markdownParser = new MarkdownParser();
@@ -62,7 +64,7 @@ class DocumentServiceImplTest {
     private final DocumentServiceImpl service = new DocumentServiceImpl(
             documentMapper, versionMapper, chunkMapper, contentRepository,
             markdownParser, chunker, classifier, properties, jobService,
-            docLinkService, converter, qdrantClient, metricLinkSuggester);
+            docLinkService, converter, qdrantClient, metricLinkSuggester, metricSuggestionService);
 
     @BeforeAll
     static void initTableInfo() {

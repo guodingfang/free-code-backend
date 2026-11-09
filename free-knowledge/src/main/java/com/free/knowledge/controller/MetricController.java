@@ -6,10 +6,16 @@ import com.free.common.dto.IdDTO;
 import com.free.common.security.UserContext;
 import com.free.knowledge.model.dto.MetricCreateDTO;
 import com.free.knowledge.model.dto.MetricListDTO;
+import com.free.knowledge.model.dto.MetricSuggestionActionDTO;
+import com.free.knowledge.model.dto.MetricSuggestionCreateDTO;
+import com.free.knowledge.model.dto.MetricSuggestionListDTO;
+import com.free.knowledge.model.dto.MetricSuggestionRebuildDTO;
 import com.free.knowledge.model.dto.MetricUpdateDTO;
 import com.free.knowledge.model.vo.MetricDetailVO;
+import com.free.knowledge.model.vo.MetricSuggestionVO;
 import com.free.knowledge.model.vo.MetricVO;
 import com.free.knowledge.service.MetricService;
+import com.free.knowledge.service.MetricSuggestionService;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.Valid;
@@ -28,6 +34,7 @@ import org.springframework.web.bind.annotation.RestController;
 public class MetricController {
 
     private final MetricService metricService;
+    private final MetricSuggestionService metricSuggestionService;
 
     @Operation(summary = "指标列表",
             description = "分页查询指标。keyword 匹配编码或名称；status / calcMode / moduleId 精确筛选")
@@ -60,5 +67,40 @@ public class MetricController {
     public R<Void> delete(@Valid @RequestBody IdDTO dto) {
         metricService.delete(dto.getId());
         return R.ok(null);
+    }
+
+    // ---------------------------------------------------------------- 待建指标候选
+
+    @Operation(summary = "待建指标候选列表",
+            description = "文档导入时自动抽取的候选；status 缺省 pending，可按 documentId / keyword 过滤")
+    @PostMapping("/suggestions/list")
+    public R<PageResult<MetricSuggestionVO>> listSuggestions(
+            @RequestBody MetricSuggestionListDTO dto) {
+        return R.ok(metricSuggestionService.list(dto));
+    }
+
+    @Operation(summary = "由候选创建指标",
+            description = "默认使用候选名 / 单位 / 证据片段，创建为 draft；可覆盖 code 等字段")
+    @PostMapping("/suggestions/create")
+    public R<MetricSuggestionVO> createFromSuggestion(
+            @Valid @RequestBody MetricSuggestionCreateDTO dto) {
+        return R.ok(metricSuggestionService.create(dto, UserContext.getUserId(),
+                UserContext.getUsername()));
+    }
+
+    @Operation(summary = "忽略待建候选", description = "后续导入不再提示该候选")
+    @PostMapping("/suggestions/ignore")
+    public R<MetricSuggestionVO> ignoreSuggestion(
+            @Valid @RequestBody MetricSuggestionActionDTO dto) {
+        return R.ok(metricSuggestionService.ignore(dto.getId()));
+    }
+
+    @Operation(summary = "重新抽取待建候选",
+            description = "按文档当前版本重新抽取；已有 created / ignored 的候选不会被覆盖")
+    @PostMapping("/suggestions/rebuild")
+    public R<MetricSuggestionService.SuggestionResult> rebuildSuggestions(
+            @Valid @RequestBody MetricSuggestionRebuildDTO dto) {
+        return R.ok(metricSuggestionService.rebuild(dto, UserContext.getUserId(),
+                UserContext.getUsername()));
     }
 }

@@ -219,6 +219,35 @@ CREATE TABLE IF NOT EXISTS `rq_doc_metric_link` (
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='需求文档与指标关联';
 
 -- -----------------------------------------------------
+-- 7.1 待建指标候选
+-- -----------------------------------------------------
+CREATE TABLE IF NOT EXISTS `rq_metric_suggestion` (
+    `id` BIGINT NOT NULL,
+    `document_id` BIGINT NOT NULL,
+    `doc_version` INT DEFAULT NULL,
+    `chunk_id` BIGINT DEFAULT NULL COMMENT '证据切块 rq_chunk.id',
+    `name` VARCHAR(200) NOT NULL COMMENT '候选指标名（原文）',
+    `normalized_name` VARCHAR(200) NOT NULL COMMENT '归一化名称，用于去重',
+    `unit_hint` VARCHAR(32) DEFAULT NULL COMMENT '根据后缀猜测的单位',
+    `definition_snippet` TEXT COMMENT '证据上下文（≤500 字）',
+    `confidence` DECIMAL(5,4) DEFAULT NULL,
+    `frequency` INT NOT NULL DEFAULT 1 COMMENT '同一文档内出现次数',
+    `status` VARCHAR(20) NOT NULL DEFAULT 'pending'
+        COMMENT 'pending 待建 / created 已建 / ignored 已忽略',
+    `metric_id` BIGINT DEFAULT NULL COMMENT 'created 后指向 rq_metric.id',
+    `source` VARCHAR(20) NOT NULL DEFAULT 'auto',
+    `deleted` TINYINT NOT NULL DEFAULT 0,
+    `created_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    `updated_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+    PRIMARY KEY (`id`),
+    UNIQUE KEY `uk_doc_name_active`
+        ((IF(`deleted` = 0, CONCAT(`document_id`, '/', `normalized_name`), NULL))),
+    KEY `idx_document` (`document_id`),
+    KEY `idx_status` (`status`),
+    KEY `idx_metric` (`metric_id`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='待建指标候选';
+
+-- -----------------------------------------------------
 -- 8. 页面逻辑索引
 -- -----------------------------------------------------
 CREATE TABLE IF NOT EXISTS `rq_page_index` (

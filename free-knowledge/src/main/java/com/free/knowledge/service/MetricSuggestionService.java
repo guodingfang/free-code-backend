@@ -1,0 +1,28 @@
+package com.free.knowledge.service;
+
+import com.free.common.core.PageResult;
+import com.free.knowledge.model.dto.MetricSuggestionActionDTO;
+import com.free.knowledge.model.dto.MetricSuggestionCreateDTO;
+import com.free.knowledge.model.dto.MetricSuggestionListDTO;
+import com.free.knowledge.model.dto.MetricSuggestionRebuildDTO;
+import com.free.knowledge.model.vo.MetricSuggestionVO;
+
+public interface MetricSuggestionService {
+
+    PageResult<MetricSuggestionVO> list(MetricSuggestionListDTO dto);
+
+    /** 由候选一键创建指标（默认 status=draft，补完口径后再启用） */
+    MetricSuggestionVO create(MetricSuggestionCreateDTO dto, Long userId, String username);
+
+    /** 忽略候选，后续重复导入不再打扰 */
+    MetricSuggestionVO ignore(Long id);
+
+    /** 重新抽取某篇文档的候选 */
+    SuggestionResult rebuild(MetricSuggestionRebuildDTO dto, Long userId, String username);
+
+    /** 导入 / 重建索引后调用：抽取并落库，异常由调用方 fail-open */
+    SuggestionResult suggest(Long documentId, Integer version);
+
+    record SuggestionResult(int extracted, int created, int updated, int skipped) {
+    }
+}

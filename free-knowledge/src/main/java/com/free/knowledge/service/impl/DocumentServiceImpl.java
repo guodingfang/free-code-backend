@@ -35,6 +35,7 @@ import com.free.knowledge.repository.DocumentContentRepository;
 import com.free.knowledge.service.DocLinkService;
 import com.free.knowledge.service.DocumentService;
 import com.free.knowledge.service.JobService;
+import com.free.knowledge.service.MetricSuggestionService;
 import com.free.knowledge.service.support.ChunkTypeClassifier;
 import com.free.knowledge.service.support.ContentHash;
 import com.free.knowledge.service.support.KnowledgeConstants;
@@ -80,6 +81,7 @@ public class DocumentServiceImpl implements DocumentService {
     private final DocumentConverter documentConverter;
     private final QdrantClient qdrantClient;
     private final MetricLinkSuggester metricLinkSuggester;
+    private final MetricSuggestionService metricSuggestionService;
 
     @Override
     public PageResult<DocumentVO> list(DocumentListDTO dto) {
@@ -242,6 +244,8 @@ public class DocumentServiceImpl implements DocumentService {
 
             // 指标自动发现：只生成 suggested 关联，不覆盖人工结果；失败不影响入库
             suggestMetricLinks(document.getId(), version);
+            // 待建指标候选：从正文抽 XX率 / XX量 / XX均价 等
+            suggestMetricCandidates(document.getId(), version);
 
             document.setCurrentVersion(version);
             documentMapper.updateById(document);
@@ -464,6 +468,7 @@ public class DocumentServiceImpl implements DocumentService {
             insertChunks(document, versionNo, drafts,
                     document.getTags() == null ? List.of() : document.getTags());
             suggestMetricLinks(document.getId(), versionNo);
+            suggestMetricCandidates(document.getId(), versionNo);
 
             documentVersion.setCharCount(rawText.length());
             documentVersion.setHeadingCount(parsed.headingCount());
@@ -521,6 +526,16 @@ public class DocumentServiceImpl implements DocumentService {
             metricLinkSuggester.suggest(documentId, version);
         } catch (RuntimeException e) {
             log.warn("指标自动发现失败，跳过: documentId={}, version={}, error={}",
+                    documentId, version, e.getMessage());
+        }
+    }
+
+    /** 待建指标候选同样是增强能力：失败不影响入库 */
+    private void suggestMetricCandidates(Long documentId, int version) {
+        try {
+            metricSuggestionService.suggest(documentId, version);
+        } catch (RuntimeException e) {
+            log.warn("待建指标候选抽取失败，跳过: documentId={}, version={}, error={}",
                     documentId, version, e.getMessage());
         }
     }
