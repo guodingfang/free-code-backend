@@ -94,6 +94,9 @@ public class SemanticPageClient {
                 }
                 String label = text(item, "label");
                 String value = text(item, "value");
+                if (!StringUtils.hasText(value)) {
+                    value = text(item, "code");
+                }
                 if (!StringUtils.hasText(label) && !StringUtils.hasText(value)) {
                     continue;
                 }

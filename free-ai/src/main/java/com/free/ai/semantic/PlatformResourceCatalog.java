@@ -167,7 +167,11 @@ public class PlatformResourceCatalog {
                     }
                     ObjectNode option = options.addObject();
                     putIfPresent(option, "label", text(raw, "label"));
-                    putIfPresent(option, "value", text(raw, "value"));
+                    String value = text(raw, "value");
+                    if (!StringUtils.hasText(value)) {
+                        value = text(raw, "code");
+                    }
+                    putIfPresent(option, "value", value);
                     count++;
                 }
                 details++;
