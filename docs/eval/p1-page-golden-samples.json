@@ -1,0 +1,202 @@
+{
+  "version": "p1-2026-11-05",
+  "purpose": "P1 页面黄金样例：20 个整页需求，用于 Plan → 确认 → 生成后的校验通过率、资源引用、修复轮数、时延与 token 基线。",
+  "fixtures": {
+    "description": "评测前在 free-page 创建以下资源（code 可自行替换，替换后同步修改样例中的 expectedResources），否则资源引用校验会报 MISSING_RESOURCE。未创建的类别可留空，并把该样例的 requiredResourceRefs 置为 not-applicable。",
+    "dataSources": ["ds_trade_deal", "ds_spot_price", "ds_user_usage", "ds_settlement", "ds_contract"],
+    "dicts": ["trade_type", "settle_status", "contract_status", "alarm_level"],
+    "variables": ["biz_date", "module_id", "user_id"],
+    "components": "expectedComponents 为语义期望；实际执行前用 GET /api/components/catalog 对照，若环境组件 type 不同，按目录替换并记录。"
+  },
+  "judging": {
+    "validationPass": "done.result.validation.errors 为空，且 done.result.validated=true",
+    "resourceRefs": "所有 apis[].dataSourceCode / dicts / variables / moduleId 均存在于环境；对应 validation 中无 MISSING_RESOURCE",
+    "repairRounds": "done.result.repairRounds <= 1（记录实际值）",
+    "truncated": "done.truncated=false",
+    "latency": "Plan 请求耗时 + 生成 SSE 首字节/总耗时分别记录；端到端 P95 < 150s（不含人工确认）",
+    "tokens": "记录 Plan 与生成的 usage.totalTokens；会话语义下含 reasoning",
+    "manualReview": "人工确认页面骨架、指标卡数量、图表类型、筛选项与需求一致"
+  },
+  "samples": [
+    {
+      "id": "G01",
+      "name": "交易分析总览",
+      "category": "new",
+      "prompt": "生成交易分析总览页：顶部 4 个指标卡（成交电量、加权均价、持仓成本、偏差电量），下面是月度电量趋势折线图和一个交易明细表；顶部放日期范围筛选。",
+      "expectedComponents": ["MetricCard", "LineChart", "DataTable", "DateRangePicker", "Container"],
+      "expectedResources": {"dataSources": ["ds_trade_deal"], "dicts": ["trade_type"], "variables": ["biz_date"]},
+      "acceptance": {"validationErrors": 0, "maxRepairRounds": 1, "truncated": false}
+    },
+    {
+      "id": "G02",
+      "name": "中长期持仓分析",
+      "category": "new",
+      "prompt": "做中长期持仓分析页：上方展示持仓电量、持仓均价、浮动盈亏三个指标卡；中间是分交易品种的持仓柱状图和持仓结构饼图；下方是可展开的合同持仓明细表。",
+      "expectedComponents": ["MetricCard", "BarChart", "PieChart", "DataTable", "Container"],
+      "expectedResources": {"dataSources": ["ds_trade_deal", "ds_contract"], "dicts": ["trade_type"], "variables": ["biz_date"]},
+      "acceptance": {"validationErrors": 0, "maxRepairRounds": 1, "truncated": false}
+    },
+    {
+      "id": "G03",
+      "name": "合同列表管理",
+      "category": "new",
+      "prompt": "生成合同列表管理页：顶部筛选区包含合同编号、交易品种、合同状态、签订日期；下面是合同列表，列包括合同编号、客户、品种、电量、电价、状态、操作；支持新增和导出。",
+      "expectedComponents": ["FilterBar", "DataTable", "Button", "Select", "DatePicker"],
+      "expectedResources": {"dataSources": ["ds_contract"], "dicts": ["trade_type", "contract_status"], "variables": []},
+      "acceptance": {"validationErrors": 0, "maxRepairRounds": 1, "truncated": false}
+    },
+    {
+      "id": "G04",
+      "name": "合同详情",
+      "category": "new",
+      "prompt": "生成合同详情页：顶部展示合同基本信息（编号、客户、品种、状态、签订日期），中间是合同电量与执行进度，下面展示合同变更记录时间线。",
+      "expectedComponents": ["Descriptions", "Progress", "Timeline", "Container"],
+      "expectedResources": {"dataSources": ["ds_contract"], "dicts": ["trade_type", "contract_status"], "variables": []},
+      "acceptance": {"validationErrors": 0, "maxRepairRounds": 1, "truncated": false}
+    },
+    {
+      "id": "G05",
+      "name": "现货日前价格",
+      "category": "new",
+      "prompt": "生成现货日前价格分析页：按 24 小时展示出清价格折线图，叠加日前与实时两条曲线；下方展示分时段价格表格和峰谷价差指标卡。",
+      "expectedComponents": ["LineChart", "DataTable", "MetricCard", "Container"],
+      "expectedResources": {"dataSources": ["ds_spot_price"], "dicts": [], "variables": ["biz_date"]},
+      "acceptance": {"validationErrors": 0, "maxRepairRounds": 1, "truncated": false}
+    },
+    {
+      "id": "G06",
+      "name": "实时结算监控",
+      "category": "new",
+      "prompt": "生成实时结算监控页：顶部展示今日结算电量、结算金额、偏差率三个指标卡；中间是滚动更新的结算趋势图；下方是异常结算记录表，状态用结算状态字典。",
+      "expectedComponents": ["MetricCard", "LineChart", "DataTable", "Container"],
+      "expectedResources": {"dataSources": ["ds_settlement"], "dicts": ["settle_status"], "variables": ["biz_date"]},
+      "acceptance": {"validationErrors": 0, "maxRepairRounds": 1, "truncated": false}
+    },
+    {
+      "id": "G07",
+      "name": "用户用电量分析",
+      "category": "new",
+      "prompt": "生成用户用电量分析页：按用户展示用电量趋势折线图，支持日/月切换；下方按行业分组展示用电量占比饼图，并给出同比环比指标卡。",
+      "expectedComponents": ["LineChart", "PieChart", "MetricCard", "Segmented", "Container"],
+      "expectedResources": {"dataSources": ["ds_user_usage"], "dicts": [], "variables": ["biz_date"]},
+      "acceptance": {"validationErrors": 0, "maxRepairRounds": 1, "truncated": false}
+    },
+    {
+      "id": "G08",
+      "name": "新能源消纳监测",
+      "category": "new",
+      "prompt": "生成新能源消纳监测页：顶部展示风电、光伏出力与消纳率指标卡；中间是 24 小时出力曲线；下方是弃风弃光时段明细表，消纳率低于阈值时标红。",
+      "expectedComponents": ["MetricCard", "LineChart", "DataTable", "Container"],
+      "expectedResources": {"dataSources": ["ds_spot_price"], "dicts": [], "variables": ["biz_date"]},
+      "acceptance": {"validationErrors": 0, "maxRepairRounds": 1, "truncated": false}
+    },
+    {
+      "id": "G09",
+      "name": "短期负荷预测",
+      "category": "new",
+      "prompt": "生成短期负荷预测页：展示未来 7 天预测负荷与实际负荷对比折线图，包含预测误差指标卡和按日明细表。",
+      "expectedComponents": ["LineChart", "MetricCard", "DataTable", "Container"],
+      "expectedResources": {"dataSources": ["ds_user_usage"], "dicts": [], "variables": ["biz_date"]},
+      "acceptance": {"validationErrors": 0, "maxRepairRounds": 1, "truncated": false}
+    },
+    {
+      "id": "G10",
+      "name": "结算对账单",
+      "category": "new",
+      "prompt": "生成结算对账单页：顶部筛选结算周期和结算状态；中间是对账单列表，列包括结算单号、客户、结算电量、金额、状态、操作；底部展示合计行，支持导出。",
+      "expectedComponents": ["FilterBar", "DataTable", "Button", "Select", "DateRangePicker"],
+      "expectedResources": {"dataSources": ["ds_settlement"], "dicts": ["settle_status"], "variables": []},
+      "acceptance": {"validationErrors": 0, "maxRepairRounds": 1, "truncated": false}
+    },
+    {
+      "id": "G11",
+      "name": "电费退补申请",
+      "category": "new",
+      "prompt": "生成电费退补申请页：表单包含客户、结算单号、退补类型、退补金额、原因说明、附件上传；提交与取消按钮放在底部。",
+      "expectedComponents": ["Form", "Input", "Select", "Upload", "Button"],
+      "expectedResources": {"dataSources": ["ds_settlement"], "dicts": ["settle_status"], "variables": []},
+      "acceptance": {"validationErrors": 0, "maxRepairRounds": 1, "truncated": false}
+    },
+    {
+      "id": "G12",
+      "name": "数据字典管理",
+      "category": "new",
+      "prompt": "生成数据字典管理页：左侧字典类型树，右侧字典项列表；支持新增类型、新增字典项、编辑和删除，字典项包含编码、名称、排序、状态。",
+      "expectedComponents": ["Tree", "DataTable", "Button", "Form", "Input"],
+      "expectedResources": {"dataSources": [], "dicts": ["trade_type", "settle_status"], "variables": []},
+      "acceptance": {"validationErrors": 0, "maxRepairRounds": 1, "truncated": false}
+    },
+    {
+      "id": "G13",
+      "name": "组织与权限管理",
+      "category": "new",
+      "prompt": "生成组织与权限管理页：左侧组织树，右侧用户列表和角色分配；支持按姓名搜索、分配角色、批量停用，按钮按权限码控制显示。",
+      "expectedComponents": ["Tree", "DataTable", "Button", "Input", "Dialog"],
+      "expectedResources": {"dataSources": [], "dicts": [], "variables": []},
+      "acceptance": {"validationErrors": 0, "maxRepairRounds": 1, "truncated": false}
+    },
+    {
+      "id": "G14",
+      "name": "告警中心",
+      "category": "new",
+      "prompt": "生成告警中心页：顶部按告警级别和状态筛选；中间是告警列表，包含时间、来源、级别、内容、状态、处理人；支持确认和忽略操作。",
+      "expectedComponents": ["FilterBar", "DataTable", "Button", "Select", "Tag"],
+      "expectedResources": {"dataSources": [], "dicts": ["alarm_level"], "variables": []},
+      "acceptance": {"validationErrors": 0, "maxRepairRounds": 1, "truncated": false}
+    },
+    {
+      "id": "G15",
+      "name": "报表导出中心",
+      "category": "new",
+      "prompt": "生成报表导出中心页：选择报表类型和日期范围后点击导出；下方展示导出任务列表，包含任务名、格式、状态、创建时间、下载操作。",
+      "expectedComponents": ["Form", "Select", "DateRangePicker", "Button", "DataTable"],
+      "expectedResources": {"dataSources": [], "dicts": [], "variables": []},
+      "acceptance": {"validationErrors": 0, "maxRepairRounds": 1, "truncated": false}
+    },
+    {
+      "id": "G16",
+      "name": "指标口径说明页",
+      "category": "new",
+      "prompt": "生成指标口径说明页：左侧指标目录，右侧展示指标定义、计算公式、数据来源、更新频率；支持按指标名称搜索。",
+      "expectedComponents": ["Menu", "Input", "Descriptions", "Container"],
+      "expectedResources": {"dataSources": [], "dicts": [], "variables": []},
+      "acceptance": {"validationErrors": 0, "maxRepairRounds": 1, "truncated": false}
+    },
+    {
+      "id": "G17",
+      "name": "系统操作日志",
+      "category": "new",
+      "prompt": "生成系统操作日志页：按操作人、模块、时间范围筛选；列表展示操作时间、操作人、模块、动作、结果、IP；支持查看详情。",
+      "expectedComponents": ["FilterBar", "DataTable", "Input", "DateRangePicker", "Dialog"],
+      "expectedResources": {"dataSources": [], "dicts": [], "variables": []},
+      "acceptance": {"validationErrors": 0, "maxRepairRounds": 1, "truncated": false}
+    },
+    {
+      "id": "G18",
+      "name": "多环境发布看板",
+      "category": "new",
+      "prompt": "生成多环境发布看板页：展示页面在 test/pre/prod 的当前版本、发布时间和发布人；支持选择版本发布到指定环境，并展示发布记录。",
+      "expectedComponents": ["Card", "DataTable", "Select", "Button", "Timeline"],
+      "expectedResources": {"dataSources": [], "dicts": [], "variables": []},
+      "acceptance": {"validationErrors": 0, "maxRepairRounds": 1, "truncated": false}
+    },
+    {
+      "id": "G19",
+      "name": "移动端首页概览",
+      "category": "new",
+      "prompt": "生成移动端首页概览：单列布局，顶部 2 个指标卡，中间是近 7 天电量趋势迷你折线图，下面是快捷入口宫格。",
+      "expectedComponents": ["MetricCard", "LineChart", "Grid", "Container"],
+      "expectedResources": {"dataSources": ["ds_trade_deal"], "dicts": [], "variables": ["biz_date"]},
+      "acceptance": {"validationErrors": 0, "maxRepairRounds": 1, "truncated": false}
+    },
+    {
+      "id": "G20",
+      "name": "修改已有交易分析页",
+      "category": "modify",
+      "prompt": "在现有交易分析页把顶部的 4 个指标卡改为 3 个（去掉持仓成本），并在折线图下方增加一个交易明细表；其它区域保持不变。",
+      "expectedComponents": ["MetricCard", "LineChart", "DataTable"],
+      "expectedResources": {"dataSources": ["ds_trade_deal"], "dicts": ["trade_type"], "variables": ["biz_date"]},
+      "acceptance": {"validationErrors": 0, "maxRepairRounds": 1, "truncated": false, "preserveUnrelated": true}
+    }
+  ]
+}

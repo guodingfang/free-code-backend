@@ -135,7 +135,7 @@ GET {baseURL}/api/ai/config
   "data": {
     "enabled": true,
     "reason": null,
-    "provider": "new-api",
+    "provider": "chat-completions",
     "defaultModel": "deepseek-flash",
     "models": ["deepseek-flash", "deepseek-v4-pro", "deepseek-v4-flash"],
     "scenes": [
@@ -176,15 +176,15 @@ GET {baseURL}/api/ai/config
 ```ts
 const config = await getAiConfig()
 if (!config.enabled) {
-  // 隐藏/禁用 AI 入口，展示 config.reason（例如“未配置 DEEPSEEK_API_KEY”）
+  // 隐藏/禁用 AI 入口，展示 config.reason（例如“未配置 AI_API_KEY”）
 }
 ```
 
 - 该接口不返回密钥。
 - `enabled=false` 时，流接口会返回 JSON `1200`。`reason` 只有两种取值：
-  `"AI 功能已禁用"`（`ai.enabled=false`）或 `"未配置 DEEPSEEK_API_KEY"`（缺少密钥）；
+  `"AI 功能已禁用"`（`ai.enabled=false`）或 `"未配置 AI_API_KEY"`（缺少密钥）；
   `enabled=true` 时 `reason` 为 `null`。
-- `scenes` 始终返回已注册的 12 个场景（即使 `enabled=false`），前端可直接用它渲染场景清单。
+- `scenes` 始终返回已注册的 15 个场景（即使 `enabled=false`），前端可直接用它渲染场景清单。
 - `models` 是服务端允许的模型清单；**请求体不接受 `model`**，每个场景实际用哪个模型看 `scenes[].model`，
   生成完成后可用 `done.model` 展示。
 - `limits` 是服务端当前配置，前端只用于提示，不要自己据此拦截。
@@ -356,6 +356,100 @@ Authorization: Bearer <accessToken>
 - 不要在 `pageSchema` / `schemaContract` / 结构化场景 context 里放密钥、令牌、个人隐私——
   这些内容会发送给模型。
 
+### 4.6 先规划后生成（Plan → 确认 → 生成）
+
+> 前端需要配合改造的范围、Plan 卡片交互、校验结果分流与自测清单，见
+> `docs/P1前端配合说明.md`；本节只保留协议与字段。
+
+推荐用于「整页新建」：先生成可评审的规划，用户确认后再生成 PageSchema。三个接口都是普通 JSON
+（生成除外，生成沿用 SSE 协议）。
+
+```text
+POST /api/ai/page/plan        → 返回 Plan + planId（同步，可能耗时数十秒）
+   ↓ 用户在前端编辑 / 评审
+POST /api/ai/page/plan/confirm（或 /plan/reject）
+   ↓
+POST /api/ai/page/generate    → SSE，scene=page_generate_from_plan
+```
+
+#### 步骤 1：生成 Plan
+
+```http
+POST {baseURL}/api/ai/page/plan
+Content-Type: application/json
+Authorization: Bearer <accessToken>
+
+{
+  "message": "做一个交易分析页，顶部指标卡，下面电量趋势折线图",
+  "conversationId": "可选；用于带历史，不新建会话",
+  "context": {
+    "pageId": "1001",
+    "moduleId": "可选",
+    "pageSchema": { "可选，修改已有页面时传" },
+    "knowledgeFilters": { "可选，原样传给知识检索" },
+    "componentCatalog": [ { "type": "LineChart", "name": "折线图" } ],
+    "locale": "zh-CN"
+  }
+}
+```
+
+响应 `R<PagePlanVO>`：
+
+| 字段 | 说明 |
+| --- | --- |
+| `planId` | 草稿 ID；确认 / 生成时使用，7 天过期，按用户隔离 |
+| `summary` / `sections` / `risks` / `openQuestions` / `confidence` | 可直接渲染的规划字段 |
+| `citations` | 已校正的引用：只保留知识检索结果中真实存在的 `chunkId` |
+| `plan` | 完整 Plan JSON；**确认时原样（或编辑后）回传** |
+| `warnings` | 降级提示，例如知识检索不可用、组件目录不可用、丢弃了未知引用 |
+| `mode` / `vectorUsed` / `fallback` | 本次知识检索实际使用的模式 |
+
+- 未返回 `sections` 视为模型失败：`1200 模型返回的规划缺少 sections，请重试`，不落脏草稿。
+- 知识检索不可用不会失败，只会在 `warnings` 中提示，本次 Plan 不含文档引用。
+- `conversationId` 只用于取历史；Plan 本身不创建会话。生成时再创建或复用会话。
+
+#### 步骤 2：确认或驳回
+
+```jsonc
+// POST /api/ai/page/plan/confirm
+{ "planId": "674...", "plan": { /* 用户编辑后的完整 Plan */ } }
+
+// POST /api/ai/page/plan/reject
+{ "planId": "674..." }
+```
+
+响应 `R<{ planId, status }>`，`status` 为 `confirmed` / `rejected`。确认接口会覆盖草稿里的 Plan；
+生成时若只传 `planId`，读取的就是这里保存的版本。草稿不存在或非本人 → `1100 规划草稿不存在`。
+
+#### 步骤 3：按 Plan 生成（SSE）
+
+```http
+POST {baseURL}/api/ai/page/generate
+Content-Type: application/json
+Authorization: Bearer <accessToken>
+
+{
+  "planId": "674...",
+  "plan": { "可选；传了就优先用请求里的 Plan" },
+  "conversationId": "可选；复用页面会话，缺省新建",
+  "pageId": "1001",
+  "pageSchema": { "当前页面或空结构；不传时后端用最小空 PageSchema" },
+  "componentCatalog": [ ... ],
+  "message": "可选；缺省为「请按已确认的规划生成完整 PageSchema」",
+  "locale": "zh-CN"
+}
+```
+
+- `planId` 与 `plan` 至少传一个；都没有 → `1001`。
+- 场景固定为 `page_generate_from_plan`，SSE 事件集合不变（`meta/reasoning/delta/ping/done/error`）。
+- `done.result` 在原有字段之外新增：
+  - `validated`：页面场景真实校验结果（结构 + 引用通过才为 `true`）；
+  - `validation`：`{ validated, errors[], warnings[], catalogCoverage }`，错误码见 §7.6；
+  - `repairRounds`：本次自动修复轮数（0 或 1）。
+- 校验出现 errors 时，后端最多自动修复 **1 轮**（受总 180s 预算限制）；修复后重新校验。
+  若仍有 errors，`validated=false`，前端应展示 `validation.errors` 并要求用户确认后再应用。
+- 截断（`truncated=true`）时不会触发修复，也不会自动应用。
+
 ---
 
 ## 5. SSE 事件协议
@@ -479,7 +573,9 @@ meta → (reasoning | delta | ping)* → done
 | `result.explanation` | 给用户看的修改说明；**始终是字符串**，模型没给时为 `""`（不是 `null`） |
 | `result.warnings` | 字符串数组，非空时应提示用户。常见来源：模型直接返回 PageSchema（已自动包装）、结果超过 256KB、模型输出被截断、会话记录保存失败 |
 | `result.parseOk` | 是否成功解析出 JSON |
-| `result.validated` | 恒 `false`；前端必须自己校验 |
+| `result.validated` | 页面场景（`page_generate` / `page_modify` / `page_generate_from_plan`）为真实校验结果：结构与引用检查通过才是 `true`；结构化场景恒为 `false`。**`true` 不担保渲染正确或业务语义正确** |
+| `result.validation` | 页面场景的校验明细：`{ validated, errors[], warnings[], catalogCoverage }`；结构化场景不存在。错误码与处理见 §7.6 |
+| `result.repairRounds` | 本次自动修复轮数（0 或 1）；仅页面场景且出现可修复 errors 时可能为 1 |
 | `result.schemaBytes` / `schemaHash` | 结果大小、结果哈希，可用于展示/去重 |
 | `usage` | 本次 token 用量；`estimated=true` 表示上游未返回、按字符估算 |
 | `truncated` | 结果可能不完整：上游 `finish_reason=length`，**或解析出的结果超过 256KB（`max-schema-bytes`）时为 `true`**；两种情况都不要自动应用 |
@@ -540,6 +636,9 @@ import type { R } from './types'
 export type AiScene =
   | 'page_generate'
   | 'page_modify'
+  | 'page_plan'
+  | 'page_generate_from_plan'
+  | 'page_repair'
   | 'api_generate'
   | 'structure_generate'
   | 'mock_generate'
@@ -874,8 +973,9 @@ await streamAiChat(
 
 ## 7. 结果校验与应用
 
-> `done.result.validated` 恒为 `false`：后端只保证「能解析成 JSON」，不保证业务合法。
-> 页面场景按 7.1–7.3 校验 PageSchema；结构化场景按 7.4 校验各自结果。
+> 页面场景后端会做「结构 + 引用」校验，结果在 `done.result.validation`；结构化场景的
+> `done.result.validated` 恒为 `false`。即使 `validated=true`，也只表示结构/引用通过，
+> **不担保渲染正确或业务语义正确**，前端仍应按 7.1–7.4 校验后再应用。
 
 ### 7.1 页面场景：应用前必须做的事
 
@@ -1109,7 +1209,27 @@ function valueTypeMatches(type: string, value: unknown): boolean {
 - `truncated=true` 或 `parseOk=false` 时**不要自动应用**。
 - `truncated=true` 时必须有醒目提示（推荐直接展示 `done.truncatedMessage`），并禁用「一键应用」。
 - `result.warnings` 非空时要在 UI 上展示。
+- `result.validated=false` 且 `validation.errors` 非空时，展示错误列表并让用户确认后再应用；
+  不要静默忽略，也不要因此重试生成（先让用户调整需求或手工修复）。
 - 保存仍调用 free-page 的 `POST /api/pages/saveSchema`（或现有保存流程），AI 服务不写页面。
+
+### 7.6 后端校验错误码（`done.result.validation`）
+
+`validation = { validated, errors[], warnings[], catalogCoverage }`，每项
+`{ code, path, elementId?, message }`。
+
+| code | 级别 | 含义 | 前端处理 |
+| --- | --- | --- | --- |
+| `SCHEMA_SHAPE` | error | 缺 `elements` / `elementsMap`，或类型不对 | 不要应用；提示重新生成 |
+| `ELEMENT_ID` | error | id 重复、缺 id、`elementsMap` 与树不一致 | 不要应用 |
+| `UNKNOWN_COMPONENT` | error | 组件类型不在当前启用目录 | 不要应用；提示模型使用了不存在的组件 |
+| `MISSING_RESOURCE` | error | 数据源 / 字典 / 变量 / 模块引用不存在 | 不要应用；提示绑定缺失 |
+| `CHILD_TYPE` | warning | 父子组件类型不匹配 | 可应用但需提示 |
+| `UNKNOWN_PROP` / `PROP_TYPE` | warning | props 未在契约中声明 / 类型不符 | 可应用但需提示；契约来自描述符派生，可能不全 |
+| `CONTRACT_MISSING` | warning | 缺少组件契约，跳过 props 校验 | 可应用 |
+| `RESOURCE_UNREACHABLE` | warning | free-page 或组件目录暂时不可达，跳过对应校验 | 可应用，但要提示「部分校验未完成」 |
+
+`catalogCoverage` 为 `high / medium / low`，表示有 props 契约的组件占比，可用于提示校验强度。
 
 ---
 
@@ -1505,7 +1625,7 @@ export interface PageResult<T> {
 }
 
 export interface AiConfigScene {
-  /** 见第 6 节的 AiScene；后端已注册的 12 个场景都会返回 */
+  /** 见第 6 节的 AiScene；后端已注册的 15 个场景都会返回 */
   code: AiScene | string
   name: string
   model: string
@@ -1582,6 +1702,62 @@ export interface ConversationDetail {
   messages: AiMessage[]
   hasMore: boolean
 }
+
+export interface PagePlan {
+  summary: string
+  confidence: 'high' | 'medium' | 'low'
+  sections: Array<{
+    title: string
+    points?: string[]
+    componentTypes?: string[]
+    dataBindings?: Array<{ dataSourceCode?: string; dictType?: string; variableCode?: string }>
+    citations?: string[]
+    [key: string]: unknown
+  }>
+  risks: unknown[]
+  openQuestions: unknown[]
+  citations: Array<string | { chunkId: string }>
+  [key: string]: unknown
+}
+
+export interface PagePlanVO {
+  planId: string
+  conversationId: string | null
+  summary: string | null
+  sections: PagePlan['sections']
+  citations: PagePlan['citations']
+  risks: unknown[]
+  openQuestions: unknown[]
+  confidence: 'high' | 'medium' | 'low' | null
+  plan: PagePlan
+  warnings: string[]
+  mode: 'keyword' | 'hybrid'
+  vectorUsed: boolean
+  fallback: boolean
+}
+
+export interface ValidationIssue {
+  code:
+    | 'SCHEMA_SHAPE'
+    | 'ELEMENT_ID'
+    | 'UNKNOWN_COMPONENT'
+    | 'CHILD_TYPE'
+    | 'MISSING_RESOURCE'
+    | 'UNKNOWN_PROP'
+    | 'PROP_TYPE'
+    | 'CONTRACT_MISSING'
+    | 'RESOURCE_UNREACHABLE'
+  path: string
+  elementId?: string
+  message: string
+}
+
+export interface ValidationResult {
+  validated: boolean
+  errors: ValidationIssue[]
+  warnings: ValidationIssue[]
+  catalogCoverage: 'high' | 'medium' | 'low'
+}
 ```
 
 ---
@@ -1592,9 +1768,13 @@ export interface ConversationDetail {
 | --- | --- | --- |
 | `GET` | `/api/ai/config` | `R<AiConfig>` |
 | `POST` | `/api/ai/chat/stream` | `text/event-stream`（流前错误为 `R`） |
+| `POST` | `/api/ai/page/plan` | `R<PagePlanVO>`（同步） |
+| `POST` | `/api/ai/page/plan/confirm` | `R<{planId,status}>` |
+| `POST` | `/api/ai/page/plan/reject` | `R<{planId,status}>` |
+| `POST` | `/api/ai/page/generate` | `text/event-stream`（流前错误为 `R`） |
 | `POST` | `/api/ai/conversations/list` | `R<PageResult<Conversation>>` |
 | `GET` | `/api/ai/conversations/detail?id=` | `R<ConversationDetail>` |
 | `POST` | `/api/ai/conversations/rename` | `R<null>` |
 | `POST` | `/api/ai/conversations/delete` | `R<null>` |
 
-完整的机器可读契约见 `docs/openapi/free-code-api.json`（分组：`AI 助手` / `AI 会话`）。
+完整的机器可读契约见 `docs/openapi/free-code-api.json`（分组：`AI 助手` / `AI 会话` / `AI 页面规划`）。

@@ -6,6 +6,9 @@ server:
   port: ${SERVER_PORT:8080}
 
 spring:
+  # 知识域上传走网关转发 multipart：默认 256KB 的内存缓冲会让大文件在网关层直接失败。
+  codec:
+    max-in-memory-size: ${GATEWAY_CODEC_MAX_IN_MEMORY_SIZE:60MB}
   data:
     redis:
       host: ${REDIS_HOST:127.0.0.1}

@@ -1,12 +1,17 @@
 # Free-Code 前端接口文档
 
-> 2026-10-26 · 由各服务的 Knife4j / SpringDoc 注解自动导出合并，与代码同源，非手工维护
+> 2026-11-06 · 由各服务的 Knife4j / SpringDoc 注解自动导出合并，与代码同源，非手工维护
+
+> 本版已包含 P1 先规划后生成（`/api/ai/page/plan`、`/plan/confirm`、`/plan/reject`、`/page/generate`）
+> 与 free-knowledge 全部对外接口（文档 / 检索 / 指标 / 关联 / 页面索引 / 组件能力 / 任务 / 向量），
+> 以及 P2 文档上传与 Confluence 导入（`documents/upload`、`documents/confluence/import|sync`）。
+> `/internal/**` 与 `/health` 不属于前端契约，已在合并时剔除。
 
 ## 文件说明
 
 | 文件 | 用途 |
 |---|---|
-| **`free-code-api.json`** | **交付给前端的文件**。OpenAPI 3.0.3 规格，86 个路径 / 87 个接口 |
+| **`free-code-api.json`** | **交付给前端的文件**。OpenAPI 3.0.3 规格，导出时点 126 个路径 / 127 个接口 |
 | `export.sh` | 重新导出（代码改动后重跑，不要手改 JSON） |
 | `merge-openapi.py` | 合并逻辑，被 `export.sh` 调用 |
 | `README.md` | 本文 |
@@ -22,7 +27,7 @@
 - **Insomnia**：Import Data → From File → 选择文件
 - **在线查看**：https://editor.swagger.io 粘贴文件内容
 
-导入后接口会按 18 个业务分组（菜单管理、页面管理、AI 助手、AI 会话…）自动归类。
+导入后接口会按 28 个业务分组（页面管理、知识文档、AI 助手、AI 页面规划…）自动归类。
 
 ---
 
@@ -40,7 +45,7 @@ http://localhost:8080
 
 规格里的路径**已经包含 `/api` 前缀**，直接拼接即可，例如 `http://localhost:8080/api/pages/list`。
 
-> 网关按 `/api/xxx/**` 前缀分流到 free-system / free-page / free-ai 三个服务，前端无需关心具体是哪个服务提供的能力。
+> 网关按 `/api/xxx/**` 前缀分流到 free-system / free-page / free-ai / free-knowledge 四个服务，前端无需关心具体是哪个服务提供的能力。
 
 ### 2. ⚠️ 必须用 `code` 判断成败，不能看 HTTP 状态码
 
@@ -114,30 +119,38 @@ POST /api/auth/login  { username, password }
 
 ## 接口总览
 
-18 个分组，共 87 个接口：
+28 个分组，共 127 个接口：
 
 | 分组 | 接口数 | 说明 |
 |---|---|---|
-| 页面管理 | 14 | 创建、编辑、发布、下线、回滚、复制等全生命周期；含匿名已发布页面聚合 |
-| 认证管理 | 6 | 登录 / 登出 / 刷新令牌 / 票据兑换 / 当前用户 |
+| 页面管理 | 16 | 创建、编辑、发布、下线、回滚、复制等全生命周期；含匿名已发布页面聚合 |
+| 知识文档 | 11 | 文档导入 / 上传 / 更新 / 删除 / 重建索引 / 切块 / 版本 / 详情 / Confluence 导入与同步 |
+| 组件资产管理 | 7 | 自定义组件注册，大 JSON 存 MongoDB |
 | 用户管理 | 6 | 增删改查、重置密码 |
+| 认证管理 | 6 | 登录 / 登出 / 刷新令牌 / 票据兑换 / 当前用户 |
 | 模板管理 | 6 | 模板增删改、从模板创建页面 |
-| 菜单管理 | 5 | 菜单 / 权限点增删改查 |
 | 角色管理 | 5 | 角色增删改查 |
+| 菜单管理 | 5 | 菜单 / 权限点增删改查 |
+| 变量管理 | 5 | 全局变量，支持多种值类型 |
+| 样式集管理 | 5 | 设计 Token 样式集 |
 | 模块管理 | 5 | 页面模块增删改查 |
 | 字典管理 | 5 | 数据字典，下拉选项场景 |
-| 变量管理 | 5 | 全局变量，支持多种值类型 |
 | 数据源管理 | 5 | API 数据源配置与响应映射 |
-| 组件资产管理 | 5 | 自定义组件注册，大 JSON 存 MongoDB |
-| 样式集管理 | 5 | 设计 Token 样式集 |
+| 知识指标 | 5 | 指标定义与数据源绑定 |
+| 知识关联 | 5 | 文档 / 页面 / 指标 / 数据源双向关联 |
+| AI 页面规划 | 4 | 先规划后生成：规划、确认、驳回、按规划生成（SSE） |
+| AI 会话 | 4 | AI 会话列表 / 详情 / 重命名 / 删除 |
 | 看板统计 | 3 | 首页统计与访问趋势 |
-| 组件配置 | 2 | 组件在编辑器中的可用性控制 |
+| 页面知识索引 | 3 | 从 PageSchema 派生页面摘要与逻辑快照 |
+| 知识向量 | 3 | embedding 状态 / 探测 / 重建 |
+| 组件能力 | 3 | 组件目录同步、列表、契约详情 |
 | 系统设置 | 2 | 站点名称、主题、语言等全局配置 |
 | AI 助手 | 2 | AI 配置查询与 SSE 流式对话 |
-| AI 会话 | 4 | AI 会话列表 / 详情 / 重命名 / 删除 |
+| 知识任务 | 2 | 导入 / 重建 / 向量化等任务记录 |
 | 操作日志 | 1 | 审计日志查询 |
-
-> 另有 `GET /api/demo` 未归入分组（源码未标注分组注解）。
+| 知识检索 | 1 | 关键词 / 混合检索 |
+| 需求文档 | 1 | 需求文档列表 |
+| demo-controller | 1 | `GET /api/demo` 示例接口（源码未标注分组注解） |
 
 ---
 
@@ -146,11 +159,14 @@ POST /api/auth/login  { username, password }
 代码改动后（新增接口、改注解）重跑即可：
 
 ```bash
-# 前置：free-system(8081)、free-page(8082)、free-ai(8083) 正在运行
+# 前置：free-system(8081)、free-page(8082)、free-ai(8083)、free-knowledge(8084) 正在运行
 cd docs/openapi && ./export.sh
 
 # 某些 Windows 环境 `python` 指向应用商店占位符，可指定解释器：
 PYTHON=py ./export.sh
+
+# 自定义端口（按 system/page/ai/knowledge 顺序）：
+./export.sh 9081 9082 9083 9084
 ```
 
 ---
@@ -159,16 +175,17 @@ PYTHON=py ./export.sh
 
 1. **文档是快照，不是实时。** 它是导出时点的代码状态。若发现接口对不上，先确认服务端是否已重新部署，再重跑 `export.sh`。
 
-2. **容器部署时导出命令不同。** `docker-compose.yml` 中 `free-system` / `free-page` / `free-ai` 用的是 `expose` 而非 `ports`（有意为之：防止绕过网关伪造身份），容器内服务在宿主机不可达。此时需在容器内拉取：
+2. **容器部署时导出命令不同。** `docker-compose.yml` 中 `free-system` / `free-page` / `free-ai` / `free-knowledge` 用的是 `expose` 而非 `ports`（有意为之：防止绕过网关伪造身份），容器内服务在宿主机不可达。此时需在容器内拉取：
 
    ```bash
-   docker exec free-system curl -s localhost:8080/v3/api-docs > system.json
-   docker exec free-page   curl -s localhost:8080/v3/api-docs > page.json
-   docker exec free-ai     curl -s localhost:8080/v3/api-docs > ai.json
-   python merge-openapi.py system.json page.json ai.json free-code-api.json
+   docker exec free-system    curl -s localhost:8080/v3/api-docs > system.json
+   docker exec free-page      curl -s localhost:8080/v3/api-docs > page.json
+   docker exec free-ai        curl -s localhost:8080/v3/api-docs > ai.json
+   docker exec free-knowledge curl -s localhost:8080/v3/api-docs > knowledge.json
+   python merge-openapi.py system.json page.json ai.json knowledge.json free-code-api.json
    ```
 
-3. **`/health` 已从文档中剔除。** 它是容器健康检查探针，既不在网关鉴权白名单里，网关也没有为它配置路由 —— 前端经网关访问不到，留在文档里只会造成困惑。
+3. **`/health` 与 `/internal/**` 已从文档中剔除。** `/health` 是容器健康检查探针，既不在网关鉴权白名单里，网关也没有为它配置路由；`/internal/**` 由 `X-Internal-Token` 保护且不经网关。两者前端都访问不到，留在文档里只会造成困惑。
 
 4. **`data` 为 `null` 时不要当异常。** 部分接口（如删除）成功时 `data` 就是 `null`，判断依据只有 `code`。
 

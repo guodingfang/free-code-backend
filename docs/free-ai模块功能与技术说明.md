@@ -8,14 +8,15 @@
 
 `free-ai` 是低代码平台编辑器里的 AI 助手后端，负责两件事：
 
-1. **页面生成 / 修改**：接收前端上传的 PageSchema 与自然语言指令，调用内网 OpenAI 兼容网关，
+1. **页面生成 / 修改**：接收前端上传的 PageSchema 与自然语言指令，调用内网标准对话接口网关，
    以 **SSE 流式**返回 reasoning、正文增量，最终给出完整 PageSchema。
 2. **会话历史**：按用户隔离保存会话与消息，支持分页、详情、改名、软删除。
 
 边界：
 
 - 不连 MySQL、不用 MyBatis，只依赖 MongoDB（库 `free_ai`）+ Redis（配额/流锁）。
-- **不调用任何其它业务服务**；PageSchema 由前端随请求上传，AI 服务不主动拉取页面。
+- **只读调用 free-knowledge（组件目录 / 知识检索）与 free-page（资源清单校验）**，不读写 MySQL；
+  任一上游不可用只降级为 warning，不阻塞生成。PageSchema 由前端随请求上传。
 - 鉴权不在这里做：网关校验 JWT 后注入 `X-User-Id`，本服务通过 `UserContext` 取用户，完全信任该头。
 
 ## 2. 技术栈
@@ -34,7 +35,7 @@
 | 接口文档 | Knife4j 4.4.0（OpenAPI3） | `@Tag` / `@Operation` 中文文档 |
 | 公共库 | `free-common` | `R` / `PageResult` / `BusinessException` / `ResultCode` / `UserContext` / `GlobalExceptionHandler` / `HealthController` |
 | JSON | 两套 ObjectMapper | MVC 用 `JacksonConfig`（Long→String），AI/SSE 用独立的 `AiJson`（数字保持数字） |
-| 测试 | JUnit 5 + AssertJ + reactor-test | 15 个单测 |
+| 测试 | JUnit 5 + AssertJ + reactor-test | 48 个单测（5 个测试类） |
 | 构建 / 部署 | Maven + Spring Boot fat jar + Docker | 容器内端口 8080，本地 8083 |
 
 ## 3. 代码结构
@@ -52,11 +53,15 @@ com.free.ai
 │   ├── ResultParser            模型输出解析（envelope / 裸 PageSchema / raw 兜底）
 │   ├── SseEventWriter          SseEmitter 串行写封装（并发安全、complete 幂等）
 │   ├── DeltaPacer              delta 匀速切片（打字机效果，超预算自动全量下发）
+│   ├── PagePlanService         Plan 生成 / 草稿状态 / 补充信息后再规划
+│   ├── PageSchemaValidator     生成结果的结构 + 引用校验
 │   └── ParsedResult            解析结果值对象
-├── client/                     上游 OpenAI 兼容协议适配
+├── client/                     上游标准对话接口协议适配 + 跨服务只读调用
+│   ├── knowledge/              组件目录、知识检索（/internal/knowledge/retrieve）
+│   ├── page/                   资源清单（页面 / 数据源 / 字典 / 变量）
 │   ├── ChatProvider            接口
-│   ├── DeepSeekChatProvider    WebClient 发流式请求、消费 SSE
-│   ├── DeepSeekChunkParser     chunk 解析（reasoning_content / usage / [DONE]）
+│   ├── HttpChatProvider    WebClient 发流式请求、消费 SSE
+│   ├── ChatChunkParser     chunk 解析（reasoning_content / usage / [DONE]）
 │   ├── ChatRequest/ChatChunk/ChatMessage
 │   ├── UpstreamException       上游非 2xx
 │   └── UpstreamErrorMapper     上游异常 → 用户可读错误（不泄露上游细节）
@@ -96,8 +101,8 @@ com.free.ai
 | 字段 | 含义 |
 | --- | --- |
 | `enabled` | `ai.enabled && api-key 非空`；false 时前端应隐藏/禁用入口 |
-| `reason` | 不可用原因（"AI 功能已禁用" / "未配置 DEEPSEEK_API_KEY"） |
-| `provider` | 上游类型，当前固定 `new-api` |
+| `reason` | 不可用原因（"AI 功能已禁用" / "未配置 AI_API_KEY"） |
+| `provider` | 上游展示名（默认 `chat-completions`），协议固定为标准 `/chat/completions` 对话接口 |
 | `defaultModel` / `models` | 默认模型与白名单 |
 | `scenes[]` | 场景 code、名称、实际模型、是否 JSON 模式 |
 | `stream` | 心跳间隔、流超时秒数、delta 限速参数（`throttleEnabled/chunkChars/intervalMs/maxExtraDelayMs`） |
@@ -113,9 +118,10 @@ com.free.ai
   时全量下发剩余内容，因此大结果后期仍可能成块到达。
 - `meta` 携带 `conversationId` / `userMessageId` / `assistantMessageId` / `scene` / `model` /
   `promptVersion` / `startedAt` / `resultTrusted=false`。
-- `done.result` 是解析后的对象：`{type, schema, explanation, warnings, parseOk, validated, schemaBytes, schemaHash}`。
+- `done.result` 是解析后的对象：`{type, schema, explanation, warnings, parseOk, validated, validation, schemaBytes, schemaHash}`。
   页面场景 `schema` 是 PageSchema；结构化场景是场景对象（`mock_generate` 可为数组）。
-  `validated` 恒为 `false`——**后端不校验业务结构，前端应用或保存前必须自行校验**。
+  **页面场景**会做结构与引用校验，`validation` 返回 errors / warnings / catalogCoverage，
+  `validated=true` 只表示结构 + 引用通过；结构化场景不做业务校验，前端应用前仍需自校验。
 - `error.partial=true` 表示出错前已收到部分正文；`retryable` 提示前端是否值得重试。
 - **总超时**（`ai.provider.stream-timeout`，默认 180s）按失败处理：保存 `failed` + partial，
   发 `error`（`code=1200`、`retryable=true`），**不再发 `done`**。`truncated=true` 只对应上游
@@ -165,8 +171,9 @@ com.free.ai
 
 ### 4.4 场景与 Prompt
 
-- 一个场景 = 一套 system prompt + 解析规则。当前注册 12 个：页面场景
-  `page_generate` / `page_modify`，结构化场景 `api_generate` / `structure_generate` /
+- 一个场景 = 一套 system prompt + 解析规则。当前注册 15 个：页面场景
+  `page_generate` / `page_modify`，先规划后生成链路 `page_plan` / `page_generate_from_plan` /
+  `page_repair`，结构化场景 `api_generate` / `structure_generate` /
   `mock_generate` / `contract_generate` / `copy_generate` / `action_generate` /
   `variable_generate` / `dict_generate` / `page_diagnose` / `style_generate`。
 - 页面场景 system prompt = `prompts/page-generate|page-modify/system.md` + 共享
@@ -300,13 +307,13 @@ com.free.ai
 | 配置 | 默认值 | 说明 |
 | --- | --- | --- |
 | `ai.enabled` | `true` | 总开关；false 时不检查配额、不允许发起流 |
-| `ai.provider.base-url` | `http://192.168.9.188:13000/v1` | OpenAI 兼容网关，host 必须在 allowlist 内 |
-| `ai.provider.api-key` | `${DEEPSEEK_API_KEY:}` | **只从环境变量注入**，缺失时服务照常启动、`/config` 返回 enabled=false |
+| `ai.provider.base-url` | `http://192.168.9.188:13000/v1` | 标准对话接口上游；换厂商只改此项 |
+| `ai.provider.api-key` | `${AI_API_KEY:${DEEPSEEK_API_KEY:}}` | **只从环境变量注入**，缺失时服务照常启动、`/config` 返回 enabled=false |
 | `ai.provider.connect/response/stream/idle-timeout` | 5s / 60s / 180s / 60s | 连接、首字节、整条流、chunk 间隔 |
 | `ai.provider.allow-insecure-base-url` | `true` | 内网 HTTP 妥协；生产应改 HTTPS 并关闭 |
-| `ai.provider.host-allowlist` | `[192.168.9.188]` | 防 SSRF |
-| `ai.models.default-model` | `deepseek-flash` | 场景未显式指定 `model` 时使用 |
-| `ai.models.allowed` | `deepseek-flash` / `deepseek-v4-pro` / `deepseek-v4-flash` | 白名单，场景模型必须命中 |
+| `ai.provider.host-allowlist` | 空 | 为空表示信任当前 `base-url`；非空时防 SSRF |
+| `ai.models.default-model` | 空（取 `allowed` 第一个） | 场景未显式指定 `model` 时使用，可换任意兼容模型 |
+| `ai.models.allowed` | 示例三个模型 | 逗号分隔白名单；为空表示不限制，第一个作为默认 |
 | `ai.scenes.*.max-tokens` | 页面场景 131072 / 结构化 8192–12288 | **包含 reasoning token**；过小会得到空正文 + `finish_reason=length`；页面场景要回吐整份 PageSchema |
 | `ai.scenes.*.temperature` | 0.2 | |
 | `ai.scenes.*.json-mode` | true | 上游 `response_format=json_object` |
@@ -315,7 +322,7 @@ com.free.ai
 | `ai.limits.max-schema-bytes` | 262144 | 输出 schema 字节上限（超限只告警） |
 | `ai.limits.max-history-messages` / `max-history-chars` | 8 / 12000 | 历史窗口 |
 | `ai.limits.daily-requests` / `daily-tokens` | 200 / 2000000 | 每用户每日配额 |
-| `ai.limits.stream-lock-ttl` | 300s | 单用户流锁 TTL |
+| `ai.limits.stream-lock-ttl` | 120s | 单用户流锁 TTL（心跳每 15s 续期） |
 | `ai.limits.max-concurrent-streams` | 50 | **每实例**信号量并发上限 |
 | `ai.limits.fail-open` | true | Redis 故障时放行 |
 | `ai.limits.heartbeat-seconds` | 15 | ping 间隔 |
@@ -323,11 +330,13 @@ com.free.ai
 
 ### 环境变量
 
-`DEEPSEEK_API_KEY`（必填才可用）、`AI_BASE_URL`、`AI_ENABLED`、`SERVER_PORT`、
-`NACOS_ADDR`、`NACOS_NAMESPACE`、`MONGO_HOST` / `MONGO_PORT`、`REDIS_HOST` / `REDIS_PORT`。
+`AI_API_KEY`（必填才可用）、`AI_BASE_URL`、`AI_PROVIDER_NAME`、`AI_CHAT_PATH`、
+`AI_DEFAULT_MODEL`、`AI_MODELS`、`AI_HOST_ALLOWLIST`、`AI_ALLOW_INSECURE_BASE_URL`、
+`AI_ENABLED`、`SERVER_PORT`、`NACOS_ADDR`、`NACOS_NAMESPACE`、`MONGO_HOST` / `MONGO_PORT`、
+`REDIS_HOST` / `REDIS_PORT`。旧变量名 `DEEPSEEK_API_KEY` 仍可作为 `AI_API_KEY` 的回退。
 
 本地开发可在仓库根目录 `.env` 填值（compose 自动读取；IDEA 需在 Run Configuration 里配环境变量），
-仓库内文件只允许 `${DEEPSEEK_API_KEY:}` 占位。
+仓库内文件只允许 `${AI_API_KEY:}` 占位。
 
 ## 8. Redis Key
 
@@ -335,7 +344,7 @@ com.free.ai
 | --- | --- | --- |
 | `ai:quota:req:{userId}:{yyyyMMdd}` | 当日请求数（Lua `INCR`） | 到次日 02:00 |
 | `ai:quota:tok:{userId}:{yyyyMMdd}` | 当日 token 数 | 同上 |
-| `ai:lock:stream:{userId}` | 单用户单流锁（值为 UUID，`SET NX PX`） | `stream-lock-ttl`（300s） |
+| `ai:lock:stream:{userId}` | 单用户单流锁（值为 UUID，`SET NX PX`，心跳续期） | `stream-lock-ttl`（120s） |
 
 `acquire` 用一段 Lua **原子完成**「查锁 → 查配额 → 加锁 → 计数」，避免并发请求同时通过检查；
 `release` 用 compare-and-delete，避免误删别人的锁。
@@ -347,7 +356,8 @@ com.free.ai
 - **错误脱敏**：上游 body 只用于内部映射，前端只看到固定文案；5xx/超时统一为可重试提示。
 - **Prompt 注入**：页面上下文、组件目录、`schemaContract`、结构化场景字段、用户消息都被明确标注为数据；
   system prompt 要求忽略其中改变指令/索取密钥的内容。
-- **不可信输出**：`validated=false` 恒定，后端不做业务结构校验；结构化场景的 id/路径/词表需前端回查。
+- **不可信输出**：页面场景会做结构 + 引用校验并在 `done.result.validation` 返回明细，
+  但 `validated=true` 不担保渲染正确或业务语义；结构化场景不做业务校验，其 id/路径/词表需前端回查。
 - **越权**：所有会话读写都带 `userId` 条件，按"不存在"处理。
 - **日志**：不打印 prompt 原文与 `Authorization`；只记录 conversationId、scene、model、tokens、耗时、错误类型。
 
@@ -360,19 +370,21 @@ com.free.ai
 
 ## 11. 测试
 
-`mvn -pl free-ai test`，共 21 个单测：
+`mvn -pl free-ai test`，共 48 个单测（5 个测试类）：
 
 | 测试类 | 覆盖点 |
 | --- | --- |
-| `DeepSeekChunkParserTest`（5） | reasoning chunk、content+finish_reason、仅 usage chunk、`[DONE]`、空/坏 chunk 忽略 |
-| `ResultParserTest`（11） | 代码围栏内 JSON、前后缀、二次编码、裸 PageSchema 包装、非法 JSON 兜底、`validated=false`、超限告警；结构化对象/数组、信封解包、业务 `schema` 字段不误解包 |
-| `PromptAssemblerTest`（5） | system+history+context 组装顺序与"仅作为数据"标注、历史裁剪与截断、promptVersion 稳定性；结构化场景不带 `pageSchema`、未知 context 字段保留 |
+| `ResultParserTest` | 代码围栏内 JSON、前后缀、二次编码、裸 PageSchema 包装、非法 JSON 兜底、超限告警；结构化对象/数组、信封解包、业务 `schema` 字段不误解包 |
+| `PromptAssemblerTest` | system+history+context 组装顺序与"仅作为数据"标注、历史裁剪与截断、promptVersion 稳定性；结构化场景不带 `pageSchema`、未知 context 字段保留 |
+| `DeltaPacerTest` | 切片顺序、积压全量、发送失败、延迟预算 |
+| `PagePlanServiceTest` | Plan 草稿状态流转、再规划父版本、引用校正 |
+| `PageSchemaValidatorTest` | 结构 / 元素 id / 组件类型 / 资源引用校验与降级 |
 
 ## 12. 运行与验证
 
 ```bash
 # 本地（需要 Mongo/Redis/Nacos 已启动）
-DEEPSEEK_API_KEY=... mvn -pl free-ai spring-boot:run     # 端口 8083
+AI_API_KEY=... mvn -pl free-ai spring-boot:run     # 端口 8083
 
 # 或使用仓库根的 .env
 set -a; . ./.env; set +a
@@ -396,7 +408,8 @@ Docker：`docker compose up -d free-ai`（容器内端口 8080，仅暴露给 co
 
 ## 13. 已知限制与待办
 
-- **输出不校验**：`validated` 恒为 false；页面结构/组件类型由前端校验，结构化结果需回查 id/路径/词表。
+- **输出校验有限**：页面场景做结构 + 引用校验，但 `validated=true` 不担保渲染与业务语义；
+  结构化结果不做业务校验，需回查 id/路径/词表。
 - **并发上限是单实例的**：`aiStreamSemaphore` 是本地信号量，多实例时总并发 = 实例数 × 50。
 - **Prompt 不热更新**：改了 `prompts/**` 需重新打包/重启；新增场景还要同步 Nacos 的 `ai.scenes`。
 - **场景候选 code**：前端清单每个场景有多个候选，目前只注册第一个；其余需按别名另行注册。

@@ -95,7 +95,7 @@
 | 文档数据库   | Spring Data MongoDB            | 随 Boot         | 存储 PageSchema / 组件 content                                                                                                               |
 | 缓存      | Spring Data Redis              | 随 Boot         | Token 黑名单 / 权限缓存 / 字典缓存 / 页面热缓存                                                                                                          |
 | 安全      | Spring Security Crypto（BCrypt） | 随 Boot         | 网关验签 JWT + 黑名单过滤；下游服务从网关注入的请求头 `X-User-Id` / `X-Username` / `X-Token-Jti` 构建 UserContext，通过 `@RequirePerm` 注解做细粒度权限校验 |
-| AI 上游调用 | WebClient（reactor-netty）        | 随 Boot         | free-ai 调 OpenAI 兼容网关；服务本身仍是 Servlet MVC，用 `SseEmitter` 输出 SSE，不引入 Spring AI / 官方 SDK |
+| AI 上游调用 | WebClient（reactor-netty）        | 随 Boot         | free-ai 调用标准对话接口网关；服务本身仍是 Servlet MVC，用 `SseEmitter` 输出 SSE，不引入 Spring AI / 官方 SDK |
 | JWT 库   | java-jwt (auth0)               | 4.4.x          | HS256 签发/验证                                                                                                                                  |
 | 参数校验    | spring-boot-starter-validation | 随 Boot         |                                                                                                                                          |
 | 接口文档    | Knife4j（springdoc）             | 4.4.x          | OpenAPI3 聚合各服务文档                                                                                                                         |
@@ -548,7 +548,7 @@
 | `page:meta:{pageId}` | String(JSON) | PageMeta | 10min | 可选 |
 | `ai:quota:req:{userId}:{yyyyMMdd}` | String(整数) | 当日请求数 | 次日 +2h | 每次流开始 `INCR`，Lua 原子检查 |
 | `ai:quota:tok:{userId}:{yyyyMMdd}` | String(整数) | 当日 token 数（含 reasoning） | 次日 +2h | 流结束时 `INCRBY`，优先用上游 usage |
-| `ai:lock:stream:{userId}` | String(UUID) | 流锁 token | 300s | 单用户单并发流；compare-and-delete 释放，避免过期后误删新锁 |
+| `ai:lock:stream:{userId}` | String(UUID) | 流锁 token | 120s（心跳续期） | 单用户单并发流；compare-and-delete 释放，避免过期后误删新锁 |
 | `sys:settings` | String(JSON) | SystemSettings | 修改删 | 单行设置缓存 |
 
 ---
@@ -776,7 +776,7 @@ erDiagram
 
 | 方法/路径 | 说明 |
 | --- | --- |
-| `GET /api/ai/config` | 探测是否启用、可用模型、12 个场景、流参数、限额；不返回密钥 |
+| `GET /api/ai/config` | 探测是否启用、可用模型、15 个场景、流参数、限额；不返回密钥 |
 | `POST /api/ai/chat/stream` | SSE；请求体 `{conversationId?, scene, message, pageId?, context}`。页面场景要求 `context.pageSchema`，10 个结构化场景不要求 |
 | `POST /api/ai/conversations/list` | 当前用户会话分页 `{page,pageSize,scene?,pageId?}` → `PageResult<ConversationVO>` |
 | `GET /api/ai/conversations/detail?id=` | 会话 + 最近 200 条消息（`hasMore`） |
@@ -925,10 +925,10 @@ free-server/                    # 后端仓库（建议独立）
 ├── free-page/                  # 页面域服务
 │   ├── free-page-api/          # 可选
 │   └── src/main/java/com/free/page/
-├── free-ai/                    # AI 服务（12 个场景，SSE，Mongo 会话）
+├── free-ai/                    # AI 服务（15 个场景，SSE，Mongo 会话 + Plan 草稿）
 │   └── src/main/java/com/free/ai/
 │       ├── controller/         # /api/ai/config、/chat/stream、/conversations/*
-│       ├── client/             # OpenAI 兼容 WebClient（不引 Spring AI）
+│       ├── client/             # 标准对话接口 WebClient（不引 Spring AI）
 │       ├── scene/              # 页面场景 + 结构化场景注册（12 个）
 │       ├── prompt/             # prompt 加载 + 历史窗口
 │       ├── service/            # SSE 生命周期、配额、会话、结果解析
@@ -1008,7 +1008,7 @@ docker compose up -d --build
 - **可观测**：日志走 filebeat → ELK/Loki（JSON 格式）；可选接入 Spring Boot Actuator + Micrometer → Prometheus + Grafana。
 - **扩缩容**：free-page（编辑器/渲染器核心）无状态，可多副本；free-system 同理。有状态组件仅 DB/缓存。后续规模增长再演进到 K8s。free-ai 也可多副本，但配额/流锁在 Redis，跨副本有效；其上游模型网关需自行承担并发与配额。
 - **SSE 链路**：free-ai 的 `/api/ai/chat/stream` 是长连接（默认 180s，最长 300s）。前置 Nginx / SLB 必须关闭响应缓冲并放大读超时（`proxy_buffering off`、`proxy_read_timeout 300s`、`X-Accel-Buffering: no`），否则前端会收到一次性整包而不是逐 token。网关侧只有 `/api/ai/**` 路由把 `response-timeout` 放宽到 240s，业务服务请求超时 60s；不要把全局超时改短。
-- **密钥与数据合规**：`DEEPSEEK_API_KEY` 只通过环境变量/Nacos 注入，不写入镜像、仓库与日志；页面内容会发送到内网 LLM 网关，需确认数据合规要求（详见 `docs/AI大模型服务设计文档.md`）。
+- **密钥与数据合规**：`AI_API_KEY` 只通过环境变量/Nacos 注入，不写入镜像、仓库与日志；页面内容会发送到内网 LLM 网关，需确认数据合规要求（详见 `docs/AI大模型服务设计文档.md`）。
 
 ---
 

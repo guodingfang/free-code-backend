@@ -1,9 +1,9 @@
 # 需求文档 → 页面 → 指标 → 数据源：AI 动态搭建的差距分析与落地路线
 
-> 状态：**架构与选型分析 · 组件层主体已落地；知识层 P0 服务端主体已完成（M0–M4），M5 收尾（文档 / OpenAPI / 联调）进行中**
+> 状态：**架构与选型分析 · 组件层已落地；知识层 P0 已完成；P1（向量检索 + 先规划后生成）已落地，剩余评测基线与 OpenAPI 重导**
 > 涉及服务：新增 `free-knowledge`（8084），增量改动 `free-page` / `free-ai`
 > 已确认前提：文档先以 **Markdown / 纯文本** 进入；AI 交互采用 **先规划、确认后再生成 PageSchema**；执行顺序：P0 知识底座 → P1 向量与规划 → P2 治理。
-> 最后更新：2026-11-04（知识域 M2–M4 落地更新，见 §0.3）
+> 最后更新：2026-11-06（P1 落地状态更新；实现细节见 `P1知识向量与先规划后生成-设计方案.md`）
 
 ## Context
 
@@ -76,7 +76,7 @@
 
 - **free-page 资源域**：页面、版本、环境指针（`pg_page_env`）、模块、组件资产、组件配置、数据源、字典、变量、样式集；`GET /api/pages/published?env=` 聚合读取（`PagePublicServiceImpl`、`PageServiceImpl#getPublishedSchema`）。
 - **模块级资源关联**：`pg_module_dict` / `pg_module_variable` / `pg_module_data_source`，是「页面 → 资源」的第一层桥梁。
-- **free-ai 基础设施**：SSE、心跳、DeltaPacer、配额/流锁、Mongo 会话、12 个场景、prompt 装配、`ResultParser`、`SceneRegistry` 可插拔场景。
+- **free-ai 基础设施**：SSE、心跳、DeltaPacer、配额/流锁、Mongo 会话与 Plan 草稿、15 个场景、prompt 装配、`ResultParser`、`SceneRegistry` 可插拔场景。
 - **MCP 设计稿**：`docs/MCP工具调用设计文档.md`，已设计好工具轮、SSE `tool` 事件、失败降级，可作为 P2 参考。
 - **组件资产与描述符（已就绪）**：`pg_component` 统一注册元数据（`type` 类别 + `groupName` / `icon` / `sort` / `childTypes`，分页列表 `POST /api/components/list`）；54 个 system 组件的整份描述符存于 Mongo `component_schemas`，经 `GET /api/components/detail?id=` 懒加载；`POST /api/components/import` 支持按 `code` 批量 upsert。
 
@@ -316,7 +316,7 @@ chunk 级过滤：`document_id`、`doc_version`、`module_id`、`page_ids`、`me
 
 ### 4.4 Embedding 前置探测
 
-当前上游是 OpenAI 兼容网关，但只配置了 `/chat/completions`。已做无凭据探测：`POST /v1/embeddings` 与 `GET /v1/models` 都返回 **401（不是 404）**，说明网关可达且路由很可能存在，但**具体 embedding 模型与可用性仍需带 key 实测**。
+当前上游是标准对话接口网关，但只配置了 `/chat/completions`。已做无凭据探测：`POST /v1/embeddings` 与 `GET /v1/models` 都返回 **401（不是 404）**，说明网关可达且路由很可能存在，但**具体 embedding 模型与可用性仍需带 key 实测**。
 
 ```bash
 curl -s -H "Authorization: Bearer $KEY" http://192.168.9.188:13000/v1/models
@@ -326,7 +326,7 @@ curl -s -X POST http://192.168.9.188:13000/v1/embeddings \
 ```
 
 - 可用：优先 `BAAI/bge-m3`（1024 维，稠密+稀疏）或网关提供的 embedding 模型；
-- 不可用：内网自托管 `text-embeddings-inference`（TEI）/ Xinference，暴露 OpenAI 兼容 `/v1/embeddings`；
+- 不可用：内网自托管 `text-embeddings-inference`（TEI）/ Xinference，暴露标准 `/v1/embeddings`；
 - **不要用 chat 模型伪造向量**；不要把 LLM 的 WebClient 复用给 embedding 服务（会带出 LLM 密钥）；
 - 敏感文档若走外部渠道，改用自托管 embedding/model。
 
@@ -444,8 +444,8 @@ curl -s -X POST http://192.168.9.188:13000/v1/embeddings \
 
 ### 5.3 为什么 v1 不做 MCP ReAct
 
-1. 上游能力未验证：`ChatMessage` 只有 role/content，`DeepSeekChunkParser` 丢弃 `delta.tool_calls`，请求体没有 `tools`；要先改 5 个类并探测网关。
-2. 现有 12 个场景全部 `response_format=json_object`，工具轮与最终 JSON 轮要分开处理。
+1. 上游能力未验证：`ChatMessage` 只有 role/content，`ChatChunkParser` 丢弃 `delta.tool_calls`，请求体没有 `tools`；要先改 5 个类并探测网关。
+2. 现有 15 个场景全部 `response_format=json_object`，工具轮与最终 JSON 轮要分开处理。
 3. 检索需求是封闭集合：需求、页面、指标、数据源、组件目录可由服务端一次性取好，不需要模型决定调用顺序。
 4. 180s 预算与单用户单流下，2 轮工具调用会显著拉长时延；确定性 pipeline 可单测、可回放。
 5. MCP 设计文档保留，P2 用于开放式探索（查任意数据源字段、跨模块找相似页面）。

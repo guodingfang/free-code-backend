@@ -1,0 +1,94 @@
+{
+  "generatedAt": "2026-11-06T06:24:01.280Z",
+  "base": "http://localhost:8083",
+  "model": "deepseek-flash",
+  "summary": {
+    "samples": 1,
+    "planSuccess": 1,
+    "generateSuccess": 1,
+    "validationPassRate": 0,
+    "resourcePassRate": 1,
+    "avgRepairRounds": 1,
+    "truncatedCount": 0,
+    "avgTotalTokens": 27583,
+    "p50TotalMs": 95233,
+    "p95TotalMs": 95233,
+    "avgPlanMs": 31145
+  },
+  "rows": [
+    {
+      "id": "G01",
+      "name": "交易分析总览",
+      "category": "new",
+      "plan": {
+        "code": 0,
+        "planId": "6aed72419528b404455d3d79",
+        "latencyMs": 31145,
+        "warnings": [],
+        "mode": "hybrid",
+        "vectorUsed": true,
+        "fallback": false,
+        "citations": 6,
+        "hasPlan": true
+      },
+      "generate": {
+        "ok": true,
+        "validated": false,
+        "validationErrors": 43,
+        "validationErrorCodes": [
+          "ELEMENT_ID"
+        ],
+        "missingResource": false,
+        "warnings": [
+          "变量 dateRange 不在可用资源清单中，已从 variables 移除；日期范围控件仍保留 props.fieldName=\"dateRange\"，需确认后续绑定的数据来源。",
+          "校验报告中的 UNKNOWN_PROP / PROP_TYPE（如 labelWidth、level 类型）属于警告，未做改动，保留原值待确认。",
+          "数据源编码2115703141746597890未经确认是否为交易分析数据源，接口仅作占位绑定，需核对后替换。",
+          "resources未提供变量编码，已新建页面变量 dateRange；日期范围默认值与快捷选项（本月/近30天/本年）待确认。",
+          "加权均价是否按成交电量加权、偏差电量是否带正负方向未明确，当前按成交电量加权与绝对值展示处理。",
+          "交易明细表列与排序规则未最终确认（成交日期、成交电量排序为待确认项），需按实际数据源字段调整。",
+          "字典 trade_cycle仅登记编码，具体枚举项为空，需在字典管理中补全。",
+          "已自动修复 1 轮，请复核修改内容"
+        ],
+        "catalogCoverage": "high",
+        "repairRounds": 1,
+        "truncated": false,
+        "totalMs": 64088,
+        "firstByteMs": 22,
+        "durationMs": 64067,
+        "totalTokens": 27583,
+        "model": "deepseek-flash",
+        "elementTypes": [
+          "dataSource",
+          "PageContainer",
+          "SearchForm",
+          "DatePickerRange",
+          "Button",
+          "primary",
+          "default",
+          "Row",
+          "Col",
+          "DataCard",
+          "Div",
+          "Title",
+          "LineChart",
+          "Empty",
+          "TablePro",
+          "Pagination"
+        ],
+        "expectedComponents": [
+          "MetricCard",
+          "LineChart",
+          "DataTable",
+          "DateRangePicker",
+          "Container"
+        ],
+        "missingExpectedComponents": [
+          "MetricCard",
+          "DataTable",
+          "DateRangePicker",
+          "Container"
+        ]
+      }
+    }
+  ]
+}

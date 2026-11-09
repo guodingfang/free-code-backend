@@ -51,12 +51,12 @@
 
 | 环节 | 现状 | 差距 |
 | --- | --- | --- |
-| 请求体 | `DeepSeekChatProvider.stream()` 手工拼 `LinkedHashMap`，只放 `model/messages/stream/stream_options/temperature/max_tokens/response_format` | 没有 `tools` / `tool_choice` |
+| 请求体 | `HttpChatProvider.stream()` 手工拼 `LinkedHashMap`，只放 `model/messages/stream/stream_options/temperature/max_tokens/response_format` | 没有 `tools` / `tool_choice` |
 | 消息模型 | `ChatMessage` 只有 `role` + `content` | 没有 assistant `tool_calls`、没有 `tool` 角色、没有 `tool_call_id` |
-| 流式解析 | `DeepSeekChunkParser` 只读 `content` / `reasoning_content` / `finish_reason` / `usage`；`delta.tool_calls` 被丢弃 | 纯工具调用 chunk 会命中空值守卫（`DeepSeekChunkParser.java:60`）被丢弃 |
+| 流式解析 | `ChatChunkParser` 只读 `content` / `reasoning_content` / `finish_reason` / `usage`；`delta.tool_calls` 被丢弃 | 纯工具调用 chunk 会命中空值守卫（`ChatChunkParser.java:60`）被丢弃 |
 | 流编排 | `AiChatService` 单轮订阅，一个 `StreamState`、一个 `usage` 槽位 | 无多轮、无工具执行、usage 后到覆盖先到 |
 | 输出合同 | 所有场景 `json-mode: true`，强制 `response_format=json_object`，要求纯 JSON | 工具调用轮的正文可能污染 JSON |
-| HTTP 客户端 | 只有一个 `aiWebClient`，默认头带 `Authorization: Bearer <DEEPSEEK_API_KEY>` | **不能复用它调 MCP**，否则把 LLM 密钥发给 MCP 服务 |
+| HTTP 客户端 | 只有一个 `aiWebClient`，默认头带 `Authorization: Bearer <AI_API_KEY>` | **不能复用它调 MCP**，否则把 LLM 密钥发给 MCP 服务 |
 | 依赖 | 无 MCP SDK、无 JSON-RPC 库、无 loadbalancer | 需要自己实现最小 MCP 客户端 |
 
 ---
@@ -114,7 +114,7 @@ Python 在 MCP 生态里更常见，是因为**写 MCP server** 时 `FastMCP` �
 
 **（2）free-ai 已经是完整服务，不是薄壳。** 重写要重新实现：Nacos 注册（网关 `lb://free-ai`）、
 Nacos 配置、`SseEmitter` 流式 + 心跳 + `DeltaPacer`、Redis Lua 配额与流锁、Mongo 会话模型与索引、
-12 个场景与 prompt 装配、SSE 事件协议、25 个单测。前端契约一个字都不能变，回归成本远大于收益。
+15 个场景与 prompt 装配、SSE 事件协议、48 个单测。前端契约一个字都不能变，回归成本远大于收益。
 
 **（3）Python 边车只在特定条件下才划算。** 如果将来出现只能以 stdio 子进程运行的 MCP server
 （`npx` / `uvx` / 本地二进制），可以在 free-ai 前面加一个 Python 桥接服务，由它托管子进程并
@@ -185,7 +185,7 @@ Accept: application/json, text/event-stream
 新增 `mcpWebClient` Bean：
 
 - 无 baseUrl、**无 Authorization 默认头**、独立超时；
-- 与 `aiWebClient` 并存时，`DeepSeekChatProvider` 的注入要显式加 `@Qualifier("aiWebClient")`，
+- 与 `aiWebClient` 并存时，`HttpChatProvider` 的注入要显式加 `@Qualifier("aiWebClient")`，
   否则按类型注入会歧义。
 
 ---
@@ -194,7 +194,7 @@ Accept: application/json, text/event-stream
 
 ### 5.1 名字空间化
 
-OpenAI 的函数名约束是 `^[a-zA-Z0-9_-]{1,64}$`，而 MCP 工具名可能包含 `.`、`/`、中文。
+函数名约束是 `^[a-zA-Z0-9_-]{1,64}$`，而 MCP 工具名可能包含 `.`、`/`、中文。
 暴露规则：
 
 ```
@@ -225,7 +225,7 @@ exposedName = sanitize("<serverAlias>__<toolName>")
 
 ### 6.1 请求体
 
-`ChatRequest` 增加 `tools`、`toolChoice`；`DeepSeekChatProvider` 在工具轮：
+`ChatRequest` 增加 `tools`、`toolChoice`；`HttpChatProvider` 在工具轮：
 
 ```json
 {
@@ -245,7 +245,7 @@ exposedName = sanitize("<serverAlias>__<toolName>")
 
 ### 6.2 流式解析
 
-`ChatChunk` 增加 `toolCalls`，`DeepSeekChunkParser` 解析：
+`ChatChunk` 增加 `toolCalls`，`ChatChunkParser` 解析：
 
 ```json
 {"choices":[{"delta":{"tool_calls":[
@@ -255,7 +255,7 @@ exposedName = sanitize("<serverAlias>__<toolName>")
 ```
 
 - `arguments` 是**分片字符串**，需要按 `index` 追加拼接，不能每片单独解析；
-- 必须把 `toolCalls` 加入 `DeepSeekChunkParser` 的空值守卫，否则纯工具调用 chunk 会被丢弃；
+- 必须把 `toolCalls` 加入 `ChatChunkParser` 的空值守卫，否则纯工具调用 chunk 会被丢弃；
 - 工具轮结束时 `finish_reason == "tool_calls"`。
 
 ### 6.3 多轮循环
@@ -470,7 +470,7 @@ ai:
 | 测试 | 覆盖 |
 | --- | --- |
 | `ToolCallAccumulatorTest` | 多工具并行分片合并、空 arguments、乱序 index |
-| `DeepSeekChunkParserTest`（补充） | 纯 `tool_calls` chunk、usage-only + tool_calls、`[DONE]` |
+| `ChatChunkParserTest`（补充） | 纯 `tool_calls` chunk、usage-only + tool_calls、`[DONE]` |
 | `McpToolRegistryTest` | 名字空间化/冲突、allow/deny 过滤、场景过滤、TTL 缓存 |
 | `HttpMcpClientTest` | 用 JDK `com.sun.net.httpserver.HttpServer` 起桩，覆盖 initialize → session 回传 → tools/list 分页 → tools/call → SSE 响应 → session 失效重连 |
 
@@ -524,7 +524,7 @@ mvn -pl free-ai -am test -Dtest=McpToolRegistryTest -Dsurefire.failIfNoSpecified
 ```bash
 # 非流式
 curl -s http://192.168.9.188:13000/v1/chat/completions \
-  -H "Authorization: Bearer $DEEPSEEK_API_KEY" -H "Content-Type: application/json" \
+  -H "Authorization: Bearer $AI_API_KEY" -H "Content-Type: application/json" \
   -d '{"model":"deepseek-flash","stream":false,"max_tokens":256,
        "messages":[{"role":"user","content":"调用 list_components 工具，然后只回复 ok"}],
        "tools":[{"type":"function","function":{"name":"list_components",

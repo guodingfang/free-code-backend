@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """
-把 free-system / free-page / free-ai 三个服务的 OpenAPI 规格合并成一份前端可用的文档。
+把 free-system / free-page / free-ai / free-knowledge 服务的 OpenAPI 规格合并成一份前端可用的文档。
 
 为什么需要合并：各服务各自暴露 /v3/api-docs，且网关没有为文档端点配置路由，
 前端拿到多份分离的规格后还要自行拼 base URL，体验很差。
@@ -12,7 +12,7 @@
     若出现同名不同义，脚本会直接失败，要求人工裁决，不会静默覆盖
 
 用法：
-  python merge-openapi.py <free-system.json> <free-page.json> <free-ai.json> <输出路径>
+  python merge-openapi.py <free-system.json> <free-page.json> <free-ai.json> <free-knowledge.json> <输出路径>
 """
 import json
 import sys
@@ -29,7 +29,9 @@ PUBLIC_PREFIX = ("/api/demo",)
 
 # /health 是容器健康检查探针：不在网关白名单里，且 RouteConfig 没有为它配路由，
 # 即前端经网关根本访问不到。放进面向前端的文档只会造成困惑，故剔除。
+# /internal/** 由 X-Internal-Token 保护、不经网关，同样不属于前端契约。
 DROP_PATHS = {"/health"}
+DROP_PREFIXES = ("/internal/",)
 
 
 def is_public(path: str) -> bool:
@@ -87,7 +89,7 @@ def merge(specs: list[dict]) -> dict:
 
         # ---- paths 合并 ----
         for path, item in spec.get("paths", {}).items():
-            if path in DROP_PATHS:
+            if path in DROP_PATHS or path.startswith(DROP_PREFIXES):
                 continue
             if path in merged["paths"]:
                 raise SystemExit(
@@ -113,6 +115,19 @@ def merge(specs: list[dict]) -> dict:
                         f"合并会产生歧义，需先人工裁决。"
                     )
                 bucket[name] = definition
+
+    # 只保留仍被路径引用的分组（剔除 /internal、/health 后可能留下空分组）
+    used_tags = {
+        tag
+        for item in merged["paths"].values()
+        for op in item.values()
+        if isinstance(op, dict) and "responses" in op
+        for tag in op.get("tags", [])
+    }
+    merged["tags"] = [tag for tag in merged["tags"] if tag["name"] in used_tags]
+    declared = {tag["name"] for tag in merged["tags"]}
+    for tag in sorted(used_tags - declared):
+        merged["tags"].append({"name": tag})
 
     return merged
 

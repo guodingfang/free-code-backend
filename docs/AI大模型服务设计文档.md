@@ -1,6 +1,6 @@
 # AI 大模型服务设计文档（free-ai）
 
-> 适用范围：`free-ai` 微服务 v1（编辑器内页面生成/修改 + 10 个结构化场景）。
+> 适用范围：`free-ai` 微服务 v1（编辑器内页面生成/修改 + 先规划后生成 + 10 个结构化场景）。
 > 代码与本文冲突时以代码为准；改动方向以本文为参考。
 
 ## 1. 背景与范围
@@ -33,7 +33,7 @@
 | 新建独立微服务 `free-ai`（8083） | 长连接、上游密钥、配额与页面域隔离；故障不扩散 |
 | 前端随请求上传当前 PageSchema | 能识别画布上未保存的修改；free-ai 不需要回调 free-page |
 | 返回完整 PageSchema | 前端已有 schema 合并/替换逻辑；patch 协议待前端定义 |
-| 不引入 Spring AI / OpenAI SDK | 直接 WebClient 调 OpenAI 兼容接口，换供应商成本低 |
+| 不引入 Spring AI / 官方 SDK | 直接 WebClient 调用标准对话接口，换供应商成本低 |
 | 会话存 MongoDB（库 `free_ai`） | 消息是半结构化长文本，不需要 MySQL 事务；不新增表 |
 | 配额/流锁存 Redis | 多副本下天然共享；单机 `Semaphore` 只兜全局并发 |
 
@@ -49,7 +49,7 @@ free-gateway:8080
    ▼
 free-ai:8083（Servlet MVC + SseEmitter）
    │  UserContextInterceptor → UserContext(ThreadLocal)
-   ├── WebClient ──► 内网 OpenAI 兼容网关 http://192.168.9.188:13000/v1
+   ├── WebClient ──► 内网标准对话接口网关 http://192.168.9.188:13000/v1
    │                   /chat/completions（stream=true）
    ├── MongoDB free_ai：ai_conversations / ai_messages
    └── Redis：日配额、单用户流锁
@@ -78,8 +78,8 @@ free-ai/src/main/java/com/free/ai
 │   └── AiConversationController.java
 ├── client/
 │   ├── ChatProvider.java           供应商抽象
-│   ├── DeepSeekChatProvider.java   OpenAI 兼容 WebClient 实现
-│   ├── DeepSeekChunkParser.java    SSE data → ChatChunk
+│   ├── HttpChatProvider.java  标准对话接口 WebClient 实现
+│   ├── ChatChunkParser.java    SSE data → ChatChunk
 │   └── UpstreamErrorMapper.java    上游错误 → 友好业务错误
 ├── scene/
 │   ├── AiSceneHandler.java         场景接口（code/options/prompt/parse/requiresPageSchema）
@@ -130,6 +130,10 @@ Prompt 资源在 `free-ai/src/main/resources/prompts/`：
 | --- | --- |
 | `GET /api/ai/config` | 能力探测，不返回密钥 |
 | `POST /api/ai/chat/stream` | SSE：页面场景 + 结构化场景 |
+| `POST /api/ai/page/plan` | 同步生成 Page Plan（知识检索 + 组件目录 + 资源清单）；带 `planId` 时是「补充信息后重新规划」 |
+| `POST /api/ai/page/plan/confirm` | `{planId, plan}`，保存用户确认后的 Plan |
+| `POST /api/ai/page/plan/reject` | `{planId}`，驳回 |
+| `POST /api/ai/page/generate` | SSE：按已确认 Plan 生成 PageSchema（scene `page_generate_from_plan`） |
 | `POST /api/ai/conversations/list` | 当前用户会话分页 |
 | `GET /api/ai/conversations/detail?id=` | 会话 + 最近 200 条消息 |
 | `POST /api/ai/conversations/rename` | `{id,title}`，标题 ≤100 字 |
@@ -145,12 +149,15 @@ Prompt 资源在 `free-ai/src/main/resources/prompts/`：
   "data": {
     "enabled": true,
     "reason": null,
-    "provider": "new-api",
+    "provider": "chat-completions",
     "defaultModel": "deepseek-flash",
     "models": ["deepseek-flash", "deepseek-v4-pro", "deepseek-v4-flash"],
     "scenes": [
       {"code": "page_generate", "name": "页面生成", "model": "deepseek-flash", "jsonMode": true},
       {"code": "page_modify", "name": "页面修改", "model": "deepseek-flash", "jsonMode": true},
+      {"code": "page_plan", "name": "页面规划", "model": "deepseek-flash", "jsonMode": true},
+      {"code": "page_generate_from_plan", "name": "按规划生成页面", "model": "deepseek-flash", "jsonMode": true},
+      {"code": "page_repair", "name": "生成结果修复", "model": "deepseek-flash", "jsonMode": true},
       {"code": "api_generate", "name": "接口/数据源生成", "model": "deepseek-flash", "jsonMode": true},
       {"code": "structure_generate", "name": "组件结构生成", "model": "deepseek-flash", "jsonMode": true},
       {"code": "mock_generate", "name": "Mock 数据生成", "model": "deepseek-flash", "jsonMode": true},
@@ -292,7 +299,14 @@ meta → (reasoning | delta)* → ping* → done
     "explanation": "新增了 4 个指标卡和 1 个折线图",
     "warnings": [],
     "parseOk": true,
-    "validated": false,
+    "validated": true,
+    "validation": {
+      "validated": true,
+      "errors": [],
+      "warnings": [],
+      "catalogCoverage": "high"
+    },
+    "repairRounds": 0,
     "schemaBytes": 12345,
     "schemaHash": "0123456789abcdef"
   },
@@ -308,8 +322,13 @@ meta → (reasoning | delta)* → ping* → done
 
 - `result.type=full`：解析出 JSON。页面场景 `schema` 是 PageSchema；结构化场景 `schema`
   是场景结果（`mock_generate` 可能是数组）。`type=raw`：解析失败，`result.content` 带原文，`parseOk=false`。
-- `validated=false` 恒成立：**后端不校验业务结构/组件类型/id 归属，前端应用前必须校验**。
-- `warnings` 可能包含：超字节上限、`finish_reason=length`、模型返回非 full、二次编码 JSON、会话保存失败等。
+- `validated` / `validation`：页面场景（`page_generate` / `page_modify` / `page_generate_from_plan`）
+  由 `PageSchemaValidator` 做结构与引用校验，`validated=true` 只表示「结构 + 引用」通过，
+  不担保渲染或业务语义；结构化场景 `validated=false`。`validation` 含
+  `{validated, errors[], warnings[], catalogCoverage}`，错误码见前端对接文档 §7.6。
+  出现 errors 时后端最多自动修复 1 轮（`page_repair` 场景，受 180s 总预算限制），轮数在 `repairRounds`。
+- `warnings` 可能包含：超字节上限、`finish_reason=length`、模型返回非 full、二次编码 JSON、会话保存失败、
+  知识检索/组件目录/资源清单不可用、丢弃了无法确认的引用等。
 - `usage.estimated=true` 表示上游未返回 usage，按字符数估算（约 2 字符/token）。
 - `truncated` **在 `finish_reason=length` 或解析结果超过 `max-schema-bytes` 时为 true**；总超时不走 `done`，而是发 `error`。
 - `truncatedMessage`：截断原因的中文提示（可直接展示给用户），未截断时为 `null`；同一句也会写进
@@ -395,12 +414,15 @@ public interface AiSceneHandler {
 
 - `SceneRegistry` 启动时校验：code 唯一、`ai.scenes.<code>` 存在、prompt 文件存在、model 在 `ai.models.allowed`。
 - 新增场景 = 新 `AiSceneHandler` bean + prompt + 配置，Controller 不变。
-- 已注册 12 个场景：
+- 已注册 15 个场景：
 
 | code | 实现 | prompt | 结果（`done.result.schema`） |
 | --- | --- | --- | --- |
 | `page_generate` | `PageGenerateScene` | `page-generate/system.md` | PageSchema 对象 |
 | `page_modify` | `PageModifyScene` | `page-modify/system.md` | PageSchema 对象 |
+| `page_plan` | `PagePlanScene` | `page-plan/system.md` | Plan 对象（`{summary,sections,risks,openQuestions,citations,confidence}`） |
+| `page_generate_from_plan` | `PageGenerateFromPlanScene` | `page-generate-from-plan/system.md` | PageSchema 对象 |
+| `page_repair` | `PageRepairScene` | `page-repair/system.md` | PageSchema 对象（仅后端校验失败时调用） |
 | `api_generate` | `StructuredScene` | `scenes/api-generate/system.md` | 页面接口 `{api, explanation}`；管理端数据源为单个对象 |
 | `structure_generate` | `StructuredScene` | `scenes/structure-generate/system.md` | `{columns}` 或 `{grids}` |
 | `mock_generate` | `StructuredScene` | `scenes/mock-generate/system.md` | 对象或数组 |
@@ -508,7 +530,27 @@ errorCode, errorMessage, createdAt, completedAt
   - `ai_conversations {userId:1, deleted:1, lastMessageAt:-1}`
   - `ai_conversations {userId:1, pageId:1, lastMessageAt:-1}`
   - `ai_messages {conversationId:1, createdAt:1}`
-- 不做 TTL，避免误删历史。
+  - `ai_page_drafts {userId:1, createdAt:-1}` + TTL `{expiresAt:1}`
+- 不做 TTL（`ai_page_drafts` 除外：Plan 草稿保留 7 天，按 `expiresAt` 自动清理）。
+
+`ai_page_drafts`（P1 先规划后生成）：
+
+```text
+_id, userId(string), conversationId, pageId, message,
+planJson(string；Plan 完整 JSON 文本),
+parentPlanId(string；上一版草稿，首次为 null),
+round(int；首次为 1),
+answersJson(string；[{"question","answer"}]),
+feedback(string), basePlanJson(string；本次基线 Plan),
+status(draft/confirmed/rejected/superseded),
+createdAt, updatedAt, expiresAt
+```
+
+- 只保存 Plan 与归属，不保存用户输入 PageSchema；按 `userId` 隔离，`planId` 不存在/非本人统一 1100。
+- `planJson` 存文本而非 JsonNode，避免 Mongo 映射差异。
+- 只有 `draft` 可以再规划/确认/驳回；再规划成功后旧草稿由条件更新置为 `superseded`，并落新草稿；
+  `confirmed` 草稿是 `page/generate` 传 `planId` 的前提。
+- 确认/驳回/替代都用 Mongo 条件更新（`_id + userId + status=draft`），并发下只有一次生效。
 
 ### 5.2 Redis
 
@@ -516,7 +558,7 @@ errorCode, errorMessage, createdAt, completedAt
 | --- | --- | --- |
 | `ai:quota:req:{userId}:{yyyyMMdd}` | 当日请求数 | 次日 02:00 |
 | `ai:quota:tok:{userId}:{yyyyMMdd}` | 当日 token 数（含 reasoning） | 次日 02:00 |
-| `ai:lock:stream:{userId}` | 单用户单流锁（随机 token） | 300s |
+| `ai:lock:stream:{userId}` | 单用户单流锁（随机 token） | 120s（心跳续期） |
 
 `acquire` 用一段 Lua 原子完成：查锁 → 查请求/token 配额 → `SET NX PX` 锁 → `INCR` 请求数；
 返回 `-2` 锁占用、`-1` 配额超限、`1` 成功。`release` 用 compare-and-delete，避免锁过期后误删新锁。
@@ -549,20 +591,23 @@ spring:
 ai:
   enabled: ${AI_ENABLED:true}
   provider:
-    name: new-api
+    # 展示名，不参与协议选择；协议固定为标准 `/chat/completions` 对话接口
+    name: ${AI_PROVIDER_NAME:chat-completions}
     base-url: ${AI_BASE_URL:http://192.168.9.188:13000/v1}
-    chat-path: /chat/completions
-    api-key: ${DEEPSEEK_API_KEY:}
+    chat-path: ${AI_CHAT_PATH:/chat/completions}
+    # 旧变量名 DEEPSEEK_API_KEY 仅作为回退兼容
+    api-key: ${AI_API_KEY:${DEEPSEEK_API_KEY:}}
     connect-timeout: 5s
     response-timeout: 60s
     stream-timeout: 180s
     idle-timeout: 60s
     max-in-memory-size: 1048576
-    allow-insecure-base-url: true
-    host-allowlist: [192.168.9.188]
+    allow-insecure-base-url: ${AI_ALLOW_INSECURE_BASE_URL:true}
+    # 为空表示信任当前 base-url；非空时严格匹配
+    host-allowlist: "${AI_HOST_ALLOWLIST:}"
   models:
-    default-model: deepseek-flash
-    allowed: [deepseek-flash, deepseek-v4-pro, deepseek-v4-flash]
+    default-model: "${AI_DEFAULT_MODEL:}"
+    allowed: "${AI_MODELS:deepseek-flash,deepseek-v4-pro,deepseek-v4-flash}"
   # delta 匀速输出：约 chunk-chars/interval 字符每秒；超出预算后自动全量下发
   stream:
     throttle-enabled: true
@@ -628,7 +673,8 @@ ai:
     max-history-chars: 12000
     daily-requests: 200
     daily-tokens: 2000000
-    stream-lock-ttl: 300s
+    # 心跳（heartbeat-seconds）会周期性续期，TTL 只需覆盖两次心跳之间
+    stream-lock-ttl: 120s
     max-concurrent-streams: 50
     fail-open: true
     heartbeat-seconds: 15
@@ -649,24 +695,31 @@ ai:
 
 | 变量 | 必填 | 说明 |
 | --- | --- | --- |
-| `DEEPSEEK_API_KEY` | 是（否则 AI 不可用） | 上游密钥；只放环境变量/Nacos，**不要写入仓库或日志** |
+| `AI_API_KEY` | 是（否则 AI 不可用） | 上游密钥；只放环境变量/Nacos，**不要写入仓库或日志**。旧名 `DEEPSEEK_API_KEY` 可回退 |
 | `AI_BASE_URL` | 否 | 默认 `http://192.168.9.188:13000/v1`，已含 `/v1` |
+| `AI_PROVIDER_NAME` | 否 | 仅用于 `/api/ai/config` 展示，默认 `chat-completions` |
+| `AI_CHAT_PATH` | 否 | 默认 `/chat/completions` |
+| `AI_DEFAULT_MODEL` | 否 | 默认模型；为空时取 `AI_MODELS` 的第一个 |
+| `AI_MODELS` | 否 | 逗号分隔的模型白名单；为空表示不限制 |
+| `AI_HOST_ALLOWLIST` | 否 | 逗号分隔的 host；为空表示信任当前 `AI_BASE_URL` |
+| `AI_ALLOW_INSECURE_BASE_URL` | 否 | 默认 `true`（内网 HTTP）；HTTPS 上游建议 `false` |
 | `AI_ENABLED` | 否 | 默认 `true`；`false` 时接口返回未启用 |
 | `MONGO_HOST` / `MONGO_PORT` / `REDIS_HOST` / `REDIS_PORT` | 否 | 默认本地 |
 | `NACOS_ADDR` / `NACOS_NAMESPACE` / `SERVER_PORT` | 否 | 与其它服务一致 |
 
 ### 6.3 密钥与上游
 
-- 上游是内网 OpenAI 兼容网关（New API），可用模型 `deepseek-flash`（默认）、`deepseek-v4-pro`、
-  `deepseek-v4-flash`。
+- 上游只要求 **标准对话接口协议**（`/chat/completions`），不绑定具体厂商。默认示例是内网网关
+  与 `deepseek-flash`；换成其它兼容服务时只改 `AI_BASE_URL`、`AI_API_KEY`、`AI_MODELS`
+  （需要指定默认项时再加 `AI_DEFAULT_MODEL`），无需改代码或重新打包。
 - **`max_tokens` 包含推理 token**：设置过小会得到空 content + `finish_reason=length`。
   页面场景把整份 PageSchema（`elements` + `elementsMap`，含样式与事件）回吐，输出量很大，
   默认 `page_generate` / `page_modify` 均设为 **131072**；结构化场景 8192/12288。
   仍可能在超长页面上截断，此时走 `done + truncated=true + truncatedMessage`，前端不得直接应用结果。
-- `base-url` 的 host 必须在 `host-allowlist` 中，防止配置被改成 SSRF 目标；
+- `host-allowlist` 为空时信任当前 `base-url`；非空时必须包含其 host，防止配置被改成 SSRF 目标。
   `allow-insecure-base-url=true` 仅因内网 HTTP，生产应改 HTTPS 并关闭。
 - 用户在需求沟通中提供过一个明文密钥，**上线前必须到网关控制台轮换**；仓库中只保留
-  `${DEEPSEEK_API_KEY:}` 占位。
+  `${AI_API_KEY:}` 占位。
 
 ## 7. SSE 生命周期与并发
 
@@ -762,7 +815,7 @@ Controller
 ### 9.2 Docker Compose
 
 - `free-ai`：`expose: 8080`（**不写 ports**）、`SERVER_PORT=8080`、Nacos/Mongo/Redis 变量、
-  `AI_BASE_URL`、`AI_ENABLED`、`DEEPSEEK_API_KEY=${DEEPSEEK_API_KEY:-}`；
+  `AI_BASE_URL`、`AI_ENABLED`、`AI_API_KEY=${AI_API_KEY:-}`；
   `depends_on` mongodb/redis/nacos healthy；healthcheck `/health`。
 - `free-gateway.depends_on` 包含 free-ai。
 - 容器必须能访问上游 `192.168.9.188:13000`；不通时用 `AI_BASE_URL` 指向可达代理。
@@ -859,7 +912,7 @@ function handleEvent(raw: string) {
 
 | 现象 | 排查 |
 | --- | --- |
-| `/api/ai/config` 返回 `enabled=false` | 检查 `AI_ENABLED`、`DEEPSEEK_API_KEY` 是否注入；Nacos 是否覆盖本地 |
+| `/api/ai/config` 返回 `enabled=false` | 检查 `AI_ENABLED`、`AI_API_KEY` 是否注入；Nacos 是否覆盖本地 |
 | free-ai 启动失败，日志报 `ai.scenes.*` / prompt 缺失 | Nacos 里的 `free-ai.yml` 是旧版；导入 `docs/nacos/free-ai.yml`，或临时 `--spring.cloud.nacos.config.enabled=false` |
 | 流接口返回 JSON `1200` | 读 `message`：未启用/无密钥/繁忙/配额/会话场景不一致 |
 | 401/403 | 上游密钥失效或无权限；轮换密钥 |
@@ -903,7 +956,7 @@ mvn clean package -DskipTests
 
 单元测试（21 个，不依赖容器）：
 
-- `DeepSeekChunkParserTest`（5）：reasoning/content、usage-only chunk、`[DONE]`、空 choices、畸形数据。
+- `ChatChunkParserTest`（5）：reasoning/content、usage-only chunk、`[DONE]`、空 choices、畸形数据。
 - `ResultParserTest`（11）：代码围栏、前后缀、双重编码、直接 PageSchema、非法 JSON → raw；
   结构化对象/数组、信封解包、业务 `schema` 字段不误解包。
 - `PromptAssemblerTest`（5）：上下文作为数据、历史过滤、长度上限、prompt 版本 hash；
@@ -975,6 +1028,6 @@ curl -N -X POST http://localhost:8080/api/ai/chat/stream \
 | 细粒度权限 | 无 | 加 `@RequirePerm("ai:chat")` |
 | 会话清理 | 软删、无 TTL | 需要时加归档/清理任务 |
 | 上游密钥 | 内网明文配置 | 轮换后放入 Nacos/环境变量；生产改 HTTPS |
-| 场景扩展 | 已注册 12 个场景（2 页面 + 10 结构化） | 新增场景 = `StructuredScene` Bean + prompt + `ai.scenes` 配置 |
+| 场景扩展 | 已注册 15 个场景（2 页面 + 3 规划链路 + 10 结构化） | 新增场景 = `StructuredScene` Bean + prompt + `ai.scenes` 配置 |
 | 场景候选 code | 前端清单每个场景有多个候选，目前只注册第一个 | 按需注册别名（同 prompt + 同结果契约） |
-| 结构化结果校验 | 后端只保证可解析 JSON，`validated=false` | 前端按场景回查 id / 路径 / 词表 |
+| 结构化结果校验 | 页面场景会做结构 + 引用校验（`done.result.validation`）；结构化场景后端只保证可解析 JSON | 前端按场景回查 id / 路径 / 词表 |

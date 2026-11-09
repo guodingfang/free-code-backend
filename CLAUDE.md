@@ -50,9 +50,9 @@ mvn -pl free-page -am clean package
 mvn -pl free-system spring-boot:run
 
 # free-ai 需要上游密钥（只在当前进程环境里设置，不要写进仓库/配置文件）
-DEEPSEEK_API_KEY=... mvn -pl free-ai spring-boot:run
+AI_API_KEY=... mvn -pl free-ai spring-boot:run
 
-# 测试（free-ai 有 21 个单元测试；其余模块 src/test 目前为空）
+# 测试（free-ai 48 个、free-knowledge 176 个、free-system 17 个、free-page 4 个，共 245 个；均为单元测试，不依赖外部服务）
 mvn test
 mvn -pl free-ai test                   # 只跑 AI 模块（含 -am 可连带编译 common）
 mvn test -Dtest=ClassName            # 单个测试类
@@ -65,16 +65,48 @@ mvn test -Dtest=ClassName#methodName # 单个测试方法
 # 只起基础设施，应用在 IDE 里跑（本地开发的标准姿势）
 docker compose up -d mysql mongodb redis nacos
 
+# P1 向量检索需要 Qdrant 时再单独起（仅 expose 6333，不发布宿主机端口）
+docker compose up -d qdrant
+# ⚠️ IDE 里跑的 free-knowledge 无法直连 compose 内的 qdrant（没有宿主机端口）：
+#    要么用 compose 起 free-knowledge，要么临时 `docker run -p 6333:6333 qdrant/qdrant`
+#    并把 QDRANT_URL 指向 http://localhost:6333；仅启动容器不够，还需 QDRANT_ENABLED=true。
+# ⚠️ Qdrant 1.12 中「设置但为空」的 API key 会开启鉴权且空 key 永远对不上，
+#    compose 因此用开发默认 key free-code-qdrant-dev（qdrant 与 free-knowledge 两侧一致），
+#    生产必须用 QDRANT_API_KEY 覆盖。
+
+# P1 方案A：本地 embedding（Ollama + bge-m3，仅 expose 11434）
+docker compose up -d ollama
+# 首次需进容器拉取模型（约 1.2GB），拉完后重启不会重复下载：
+docker exec free-ollama ollama pull bge-m3
+# ⚠️ IDE 里跑的 free-knowledge 需要 docker-compose.override.yml 把 11434 / 6333 映射到 127.0.0.1，
+#    并设置 KNOWLEDGE_EMBEDDING_ENABLED=true、KNOWLEDGE_EMBEDDING_BASE_URL=http://localhost:11434/v1、
+#    KNOWLEDGE_EMBEDDING_MODEL=bge-m3（Ollama 的模型 ID，不是 BAAI/bge-m3）、
+#    QDRANT_ENABLED=true、QDRANT_URL=http://localhost:6333、QDRANT_API_KEY=free-code-qdrant-dev；
+#    compose 内 free-knowledge 用默认的 http://ollama:11434/v1 与 http://qdrant:6333。
+# ⚠️ CPU 推理单批可能超过 knowledge.embedding.read-timeout（默认 15s），
+#    本地建议 KNOWLEDGE_EMBEDDING_BATCH_SIZE=4 KNOWLEDGE_EMBEDDING_READ_TIMEOUT=120s
+#    （或 --knowledge.embedding.batch-size=4 --knowledge.embedding.read-timeout=120s）。
+
 # 全量起（需先 mvn clean package -DskipTests）
 docker compose up -d --build
 ```
 
-基础设施端口：MySQL 3306、MongoDB 27017、Redis 6379、Nacos 8848（含 9848/9849 客户端口）。
+基础设施端口：MySQL 3306、MongoDB 27017、Redis 6379、Nacos 8848（含 9848/9849 客户端口）、
+Qdrant 6333（P1 派生索引，仅 compose 内部网络，不发布宿主机）、
+Ollama 11434（P1 本地 embedding，仅 compose 内部网络；IDE 联调由 override 映射到 127.0.0.1）。
 `sql/` 目录挂载到 MySQL 的 `docker-entrypoint-initdb.d`，`V1__init_system.sql` / `V1__init_page.sql`
 建两个库 `free_system` / `free_page` 并播种数据（幂等）；`V8__init_knowledge.sql` 建 `free_knowledge`
 （10 张表 + ngram FULLTEXT，无种子数据）。
 **注意**：初始化脚本只在 MySQL 数据卷为空的首次启动执行；已有卷的库需手工执行新增脚本
 （如 `docker exec -i free-mysql mysql -uroot -proot < sql/V8__init_knowledge.sql`）。
+`sql/V12__document_source.sql` 给 `rq_document` 增加来源追踪列
+（`source_ref` / `source_space` / `source_version`）与两个索引。
+⚠️ **初始化脚本按文件名字典序执行**：`V10` / `V11` / `V12` 都排在 `V1__*` **之前**
+（字符 `0`/`1`/`2` < `_`）。因此这三个脚本必须先判断目标表是否存在、不存在就整段跳过；
+同时它们的效果已直接写进 `V1__init_page.sql`（三个函数唯一索引）与 `V1__init_system.sql`
+（`sys_menu.type` 为 VARCHAR 枚举 + catalog 种子），全新数据卷不依赖 V10/V11 也能建出最终结构。
+V12 的全新数据卷效果由 `V8` 建表语句包含。已有数据卷仍按需手工执行 V10/V11/V12。
+该顺序已用空数据卷 MySQL 容器实测（V10→V11→V12→V1→…→V9 无报错，重复执行幂等）。
 
 **重要**：compose 里 free-system / free-page / free-knowledge / free-ai 只用 `expose` 而**不是** `ports` ——
 它们只能被网关经 compose 内部网络访问。这不是疏漏，见下方「安全边界」。
@@ -108,7 +140,8 @@ free-code (pom)
 │                   MySQL（元数据）+ MongoDB（Schema JSON）+ Redis。
 ├── free-knowledge 知识域（8084）：需求文档 / 切块检索 / 指标 / 关联 / 页面索引 / 组件能力。
 │                   MySQL（free_knowledge）+ MongoDB（free_knowledge）+ Redis。
-└── free-ai        AI 服务（8083）：12 个场景（页面生成/修改 + 10 个结构化）/ 会话历史。
+└── free-ai        AI 服务（8083）：15 个场景（页面生成/修改 + 先规划后生成 + 10 个结构化）/
+                   会话历史 / Plan 草稿 / 生成结果校验与自动修复。
                    MongoDB（free_ai）+ Redis（配额）。无 MySQL / MyBatis / SQL；SSE 返回 JSON 结果。
 ```
 
@@ -123,7 +156,11 @@ free-code (pom)
 - free-ai 通过 Nacos + LoadBalancer **只读**调用 free-knowledge 的
   `POST /api/knowledge/components/list`：前端未上传 `context.componentCatalog` 时补齐组件目录
   （500ms 连接 / 1500ms 读取、TTL + 失败负缓存、不可用静默降级，不影响生成）。
-  使用独立的 `RestTemplate`，**不得复用**带 LLM Authorization 的 WebClient；知识检索（P1）再扩展该客户端。
+  使用独立的 `RestTemplate`，**不得复用**带 LLM Authorization 的 WebClient。
+  Plan 阶段另经 `KnowledgeClient` 调用 free-knowledge `POST /internal/knowledge/retrieve`（带
+  `X-Internal-Token`，凭证是 `ai.knowledge.internal-token` / `KNOWLEDGE_INTERNAL_TOKEN`，与 free-knowledge
+  的 `knowledge.internal.token` 保持一致）；读超时独立为 `ai.knowledge.retrieve-timeout`（默认 2500ms），
+  不可用时本次规划不带引用。组件契约读取、free-page 资源清单校验各自使用独立 `RestTemplate`。
 其它跨服务调用仍走 OpenFeign（预留，目前无 Feign 代码）。
 `free-system` / `free-page` / `free-knowledge` 的启动类都带：
 
@@ -151,8 +188,13 @@ com.free.page
 ├── model/document/Mongo 文档（@Document）
 ├── model/dto/     请求 DTO（CreateDTO + UpdateDTO extends CreateDTO，后者只多 @NotNull id）
 ├── model/vo/      视图对象
+├── client/        跨服务只读调用，按上游分包（knowledge/、system/）
 └── config/        配置类（MybatisPlusConfig：分页插件 + 自动填充）
 ```
+
+`client` 包按**上游系统**分包，不要把远程调用平铺在 `client` 根目录：
+free-ai 用 `chat/`（模型协议与标准对话接口实现）、`knowledge/`、`page/`；
+free-knowledge 用 `page/`、`embedding/`、`qdrant/`；free-page 用 `knowledge/`、`system/`。
 
 ## 请求链路与鉴权（跨多个文件才看得懂，重点）
 
@@ -213,16 +255,41 @@ com.free.page
 ### AI（free-ai）要点
 
 - 接口：`GET /api/ai/config`、`POST /api/ai/chat/stream`（SSE）、
-  `POST /api/ai/conversations/list|rename|delete`、`GET /api/ai/conversations/detail?id=`。
-- 场景：12 个已注册 —— 页面场景 `page_generate` / `page_modify`（要求 `context.pageSchema`），
+  `POST /api/ai/conversations/list|rename|delete`、`GET /api/ai/conversations/detail?id=`；
+  先规划后生成：`POST /api/ai/page/plan`（同步）、`POST /api/ai/page/plan/confirm|plan/reject`、
+  `POST /api/ai/page/generate`（SSE）。
+- 场景：15 个已注册 —— 页面场景 `page_generate` / `page_modify`（要求 `context.pageSchema`），
+  先规划后生成链路另行注册 `page_plan`（结构化 Plan，不要求 pageSchema）、
+  `page_generate_from_plan`（按已确认 Plan 生成整页）、`page_repair`（校验失败后的自动修复，仅后端调用）；
   结构化场景 `api_generate` / `structure_generate` / `mock_generate` / `contract_generate` /
   `copy_generate` / `action_generate` / `variable_generate` / `dict_generate` / `page_diagnose` /
   `style_generate`（不要求 `pageSchema`，结果直接放在 `done.result.schema`，`mock_generate` 可能是数组）。
-  页面场景继承 `BasePageScene`，结构化场景用 `BaseStructuredScene` + `StructuredSceneConfig` 注册
-  （`StructuredScene` Bean + prompt + `ai.scenes.*`）；新增场景 Controller 不变。
+  页面场景继承 `BasePageScene`（`producesPageSchema=true`），结构化场景用 `BaseStructuredScene` +
+  `StructuredSceneConfig` 注册（`StructuredScene` Bean + prompt + `ai.scenes.*`）；新增场景 Controller 不变。
   `ChatContextDTO` 用 `@JsonAnySetter` 保留未知 context 字段，新增结构化场景通常不用改 DTO。
   `SceneRegistry` 启动时校验场景配置与 prompt 文件。前端清单里每个场景有多个候选 code，
   当前只注册第一个；其余候选可按别名注册。
+- 先规划后生成（P1）：`page/plan` 先做知识检索（`KnowledgeClient` → free-knowledge
+  `/internal/knowledge/retrieve`，需 `ai.knowledge.internal-token`）并注入组件目录与资源清单，
+  同步调模型产出 `{summary,sections,risks,openQuestions,citations,confidence}`；模型返回的引用会按
+  检索结果校正（丢弃不存在的 chunkId 并进 warnings）。Plan 落 Mongo `free_ai.ai_page_drafts`
+  （TTL 7 天，按 userId 隔离），`confirm` 保存用户编辑后的 Plan，`reject` 置 rejected。
+  `page/plan` 带 `planId`（+ 可选 `basePlan` / `answers` / `feedback`）即「补充信息后重新规划」：
+  上一版 Plan 作为 prompt 的 `replan.previousPlan` 基线，检索词合并原始需求 + 已回答问题 + feedback，
+  新草稿记录 `parentPlanId` / `round` / `answersJson` / `feedback` / `basePlanJson`，响应新增
+  `parentPlanId` / `round`。草稿状态 `draft/confirmed/rejected/superseded`：只有 `draft` 能再规划/确认/驳回，
+  再规划成功后旧草稿由 Mongo 条件更新置 `superseded`（并发只有一个成功）；`page/generate` 传 `planId`
+  时要求 `confirmed`，否则 1200（不传 `planId`、只传 `plan` 的兼容路径不变）。
+  `page/generate` 接受 `planId`（读草稿）或直接 `plan`，场景固定 `page_generate_from_plan`；
+  生成完成后由 `PageSchemaValidator` 校验，errors 非空且未截断、耗时未超预算时最多自动修复 1 轮
+  （`page_repair`），再校验一次。`done.result` 新增 `validated` / `validation`
+  （`{validated,errors[],warnings[],catalogCoverage}`，值为真实校验结果）与 `repairRounds`。
+  知识检索、组件目录、组件契约、free-page 资源清单任一不可用都只降级为 warning，不阻塞生成。
+- 校验语义：错误码 `SCHEMA_SHAPE` / `ELEMENT_ID` / `UNKNOWN_COMPONENT` / `CHILD_TYPE` /
+  `MISSING_RESOURCE` / `UNKNOWN_PROP` / `PROP_TYPE` / `CONTRACT_MISSING`；资源类不可达时降级为
+  `RESOURCE_UNREACHABLE` warning。`validated=true` 只表示「结构 + 引用」通过，不担保渲染正确或业务语义；
+  结构化场景结果仍不可信。配置在 `ai.validation.*`（free-page 服务名、超时、缓存、修复轮次与预算比例），
+  资源清单与组件契约分别有 5 分钟成功缓存 / 30 秒失败负缓存。
 - 组件目录：页面场景在前端未传 `context.componentCatalog`（null / 空数组 / 空对象）时，由
   `KnowledgeComponentCatalogProvider` 从 free-knowledge 拉取并注入；前端已传则原样尊重。
   目录是紧凑摘要（`type/name/group/source/desc/useWhen/childTypes`），不含 props 契约；
@@ -238,16 +305,21 @@ com.free.page
 - 输出节奏：正文 `delta` 先经 `DeltaPacer` 按 `ai.stream.*`（默认 3 字符/20ms ≈ 150 字符/秒）
   重新切片再发送，`reasoning` 不限速；累计额外延迟超过 `max-extra-delay`（15s）或积压超过
   `max-buffer-chars` 时全量下发剩余内容，避免拖慢整体耗时。节奏参数经 `/api/ai/config.stream` 暴露。
-- 上游：内网 OpenAI 兼容网关（默认 `http://192.168.9.188:13000/v1`），默认模型 `deepseek-flash`，
-  可切换 `deepseek-v4-pro` / `deepseek-v4-flash`（`ai.models.allowed` 白名单 + 场景 `model` 覆盖默认）。
+- 上游：**标准对话接口**协议（`/chat/completions`），不绑定厂商。默认示例为内网网关
+  `http://192.168.9.188:13000/v1` + `deepseek-flash`，可通过 `AI_BASE_URL` / `AI_API_KEY` /
+  `AI_MODELS` 切换任意兼容上游与模型；未配置 `AI_DEFAULT_MODEL` 时取 `AI_MODELS` 的第一个
+  （`ai.models.allowed` 白名单 + 场景 `model` 覆盖默认）。`AI_CHAT_PATH` 可改路径，
+  `AI_HOST_ALLOWLIST` 为空时信任当前 `base-url`。
   `max_tokens` **包含 reasoning token**，太小会得到空 content + `finish_reason=length`；
   页面场景要回吐整份 PageSchema，默认 `max-tokens: 131072`（结构化场景 8192/12288）。
-- 密钥只从 `DEEPSEEK_API_KEY`（环境变量/Nacos）注入；缺失时服务照常启动，`/api/ai/config`
-  返回 `enabled=false`，流接口返回业务错误。**不要提交密钥，也不要在日志里打印 prompt / Authorization。**
+- 密钥只从 `AI_API_KEY`（环境变量/Nacos）注入；旧变量名 `DEEPSEEK_API_KEY` 仍作为回退兼容。
+  缺失时服务照常启动，`/api/ai/config` 返回 `enabled=false`，流接口返回业务错误。
+  **不要提交密钥，也不要在日志里打印 prompt / Authorization。**
 - 默认限额：每人每天 200 次 / 200 万 tokens、单用户单流、单实例最多 50 条并发流；
   Redis Lua 原子获取配额与锁，Redis 异常默认 fail-open（`ai.limits.fail-open`）。
-- AI 返回的 `result.schema` 是**不可信输入**（`validated=false`）：后端不校验业务结构/组件类型/id 归属，
-  前端应用或保存前必须自行校验（结构化场景要回查输入里的 id / 路径 / 词表）。
+- AI 返回的 `result.schema` 仍是**不可信输入**：页面场景现在会做结构 + 引用校验并在
+  `done.result.validation` 返回明细，但 `validated=true` 不担保渲染正确或业务语义正确；
+  结构化场景完全不做业务校验。前端应用或保存前仍须自行校验（结构化场景要回查输入里的 id / 路径 / 词表）。
 - ⚠️ `ai.*` 配置在 `free-ai/src/main/resources/application.yml` 与 `docs/nacos/free-ai.yml`
   各有一份，Nacos 会覆盖本地，**两处都要改**。新增场景后必须把 `docs/nacos/free-ai.yml`
   导入 Nacos，否则 `SceneRegistry` 启动校验失败。
@@ -255,24 +327,70 @@ com.free.page
 ### 知识（free-knowledge）要点
 
 - 对外接口（网关 `/api/knowledge/**`，必须过 JWT）：
-  `documents/list|import|update|delete|reindex|chunks|versions`、`GET documents/detail?id=`；`requirements/list`；
+  `documents/list|import|upload|update|delete|reindex|chunks|versions`、`GET documents/detail?id=`；
+  `documents/confluence/import|sync`、`GET documents/confluence/status`；`requirements/list`；
   `metrics/list|create|update|delete`、`GET metrics/detail?id=`；
   `links/data-source|page|metric`（`body.action = bind / unbind / list`，**缺省 bind**）、
   `links/list`（统一双向查询）、`links/delete`；
-  `search`；`page-index/list|rebuild`、`GET page-index/detail?pageId=`；
+  `search`（`mode=keyword|hybrid`）；`embedding/status|probe|rebuild`；
+  `page-index/list|rebuild`、`GET page-index/detail?pageId=`；
   `components/list|sync`、`GET components/detail?type=`；
   `jobs/list`、`GET jobs/detail?id=`。
 - 文档详情：`detail` 内嵌嵌套 `currentVersion`、全部版本、**切块预览**（前 200 块 / 每块 500 字，
   `truncated=true`）与页面 / 指标关联；完整切片走 `documents/chunks`（`pageSize` 1–200），
   版本分页走 `documents/versions`（1–100）。改正文用 `import` 传已有 `documentId` 追加版本。
-- 检索 P0 只支持 `mode=keyword`：MySQL `ngram` FULLTEXT + `moduleId/pageId/metricCodes/
-  sensitivity/status/chunkTypes/docType/tags/ownerId` 过滤；以 **`page/pageSize`** 分页（默认 12，
-  上限 50），`topK` 仅作兼容别名。默认排除 `confidential`；响应 `{list,total,fallback,citations}`，
-  `fallback = (total == 0)`，命中词在 `highlights`（纯文本，非 HTML）。`mode=hybrid` 等返回 1001。
-  ⚠️ 过滤字段来源（`RqChunkMapper.xml` 的 `searchConditions`）：`moduleId/sensitivity/tags/status/docType/ownerId`
+- 文档来源（P2）：`documents/upload`（multipart：`file` + 表单字段）与
+  `documents/confluence/import|sync`。所有来源先经解析器 SPI（`com.free.knowledge.parser`）转为
+  规范 Markdown，再统一走 `DocumentService.importMarkdown` 入库（切块 / hash / Mongo / 向量化链路不变）。
+  已注册解析器：`markdown`（`md-v1` 直通）、`text`（`text-v1`）、`pdf`（`pdf-v1`，PDFBox 3）、
+  `docx`（`docx-v1`，仅 `.docx`，POI）、`confluence`（`confluence-v1`，Storage XHTML → Markdown）。
+  `parserVersion` 参与 `ContentHash`，解析规则变化必须 bump；`DocumentTypeDetector` 用扩展名 +
+  magic bytes 判定，`.doc` 直接 1001 提示另存为 `.docx`。上传只保存转换后的 Markdown，不落原始文件。
+  来源追踪写 `rq_document.source_ref/source_space/source_version`
+  （upload=文件名 / sha256 前 16 位；confluence=pageId / spaceKey / 页面版本号）；
+  相同内容重复导入返回 `unchanged=true` 且不建版本，`manual` 导入不覆盖 upload/confluence 来源。
+  Confluence 空间同步逐页独立入库，默认 limit 50（上限 `max-pages-per-sync`），单页失败默认继续；
+  空间分页用请求 `start`（默认 0）+ 响应 `nextStart` 游标续扫，`truncated=true` 时把 `nextStart`
+  作为下一次的 `start`；`archiveMissing=true` 只在完整同步（`start=0`、无 label、未截断、无失败）
+  时归档本次未出现的页面，带 `start` 的续扫永不归档。同一 spaceKey 用 Redis 租约
+  `knowledge:confluence:sync:{spaceKey}`（TTL `sync-lock-ttl` 默认 30m，Redis 异常 fail-open）
+  互斥，并发返回 1103。归档文档再次导入 / 同步到（即使页面版本未变）会恢复为 active。
+  Confluence 配置类错误返回 1201、上游失败返回 1202；`GET documents/confluence/status`
+  只读探测可用性（不请求上游、不返回 token）。
+- 检索支持 `mode=keyword`（缺省）与 `mode=hybrid`：
+  - `keyword`：MySQL `ngram` FULLTEXT + `moduleId/pageId/metricCodes/sensitivity/status/chunkTypes/
+    docType/tags/ownerId` 过滤；以 **`page/pageSize`** 分页（默认 12，上限 50），`topK` 仅作兼容别名。
+    响应 `{list,total,fallback,citations,vectorUsed}`，`fallback = (total == 0)`，
+    命中词在 `highlights`（纯文本，非 HTML）。
+  - `hybrid`：关键词 top 50 + embedding(query) → Qdrant top `knowledge.qdrant.top-k`，
+    按 **RRF(k=60)** 融合后回 MySQL 复核（版本 = `current_version`、状态/密级/归属等），
+    再分页。`total` 是融合后候选数（≤100），不是全量命中数，前端到上限后提示「已展示最相关结果」。
+    embedding / Qdrant 任一不可用或调用失败 → 自动退回 keyword，响应 `mode=keyword`、
+    `vectorUsed=false`、`fallback=true`，用户侧不报错。
+  - Qdrant 只是派生索引：payload（`moduleId/docType/sensitivity/docStatus/chunkType/tags/
+    metricCodes`）是 embedding 时的快照，回表后仍按 MySQL 当前值复核；`pageId` 无 payload 依据，
+    只能后置用 `rq_doc_page_link` 过滤（会降低该条件的召回）。
+  ⚠️ keyword SQL 的过滤字段来源（`RqChunkMapper.xml` 的 `searchConditions`）：`moduleId/sensitivity/tags/status/docType/ownerId`
   取 **`rq_document` 主档**（`rq_chunk` 上的同名列只是导入时的快照，改文档不会同步）；`pageId` 走
   `rq_doc_page_link` 的 `EXISTS` 子查询（`rq_chunk.page_ids` 从不写入，直接用会恒空）；只有
   `metricCodes/chunkType` 用 `c.*`（逐切块派生）。
+- 向量化（P1）：`knowledge.embedding.*` 用**独立**凭据 `KNOWLEDGE_EMBEDDING_*`，
+  **禁止复用 `AI_API_KEY`**；未启用/未配置 base-url 时检索自动退回 keyword。
+  `POST /api/knowledge/embedding/rebuild` 同步有界（默认 ≤5000 块/次，超出 1001；`batch-size=16`），
+  只处理当前版本切块，`force=false` 时跳过已 embedded 且模型/维度一致的块；单批失败标记
+  `embedding_status=failed` 不中断其余批，任务落 `rq_job(jobType=embed)`。
+  Qdrant 配置在 `knowledge.qdrant.*`（`QDRANT_*`），compose 中只 `expose: 6333`、
+  collection `rq_chunks_v1` 带版本号；换模型/维度时新建 collection 并重嵌，不原地改。
+  point id = `rq_chunk.id`，重嵌幂等；重新切块/删除文档时按 `document_id(+version)` 删旧 point
+  （fail-open，Qdrant 不可用不影响主流程）。
+  阶段 2 起另有**定时增量向量化**（`knowledge.embedding.auto.*`，`EmbeddingAutoTask`）：
+  默认每 5 分钟扫一次当前版本待处理切块（单轮 ≤500，`username=auto` 落 `rq_job`），
+  无候选不写任务记录；多实例用 Redis 租约 `knowledge:embedding:auto:lock` 互斥（Redis 异常 fail-open），
+  embedding/Qdrant 未配置或不可用直接跳过。候选 SQL 与检索口径一致，**排除 `confidential`**。
+  `embedding/status` 额外返回 `autoEnabled/autoIntervalSeconds/lastAutoRun*`（本实例视角，重启清空）。
+- 内部检索：`POST /internal/knowledge/retrieve` 供 free-ai 取引用，默认 `mode=hybrid`、
+  `topK` 8（上限 20）、`maxCharsPerChunk` 1200（上限 4000）；只返回 active 文档、
+  默认排除 `confidential`；同样支持向量不可用时退回 keyword。
 - 关联：三类关联统一用业务键 upsert；`relationType` 同时接受前端契约的 `linkType` 别名。
   `links/list` 按 `sourceType=document|page|metric|dataSource` 返回双向关联，带
   `sourceName/targetName/stale/staleReason`（`missing`=目标确认不存在，`unreachable`=free-page
@@ -293,11 +411,13 @@ com.free.page
 - 指标数据源绑定：`metrics/detail` 与 `links/data-source` 的返回带
   `dataSourceName/stale/staleReason`，名称与失效判定实时只读 free-page；语义同页面关联
   （`missing`=确认不存在，`unreachable`=暂时不可达）。
-- 任务记录：`rq_job` 是导入 / 重建 / 页面索引的执行日志（P0 同步执行也落行）。`jobs/list`
+- 任务记录：`rq_job` 是导入 / 重建 / 向量化 / 页面索引的执行日志（同步执行也落行）。`jobs/list`
   按 `jobType/status/bizId/moduleId/pageId/userId` 过滤、按创建时间倒序；`jobs/detail?id=`
-  查单条。`embed/plan/generate/repair` 与 `queued/waiting_confirm` 为 P1 预留。
+  查单条。`plan/generate/repair` 与 `queued/waiting_confirm` 为 P1 生成链路预留。
 - 内部接口：`/internal/**` **不经网关**，由 `InternalTokenInterceptor` 校验 `X-Internal-Token`，
   与 `knowledge.internal.token`（`KNOWLEDGE_INTERNAL_TOKEN`）恒定时间比较；**未配置时拒绝所有请求**。
+  已接线：`POST /internal/knowledge/pages/index`（free-page 发布回调）与
+  `POST /internal/knowledge/retrieve`（free-ai 取知识引用）。
 - free-system 的 `POST /internal/users/names`（free-page 解析用户名用）同样由本服务的
   `InternalTokenInterceptor` 保护，凭证是 **`internal.token`（`INTERNAL_TOKEN`）**，未配置时拒绝。
   调用方 free-page 的 `UserNameClient` 用同一个 `internal.token` 发头；未配置或调用失败只降级为
@@ -305,6 +425,14 @@ com.free.page
   free-page 侧同名配置在 `application.yml` 与 `docs/nacos/free-page.yml`，两处都要改。
 - ⚠️ `knowledge.*` 配置在 `free-knowledge/src/main/resources/application.yml` 与
   `docs/nacos/free-knowledge.yml` 各有一份，Nacos 覆盖本地，两处都要改。
+- 上传 / Confluence 配置（同上，两处 yml 都要改）：`knowledge.upload.*`
+  （`KNOWLEDGE_UPLOAD_*`：multipart 容器层 + 业务层字节上限、PDF 页数上限、扩展名白名单）与
+  `knowledge.confluence.*`（`KNOWLEDGE_CONFLUENCE_*`）。Confluence 的 base-url / token 只从环境或
+  Nacos 注入，**禁止从请求传入**；启用时 `host-allowlist` 必填且必须包含 base-url 的 host，
+  pageId 必须纯数字、`_links.next` 必须同源且路径为 `/rest/api/content`、3xx 不跟随。
+  ⚠️ 网关 `spring.codec.max-in-memory-size`（`GATEWAY_CODEC_MAX_IN_MEMORY_SIZE`，默认 60MB）
+  必须不小于上传上限，否则 Spring Cloud Gateway 的 256KB 默认缓冲会直接拒绝大文件；
+  前置 Nginx/SLB 需 `client_max_body_size 55m` 并放大同步接口读超时。
 - `pg_data_source.contract`（JSON，可空）存数据源请求/响应契约，**只在
   `GET /api/dataSources/detail` 返回，列表不返回**；知识域字段映射以 `contract.responseData` 为根。
   `sql/V9__contract_fields.sql` 同时给 `rq_metric_datasource` 加 `field_mappings`；已有数据卷需手工执行：
@@ -338,7 +466,9 @@ com.free.page
   `@ResponseStatus(HttpStatus.OK)`，网关 `AuthGlobalFilter` 返回 401 语义时实际写的是 200。
   前端**必须读 body 里的 code**，不要读状态码。
 - 业务码（`ResultCode`）：0 成功 / 1001 参数失败 / 1002 未认证 / 1003 无权限 / 1100 不存在 /
-  1101 已存在 / 1102 存在关联引用 / 1200 业务校验失败 / 5000 服务端异常。
+  1101 已存在 / 1102 存在关联引用 / 1103 资源冲突（同一 Confluence 空间已有同步任务）/
+  1200 业务校验失败 / 1201 Confluence 不可用（配置缺失，前端应禁用入口）/
+  1202 Confluence 上游失败（可重试）/ 5000 服务端异常。
 - ⚠️ **1002 是双语义的**：`/api/auth/exchange` 失败 = 兑换失败（前端**绝不能**触发刷新，应照常启动）；
   其他接口 1002 = access token 过期（前端应刷新令牌并重放）；`/api/auth/refresh` 自身失败 = 清凭据登出。
   所以前端分流依据是**请求 URL 排除名单**，不是 code 本身。`/api/auth/exchange` 失败只返回同一句文案
@@ -365,7 +495,8 @@ com.free.page
   `component_schemas`、`component_contents`），Mongo 库名同为 `free_page`。
   `pg_component` 只存注册元数据：system/business 组件整份前端 Schema 存 `component_schemas`
   （`schema_ref` 引用），composite 组件结构存 `component_contents`（`content_ref` 引用）。**AI 会话另用 Mongo 库 `free_ai`**
-  （`ai_conversations` / `ai_messages`），不新增 MySQL 表，会话按网关注入的 userId 隔离。
+  （`ai_conversations` / `ai_messages` / `ai_page_drafts`），不新增 MySQL 表，会话与 Plan 草稿都按网关注入的
+  userId 隔离；`ai_page_drafts.planJson` 存 Plan 文本（不直接映射 JsonNode），TTL 索引按 `expiresAt` 7 天清理。
   **知识域独立库 `free_knowledge`**：结构化元数据在 MySQL（`rq_document` / `rq_document_version` /
   `rq_chunk` / `rq_metric` / `rq_metric_datasource` / 关联表 / `rq_page_index` / `rq_job`），
   原始 Markdown 与页面逻辑快照在 Mongo（`rq_doc_contents` / `rq_page_logic`）。`rq_chunk` 用
@@ -405,7 +536,7 @@ com.free.page
 `sys:perm:{userId}`（逗号分隔权限码，2h）、`sys:dict:{dictType}`、
 `page:schema:published:{pageId}`（**规划中，代码里尚未实现**）、`sys:settings`；
 AI：`ai:quota:req:{userId}:{yyyyMMdd}`、`ai:quota:tok:{userId}:{yyyyMMdd}`、
-`ai:lock:stream:{userId}`（单用户单流锁，300s）。
+`ai:lock:stream:{userId}`（单用户单流锁，120s，心跳每 15s 续期：进程卡死后自动过期）。
 
 ## 尚未接线的脚手架（别误以为已完成）
 
@@ -434,9 +565,10 @@ AI：`ai:quota:req:{userId}:{yyyyMMdd}`、`ai:quota:tok:{userId}:{yyyyMMdd}`、
 - `GET /api/pages/published?env=dev` 会**匿名返回未发布的工作副本**（产品需求：开发预览）。
   这等于草稿 / 已下线页面可被任何知道 pageId 的人读取；若生产要收紧，应改为 `dev` 需要登录态。
   另外该接口现在**原样下发拦截器里的 token**，模块默认值里不要放可用凭据。
-- `DEEPSEEK_API_KEY` 曾以明文出现在沟通记录中，**上生产前必须到上游网关轮换**；仓库里只允许
-  `${DEEPSEEK_API_KEY:}` 占位。`free-ai` 的 `base-url` host 必须在 `ai.provider.host-allowlist` 内，
-  防止配置被改成 SSRF 目标；`allow-insecure-base-url=true` 仅因内网 HTTP。
+- `AI_API_KEY` 曾以明文出现在沟通记录中，**上生产前必须到上游网关轮换**；仓库里只允许
+  `${AI_API_KEY:}` 占位（兼容旧名 `${DEEPSEEK_API_KEY:}`）。`free-ai` 的 `host-allowlist`
+  为空时信任当前 `base-url`；非空时必须包含其 host，防止配置被改成 SSRF 目标；
+  `allow-insecure-base-url=true` 仅因内网 HTTP，HTTPS 上游应关闭。
 - SSE 链路：`/api/ai/chat/stream` 最长 180s。网关只对该路由放宽响应超时；前置 Nginx/SLB 必须关闭
   响应缓冲（`proxy_buffering off`）并放大读超时，否则前端会收到一次性整包。
 
@@ -450,3 +582,5 @@ AI：`ai:quota:req:{userId}:{yyyyMMdd}`、`ai:quota:tok:{userId}:{yyyyMMdd}`、
 - `页面多环境部署-前端对接.md` —— dev/test/pre/prod 环境语义、`deploy`/`publish`/`offline`/`published` 的 `env` 与前端对接。
 - `并发安全与分布式锁设计文档.md` —— 并发问题分类与「何时该/不该用分布式锁」，动手改并发前必读。
 - `Dubbo示例与选型说明.md` —— Dubbo 选型说明。
+
+完整文档索引（按主题分组、含状态与维护约定）见 `docs/README.md`。
