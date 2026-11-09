@@ -30,7 +30,12 @@ CREATE TABLE IF NOT EXISTS `rq_document` (
     `doc_type` VARCHAR(32) NOT NULL DEFAULT 'other'
         COMMENT 'requirement 需求 / design 设计 / metric 指标说明 / other 其它',
     `source_type` VARCHAR(20) NOT NULL DEFAULT 'manual'
-        COMMENT 'manual 粘贴导入 / api 接口写入 / upload 文件上传（P2）',
+        COMMENT 'manual 粘贴导入 / api 接口写入 / upload 文件上传 / confluence 页面同步',
+    `source_ref` VARCHAR(255) DEFAULT NULL
+        COMMENT '来源定位：upload=原始文件名 / confluence=pageId',
+    `source_space` VARCHAR(64) DEFAULT NULL COMMENT 'Confluence spaceKey',
+    `source_version` VARCHAR(64) DEFAULT NULL
+        COMMENT '来源版本：confluence=页面版本号 / upload=文件 sha256 前 16 位',
     `module_id` BIGINT DEFAULT NULL COMMENT '归属模块，NULL 表示全局',
     `status` VARCHAR(20) NOT NULL DEFAULT 'active' COMMENT 'draft / active / archived',
     `sensitivity` VARCHAR(20) NOT NULL DEFAULT 'internal' COMMENT 'public / internal / confidential',
@@ -45,7 +50,9 @@ CREATE TABLE IF NOT EXISTS `rq_document` (
     UNIQUE KEY `uk_code_active` ((IF(`deleted` = 0, `code`, NULL))),
     KEY `idx_module_status` (`module_id`, `status`),
     KEY `idx_owner` (`owner_id`),
-    KEY `idx_doc_type` (`doc_type`)
+    KEY `idx_doc_type` (`doc_type`),
+    KEY `idx_source` (`source_type`, `source_ref`),
+    KEY `idx_source_space` (`source_type`, `source_space`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='知识文档主档';
 
 -- -----------------------------------------------------

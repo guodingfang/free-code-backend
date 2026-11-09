@@ -2,8 +2,12 @@ package com.free.knowledge.service.impl;
 
 import com.free.common.constant.ResultCode;
 import com.free.common.exception.BusinessException;
+import com.free.knowledge.client.embedding.EmbeddingClient;
+import com.free.knowledge.client.qdrant.QdrantClient;
 import com.free.knowledge.mapper.RqChunkMapper;
+import com.free.knowledge.mapper.RqDocPageLinkMapper;
 import com.free.knowledge.mapper.RqDocumentMapper;
+import com.free.knowledge.model.dto.KnowledgeRetrieveDTO;
 import com.free.knowledge.model.dto.KnowledgeSearchDTO;
 import com.free.knowledge.model.dto.KnowledgeSearchFilterDTO;
 import com.free.knowledge.model.entity.RqChunk;
@@ -27,6 +31,7 @@ import static org.mockito.ArgumentMatchers.anyList;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 @ExtendWith(MockitoExtension.class)
@@ -37,6 +42,15 @@ class SearchServiceImplTest {
 
     @Mock
     private RqDocumentMapper documentMapper;
+
+    @Mock
+    private RqDocPageLinkMapper pageLinkMapper;
+
+    @Mock
+    private EmbeddingClient embeddingClient;
+
+    @Mock
+    private QdrantClient qdrantClient;
 
     @InjectMocks
     private SearchServiceImpl searchService;
@@ -95,13 +109,30 @@ class SearchServiceImplTest {
     void rejectsUnsupportedMode() {
         KnowledgeSearchDTO dto = new KnowledgeSearchDTO();
         dto.setQuery("x");
-        dto.setMode("hybrid");
+        dto.setMode("semantic");
 
         assertThatThrownBy(() -> searchService.search(dto))
                 .isInstanceOf(BusinessException.class)
-                .hasMessageContaining("仅支持 keyword")
+                .hasMessageContaining("仅支持 keyword / hybrid")
                 .extracting(e -> ((BusinessException) e).getCode())
                 .isEqualTo(ResultCode.PARAM_ERROR.getCode());
+    }
+
+    @Test
+    void hybridFallsBackToKeywordWhenVectorNotConfigured() {
+        when(embeddingClient.isConfigured()).thenReturn(false);
+        when(chunkMapper.countSearch(anyString(), any(), any(), anyList(), anyList(), anyList(),
+                anyList(), any(), anyList(), any())).thenReturn(0L);
+
+        KnowledgeSearchDTO dto = query("x");
+        dto.setMode("hybrid");
+
+        SearchResultVO result = searchService.search(dto);
+
+        assertThat(result.getMode()).isEqualTo("keyword");
+        assertThat(result.getVectorUsed()).isFalse();
+        assertThat(result.getFallback()).isTrue();
+        verifyNoInteractions(qdrantClient);
     }
 
     @Test
@@ -145,6 +176,45 @@ class SearchServiceImplTest {
         assertThat(result.getTotal()).isEqualTo(1);
         assertThat(result.getList()).isEmpty();
         assertThat(result.getCitations()).isEmpty();
+    }
+
+    @Test
+    void retrieveReturnsTruncatedChunkText() {
+        ChunkSearchHit hit = new ChunkSearchHit();
+        hit.setChunkId(1L);
+        hit.setDocumentId(10L);
+        hit.setScore(1.0);
+        when(chunkMapper.countSearch(anyString(), any(), any(), anyList(), anyList(), anyList(),
+                anyList(), any(), anyList(), any())).thenReturn(1L);
+        when(chunkMapper.search(anyString(), any(), any(), anyList(), anyList(), anyList(),
+                anyList(), any(), anyList(), any(), anyInt(), anyInt()))
+                .thenReturn(List.of(hit));
+        RqChunk chunk = new RqChunk();
+        chunk.setId(1L);
+        chunk.setDocumentId(10L);
+        chunk.setVersion(1);
+        chunk.setChunkType("requirement");
+        chunk.setText("0123456789");
+        when(chunkMapper.selectBatchIds(any())).thenReturn(List.of(chunk));
+        RqDocument document = new RqDocument();
+        document.setId(10L);
+        document.setTitle("需求文档");
+        document.setStatus("active");
+        document.setCurrentVersion(1);
+        when(documentMapper.selectBatchIds(any())).thenReturn(List.of(document));
+
+        KnowledgeRetrieveDTO dto = new KnowledgeRetrieveDTO();
+        dto.setQuery("x");
+        dto.setMode("keyword");
+        dto.setMaxCharsPerChunk(5);
+
+        var result = searchService.retrieve(dto);
+
+        assertThat(result.getMode()).isEqualTo("keyword");
+        assertThat(result.getVectorUsed()).isFalse();
+        assertThat(result.getChunks()).hasSize(1);
+        assertThat(result.getChunks().get(0).getText()).isEqualTo("01234…");
+        assertThat(result.getChunks().get(0).getDocumentTitle()).isEqualTo("需求文档");
     }
 
     private KnowledgeSearchDTO query(String value) {

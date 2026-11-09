@@ -25,6 +25,9 @@ public class DocumentListDTO {
     @Schema(description = "状态：draft / active / archived")
     private String status;
 
+    @Schema(description = "来源：manual / api / upload / confluence；不传表示全部")
+    private String sourceType;
+
     @Schema(description = "密级：public / internal / confidential")
     private String sensitivity;
 

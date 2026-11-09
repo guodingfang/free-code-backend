@@ -1,0 +1,181 @@
+package com.free.knowledge.service.impl;
+
+import com.free.common.constant.ResultCode;
+import com.free.common.exception.BusinessException;
+import com.free.knowledge.client.confluence.ConfluenceClient;
+import com.free.knowledge.client.confluence.ConfluenceClient.ConfluencePage;
+import com.free.knowledge.client.confluence.ConfluenceClient.PageFetchResult;
+import com.free.knowledge.config.KnowledgeProperties;
+import com.free.knowledge.model.command.DocumentImportCommand;
+import com.free.knowledge.model.dto.ConfluenceImportDTO;
+import com.free.knowledge.model.dto.DocumentUploadDTO;
+import com.free.knowledge.model.vo.ImportResultVO;
+import com.free.knowledge.parser.DocumentFormat;
+import com.free.knowledge.parser.DocumentParseResult;
+import com.free.knowledge.parser.DocumentParserRegistry;
+import com.free.knowledge.service.DocumentService;
+import com.free.knowledge.service.support.KnowledgeConstants;
+import org.junit.jupiter.api.Test;
+import org.mockito.ArgumentCaptor;
+import org.springframework.mock.web.MockMultipartFile;
+
+import java.nio.charset.StandardCharsets;
+import java.util.List;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
+
+class DocumentSourceServiceImplTest {
+
+    private final DocumentParserRegistry registry = mock(DocumentParserRegistry.class);
+    private final DocumentService documentService = mock(DocumentService.class);
+    private final ConfluenceClient confluenceClient = mock(ConfluenceClient.class);
+    private final KnowledgeProperties properties = new KnowledgeProperties();
+    private final DocumentSourceServiceImpl service = new DocumentSourceServiceImpl(
+            registry, documentService, confluenceClient, properties);
+
+    @Test
+    void uploadBuildsCommandWithFileNameAndShaVersion() {
+        when(registry.parse(any())).thenReturn(new DocumentParseResult(
+                "# 需求", DocumentFormat.PDF, "pdf", "pdf-v1", null, List.of()));
+        when(documentService.importMarkdown(any(), eq(7L), eq("tester")))
+                .thenReturn(new ImportResultVO());
+
+        DocumentUploadDTO dto = new DocumentUploadDTO();
+        dto.setModuleId(100L);
+        dto.setDocType("requirement");
+        dto.setTags(List.of("需求,指标", "验收"));
+        MockMultipartFile file = new MockMultipartFile(
+                "file", "需求.pdf", "application/pdf", "%PDF-1.7".getBytes(StandardCharsets.UTF_8));
+
+        service.upload(file, dto, 7L, "tester");
+
+        ArgumentCaptor<DocumentImportCommand> captor = ArgumentCaptor.forClass(DocumentImportCommand.class);
+        verify(documentService).importMarkdown(captor.capture(), eq(7L), eq("tester"));
+        DocumentImportCommand command = captor.getValue();
+        assertThat(command.title()).isEqualTo("需求");
+        assertThat(command.tags()).containsExactly("需求", "指标", "验收");
+        assertThat(command.parserId()).isEqualTo("pdf");
+        assertThat(command.parserVersion()).isEqualTo("pdf-v1");
+        assertThat(command.sourceType()).isEqualTo(KnowledgeConstants.SOURCE_UPLOAD);
+        assertThat(command.sourceRef()).isEqualTo("需求.pdf");
+        assertThat(command.sourceVersion()).hasSize(16);
+        assertThat(command.recordJob()).isTrue();
+    }
+
+    @Test
+    void uploadPrefersParserTitleHint() {
+        when(registry.parse(any())).thenReturn(new DocumentParseResult(
+                "正文", DocumentFormat.DOCX, "docx", "docx-v1", "核心标题", List.of()));
+        when(documentService.importMarkdown(any(), any(), any())).thenReturn(new ImportResultVO());
+        MockMultipartFile file = new MockMultipartFile(
+                "file", "a.docx", null, "PK".getBytes(StandardCharsets.UTF_8));
+
+        service.upload(file, new DocumentUploadDTO(), 7L, "tester");
+
+        ArgumentCaptor<DocumentImportCommand> captor = ArgumentCaptor.forClass(DocumentImportCommand.class);
+        verify(documentService).importMarkdown(captor.capture(), any(), any());
+        assertThat(captor.getValue().title()).isEqualTo("核心标题");
+        assertThat(captor.getValue().tags()).isNull();
+    }
+
+    @Test
+    void appendKeepsExistingTitleWhenTitleNotProvided() {
+        when(registry.parse(any())).thenReturn(new DocumentParseResult(
+                "正文", DocumentFormat.PDF, "pdf", "pdf-v1", "解析标题", List.of()));
+        when(documentService.getTitle(10L)).thenReturn("原标题");
+        when(documentService.importMarkdown(any(), any(), any())).thenReturn(new ImportResultVO());
+        DocumentUploadDTO dto = new DocumentUploadDTO();
+        dto.setDocumentId(10L);
+        MockMultipartFile file = new MockMultipartFile(
+                "file", "新文件.pdf", "application/pdf", "%PDF-1.7".getBytes(StandardCharsets.UTF_8));
+
+        service.upload(file, dto, 7L, "tester");
+
+        ArgumentCaptor<DocumentImportCommand> captor = ArgumentCaptor.forClass(DocumentImportCommand.class);
+        verify(documentService).importMarkdown(captor.capture(), any(), any());
+        assertThat(captor.getValue().title()).isEqualTo("原标题");
+    }
+
+    @Test
+    void uploadRejectsEmptyFile() {
+        MockMultipartFile file = new MockMultipartFile("file", "a.md", null, new byte[0]);
+
+        assertThatThrownBy(() -> service.upload(file, new DocumentUploadDTO(), 7L, "tester"))
+                .isInstanceOfSatisfying(BusinessException.class,
+                        e -> assertThat(e.getCode()).isEqualTo(ResultCode.PARAM_ERROR.getCode()));
+    }
+
+    @Test
+    void uploadRejectsOversizedFile() {
+        properties.getUpload().setMaxFileBytes(4);
+        MockMultipartFile file = new MockMultipartFile(
+                "file", "a.md", null, "12345".getBytes(StandardCharsets.UTF_8));
+
+        assertThatThrownBy(() -> service.upload(file, new DocumentUploadDTO(), 7L, "tester"))
+                .isInstanceOfSatisfying(BusinessException.class,
+                        e -> assertThat(e.getMessage()).contains("超过上限"));
+    }
+
+    @Test
+    void confluenceImportUsesPageMetadataAndSourceTracking() {
+        when(confluenceClient.fetchPage("123")).thenReturn(new PageFetchResult(true,
+                new ConfluencePage("123", "页面标题", "ENG", 5, "<p>正文</p>"), 200, null));
+        when(registry.parse(any())).thenReturn(new DocumentParseResult(
+                "# 页面标题\n\n正文", DocumentFormat.CONFLUENCE_STORAGE,
+                "confluence", "confluence-v1", "页面标题", List.of()));
+        when(documentService.findSource(KnowledgeConstants.SOURCE_CONFLUENCE, "123")).thenReturn(null);
+        when(documentService.importMarkdown(any(), eq(7L), eq("tester")))
+                .thenReturn(new ImportResultVO());
+
+        ConfluenceImportDTO dto = new ConfluenceImportDTO();
+        dto.setPageId("123");
+        dto.setModuleId(100L);
+        dto.setTags(List.of("需求"));
+
+        service.importConfluencePage(dto, 7L, "tester");
+
+        ArgumentCaptor<DocumentImportCommand> captor = ArgumentCaptor.forClass(DocumentImportCommand.class);
+        verify(documentService).importMarkdown(captor.capture(), eq(7L), eq("tester"));
+        DocumentImportCommand command = captor.getValue();
+        assertThat(command.title()).isEqualTo("页面标题");
+        assertThat(command.sourceType()).isEqualTo(KnowledgeConstants.SOURCE_CONFLUENCE);
+        assertThat(command.sourceRef()).isEqualTo("123");
+        assertThat(command.sourceSpace()).isEqualTo("ENG");
+        assertThat(command.sourceVersion()).isEqualTo("5");
+        assertThat(command.documentId()).isNull();
+        assertThat(command.recordJob()).isTrue();
+    }
+
+    @Test
+    void confluenceImportRejectsNonNumericPageId() {
+        ConfluenceImportDTO dto = new ConfluenceImportDTO();
+        dto.setPageId("abc");
+
+        assertThatThrownBy(() -> service.importConfluencePage(dto, 7L, "tester"))
+                .isInstanceOfSatisfying(BusinessException.class,
+                        e -> assertThat(e.getCode()).isEqualTo(ResultCode.PARAM_ERROR.getCode()));
+        verify(documentService, never()).importMarkdown(any(), any(), any());
+    }
+
+    @Test
+    void confluenceImportPropagatesFetchFailureAsBusinessError() {
+        when(confluenceClient.fetchPage("404")).thenReturn(
+                new PageFetchResult(false, null, 404, "Confluence 返回 404"));
+        ConfluenceImportDTO dto = new ConfluenceImportDTO();
+        dto.setPageId("404");
+
+        assertThatThrownBy(() -> service.importConfluencePage(dto, 7L, "tester"))
+                .isInstanceOfSatisfying(BusinessException.class, e -> {
+                    assertThat(e.getCode()).isEqualTo(ResultCode.CONFLUENCE_UPSTREAM.getCode());
+                    assertThat(e.getMessage()).isEqualTo("Confluence 返回 404");
+                });
+    }
+}

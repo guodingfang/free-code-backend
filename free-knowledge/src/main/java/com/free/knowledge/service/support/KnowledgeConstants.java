@@ -17,8 +17,14 @@ public final class KnowledgeConstants {
     public static final String DOC_TYPE_REQUIREMENT = "requirement";
     public static final String SENSITIVITY_INTERNAL = "internal";
     public static final String STATUS_ACTIVE = "active";
+    public static final String STATUS_ARCHIVED = "archived";
 
     public static final String SOURCE_MANUAL = "manual";
+    public static final String SOURCE_API = "api";
+    public static final String SOURCE_UPLOAD = "upload";
+    public static final String SOURCE_CONFLUENCE = "confluence";
+    public static final Set<String> SOURCE_TYPES =
+            Set.of(SOURCE_MANUAL, SOURCE_API, SOURCE_UPLOAD, SOURCE_CONFLUENCE);
 
     public static final String INGEST_PENDING = "pending";
     public static final String INGEST_CHUNKED = "chunked";
@@ -27,6 +33,12 @@ public final class KnowledgeConstants {
     public static final String EMBEDDING_NONE = "none";
     /** P0 未接向量，对外把 none 映射为 skipped，与前端枚举对齐 */
     public static final String EMBEDDING_SKIPPED = "skipped";
+    /** P1：已进入向量化流程，等待/正在调用 embedding */
+    public static final String EMBEDDING_PENDING = "pending";
+    /** P1：向量已写入 Qdrant */
+    public static final String EMBEDDING_EMBEDDED = "embedded";
+    /** P1：向量化失败，可由 embed 任务重试 */
+    public static final String EMBEDDING_FAILED = "failed";
 
     public static final String CHUNK_REQUIREMENT = "requirement";
     public static final String CHUNK_METRIC_DEF = "metric_def";
@@ -40,8 +52,14 @@ public final class KnowledgeConstants {
 
     public static final String JOB_INGEST = "ingest";
     public static final String JOB_REINDEX = "reindex";
+    public static final String JOB_EMBED = "embed";
     public static final String JOB_PAGE_INDEX = "page_index";
+    public static final String JOB_CONFLUENCE_SYNC = "confluence_sync";
     public static final String STAGE_INDEXED = "indexed";
+    public static final String STAGE_EMBEDDED = "embedded";
+    /** Confluence 空间同步部分成功（有单页失败） */
+    public static final String STAGE_SYNCED_PARTIAL = "synced_partial";
+    public static final String STAGE_SYNCED = "synced";
 
     public static final String JOB_RUNNING = "running";
     public static final String JOB_SUCCEEDED = "succeeded";

@@ -7,6 +7,7 @@ import org.springframework.http.HttpStatus;
 import org.springframework.http.converter.HttpMessageNotReadableException;
 import org.springframework.validation.BindException;
 import org.springframework.validation.FieldError;
+import org.springframework.web.HttpMediaTypeNotSupportedException;
 import org.springframework.web.HttpRequestMethodNotSupportedException;
 import org.springframework.web.bind.MethodArgumentNotValidException;
 import org.springframework.web.bind.MissingServletRequestParameterException;
@@ -14,6 +15,9 @@ import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.ResponseStatus;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
 import org.springframework.web.method.annotation.MethodArgumentTypeMismatchException;
+import org.springframework.web.multipart.MaxUploadSizeExceededException;
+import org.springframework.web.multipart.MultipartException;
+import org.springframework.web.multipart.support.MissingServletRequestPartException;
 
 import java.util.stream.Collectors;
 
@@ -104,6 +108,48 @@ public class GlobalExceptionHandler {
     public R<Void> handleMethodNotSupported(HttpRequestMethodNotSupportedException e) {
         String message = String.format("不支持 %s 请求方式", e.getMethod());
         log.warn("方法不支持: {}", message);
+        return R.fail(ResultCode.PARAM_ERROR, message);
+    }
+
+    /**
+     * 上传文件超过容器 / multipart 配置上限
+     */
+    @ExceptionHandler(MaxUploadSizeExceededException.class)
+    @ResponseStatus(HttpStatus.OK)
+    public R<Void> handleMaxUploadSize(MaxUploadSizeExceededException e) {
+        log.warn("上传文件超过大小上限: {}", e.getMessage());
+        return R.fail(ResultCode.PARAM_ERROR, "上传文件超过大小上限");
+    }
+
+    /**
+     * multipart 请求缺少必需的 part（如 file）
+     */
+    @ExceptionHandler(MissingServletRequestPartException.class)
+    @ResponseStatus(HttpStatus.OK)
+    public R<Void> handleMissingPart(MissingServletRequestPartException e) {
+        String message = String.format("缺少上传参数: '%s'", e.getRequestPartName());
+        log.warn("缺少 multipart part: {}", message);
+        return R.fail(ResultCode.PARAM_ERROR, message);
+    }
+
+    /**
+     * 其它 multipart 解析失败（编码错误、请求体损坏等）
+     */
+    @ExceptionHandler(MultipartException.class)
+    @ResponseStatus(HttpStatus.OK)
+    public R<Void> handleMultipart(MultipartException e) {
+        log.warn("multipart 请求解析失败: {}", e.getMessage());
+        return R.fail(ResultCode.PARAM_ERROR, "上传请求格式错误");
+    }
+
+    /**
+     * Content-Type 不支持（例如上传接口未使用 multipart/form-data）
+     */
+    @ExceptionHandler(HttpMediaTypeNotSupportedException.class)
+    @ResponseStatus(HttpStatus.OK)
+    public R<Void> handleMediaTypeNotSupported(HttpMediaTypeNotSupportedException e) {
+        String message = "不支持的 Content-Type: " + e.getContentType();
+        log.warn(message);
         return R.fail(ResultCode.PARAM_ERROR, message);
     }
 

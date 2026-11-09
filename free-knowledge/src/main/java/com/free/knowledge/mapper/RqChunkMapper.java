@@ -3,12 +3,26 @@ package com.free.knowledge.mapper;
 import com.baomidou.mybatisplus.core.mapper.BaseMapper;
 import com.free.knowledge.model.entity.RqChunk;
 import com.free.knowledge.model.projection.ChunkSearchHit;
+import com.free.knowledge.model.projection.EmbedCandidate;
 import org.apache.ibatis.annotations.Delete;
 import org.apache.ibatis.annotations.Param;
 
 import java.util.List;
 
 public interface RqChunkMapper extends BaseMapper<RqChunk> {
+
+    /**
+     * embed 任务候选：只取当前版本的切块，并带出文档主档的过滤字段。
+     * <p>
+     * force=false 时跳过已 embedded 且模型/维度与当前配置一致的切块。
+     */
+    List<EmbedCandidate> selectEmbedCandidates(@Param("documentId") Long documentId,
+                                               @Param("version") Integer version,
+                                               @Param("moduleId") Long moduleId,
+                                               @Param("force") boolean force,
+                                               @Param("model") String model,
+                                               @Param("dimension") int dimension,
+                                               @Param("limit") int limit);
 
     /**
      * 重建索引前物理删除旧切块。

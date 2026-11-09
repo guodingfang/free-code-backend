@@ -6,7 +6,7 @@ import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.free.common.constant.ResultCode;
 import com.free.common.core.PageResult;
 import com.free.common.exception.BusinessException;
-import com.free.knowledge.client.ComponentSourceClient;
+import com.free.knowledge.client.page.ComponentSourceClient;
 import com.free.knowledge.convert.ComponentCapabilityConverter;
 import com.free.knowledge.mapper.RqComponentCapabilityMapper;
 import com.free.knowledge.model.dto.ComponentCapabilityListDTO;

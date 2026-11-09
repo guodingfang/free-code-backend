@@ -1,4 +1,4 @@
-package com.free.knowledge.client;
+package com.free.knowledge.client.page;
 
 /**
  * 跨服务只读解析结果。

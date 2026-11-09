@@ -26,6 +26,7 @@ public class KnowledgeSearchDTO {
     @Schema(description = "兼容旧参数：不传 pageSize 时作为第一页的条数，1–50，缺省 12")
     private Integer topK;
 
-    @Schema(description = "检索模式，P0 仅支持 keyword（缺省）")
+    @Schema(description = "检索模式：keyword（缺省，MySQL ngram 关键词）或 hybrid"
+            + "（关键词 + 向量 RRF 融合；向量不可用时自动退回 keyword）")
     private String mode;
 }

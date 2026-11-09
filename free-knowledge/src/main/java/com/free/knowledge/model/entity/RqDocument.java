@@ -29,8 +29,17 @@ public class RqDocument extends BaseEntity {
     /** requirement / design / metric / other */
     private String docType;
 
-    /** manual / api / upload（P2） */
+    /** manual / api / upload / confluence */
     private String sourceType;
+
+    /** 来源定位：upload=原始文件名 / confluence=pageId */
+    private String sourceRef;
+
+    /** Confluence spaceKey */
+    private String sourceSpace;
+
+    /** 来源版本：confluence=页面版本号 / upload=文件 sha256 前 16 位 */
+    private String sourceVersion;
 
     /** 归属模块，NULL 表示全局 */
     private Long moduleId;

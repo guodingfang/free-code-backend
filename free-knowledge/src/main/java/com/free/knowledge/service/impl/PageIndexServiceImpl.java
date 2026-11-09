@@ -5,7 +5,7 @@ import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.free.common.constant.ResultCode;
 import com.free.common.core.PageResult;
 import com.free.common.exception.BusinessException;
-import com.free.knowledge.client.PageMetaClient;
+import com.free.knowledge.client.page.PageMetaClient;
 import com.free.knowledge.convert.PageIndexConverter;
 import com.free.knowledge.mapper.RqPageIndexMapper;
 import com.free.knowledge.model.document.PageLogicDoc;

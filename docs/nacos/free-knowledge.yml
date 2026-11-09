@@ -6,6 +6,12 @@ server:
   port: ${SERVER_PORT:8084}
 
 spring:
+  servlet:
+    multipart:
+      enabled: true
+      max-file-size: ${KNOWLEDGE_UPLOAD_MAX_FILE_SIZE:50MB}
+      max-request-size: ${KNOWLEDGE_UPLOAD_MAX_REQUEST_SIZE:55MB}
+      file-size-threshold: 1MB
   datasource:
     url: jdbc:mysql://${MYSQL_HOST:127.0.0.1}:${MYSQL_PORT:3306}/free_knowledge?useUnicode=true&characterEncoding=UTF-8&useSSL=false&allowPublicKeyRetrieval=true&serverTimezone=Asia/Shanghai
     username: ${MYSQL_USER:root}
@@ -43,6 +49,65 @@ knowledge:
     # /internal/** 调用凭证；为空时内部接口拒绝所有请求。
     # 生产通过环境变量 KNOWLEDGE_INTERNAL_TOKEN 注入，不要写进仓库。
     token: ${KNOWLEDGE_INTERNAL_TOKEN:}
+  upload:
+    # 文件上传：容器层 multipart 限制之外的业务兜底。
+    max-file-bytes: ${KNOWLEDGE_UPLOAD_MAX_BYTES:52428800}
+    max-pdf-pages: ${KNOWLEDGE_UPLOAD_MAX_PDF_PAGES:500}
+    allowed-extensions: md,markdown,txt,pdf,docx
+  confluence:
+    # Confluence 拉取：base-url / token 只能来自环境或 Nacos，禁止从请求传入。
+    enabled: ${KNOWLEDGE_CONFLUENCE_ENABLED:false}
+    base-url: ${KNOWLEDGE_CONFLUENCE_BASE_URL:}
+    token: ${KNOWLEDGE_CONFLUENCE_TOKEN:}
+    # 配置后使用 Basic base64(username:token)，否则使用 Bearer token
+    username: ${KNOWLEDGE_CONFLUENCE_USERNAME:}
+    # 逗号分隔；enabled=true 时必须包含 base-url 的 host
+    host-allowlist: ${KNOWLEDGE_CONFLUENCE_HOST_ALLOWLIST:}
+    connect-timeout: ${KNOWLEDGE_CONFLUENCE_CONNECT_TIMEOUT:3s}
+    read-timeout: ${KNOWLEDGE_CONFLUENCE_READ_TIMEOUT:15s}
+    page-size: ${KNOWLEDGE_CONFLUENCE_PAGE_SIZE:50}
+    max-pages-per-sync: ${KNOWLEDGE_CONFLUENCE_MAX_PAGES:200}
+    max-page-chars: ${KNOWLEDGE_CONFLUENCE_MAX_PAGE_CHARS:5000000}
+    fail-fast: ${KNOWLEDGE_CONFLUENCE_FAIL_FAST:false}
+    record-page-jobs: ${KNOWLEDGE_CONFLUENCE_RECORD_PAGE_JOBS:false}
+    # 同一 spaceKey 的同步租约 TTL；正常结束后会主动释放
+    sync-lock-ttl: ${KNOWLEDGE_CONFLUENCE_SYNC_LOCK_TTL:30m}
+  embedding:
+    # P1 向量化：关闭或未配置 base-url 时检索自动退回 keyword。
+    # 使用独立密钥 KNOWLEDGE_EMBEDDING_API_KEY，禁止复用 LLM 的 AI_API_KEY。
+    enabled: ${KNOWLEDGE_EMBEDDING_ENABLED:false}
+    base-url: ${KNOWLEDGE_EMBEDDING_BASE_URL:}
+    path: /embeddings
+    api-key: ${KNOWLEDGE_EMBEDDING_API_KEY:}
+    model: ${KNOWLEDGE_EMBEDDING_MODEL:BAAI/bge-m3}
+    dimension: ${KNOWLEDGE_EMBEDDING_DIM:1024}
+    connect-timeout: ${KNOWLEDGE_EMBEDDING_CONNECT_TIMEOUT:2s}
+    # 本地 CPU 推理（如 Ollama）单批可能超过 15s，联调时可放大到 120s
+    read-timeout: ${KNOWLEDGE_EMBEDDING_READ_TIMEOUT:15s}
+    # 本地 CPU 推理建议降到 4，避免单批超时
+    batch-size: ${KNOWLEDGE_EMBEDDING_BATCH_SIZE:16}
+    # 单次 rebuild 最多处理的 chunk 数，超出返回 1001 提示分批。
+    max-chunks-per-run: 5000
+    # 阶段 2：导入 / 重建索引后自动增量向量化（方案 C），不阻塞请求。
+    # 关掉时只能手动调 POST /api/knowledge/embedding/rebuild。
+    auto:
+      enabled: ${KNOWLEDGE_EMBEDDING_AUTO_ENABLED:true}
+      interval: ${KNOWLEDGE_EMBEDDING_AUTO_INTERVAL:5m}
+      initial-delay: ${KNOWLEDGE_EMBEDDING_AUTO_INITIAL_DELAY:1m}
+      # 单轮上限；剩余留到下一轮。CPU 推理建议保持较小。
+      max-chunks-per-run: ${KNOWLEDGE_EMBEDDING_AUTO_MAX_CHUNKS:500}
+      # 多实例互斥租约（Redis），需大于单轮最长耗时。
+      lock-ttl: ${KNOWLEDGE_EMBEDDING_AUTO_LOCK_TTL:10m}
+  qdrant:
+    # P1 派生索引：MySQL 始终是事实源，Qdrant 不可用时检索自动退回 keyword。
+    # 单容器仅内网 expose，collection 名带版本号；换模型/维度时新建 collection 并重嵌。
+    enabled: ${QDRANT_ENABLED:false}
+    url: ${QDRANT_URL:}
+    api-key: ${QDRANT_API_KEY:}
+    collection: rq_chunks_v1
+    connect-timeout: 500ms
+    read-timeout: 1500ms
+    top-k: 50
 
 logging:
   level:

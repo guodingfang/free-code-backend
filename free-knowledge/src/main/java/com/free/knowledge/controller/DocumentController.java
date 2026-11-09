@@ -4,29 +4,39 @@ import com.free.common.core.PageResult;
 import com.free.common.core.R;
 import com.free.common.dto.IdDTO;
 import com.free.common.security.UserContext;
+import com.free.knowledge.model.dto.ConfluenceImportDTO;
+import com.free.knowledge.model.dto.ConfluenceSyncDTO;
 import com.free.knowledge.model.dto.DocumentChunkListDTO;
 import com.free.knowledge.model.dto.DocumentImportDTO;
 import com.free.knowledge.model.dto.DocumentListDTO;
 import com.free.knowledge.model.dto.DocumentReindexDTO;
 import com.free.knowledge.model.dto.DocumentUpdateDTO;
+import com.free.knowledge.model.dto.DocumentUploadDTO;
 import com.free.knowledge.model.dto.DocumentVersionListDTO;
 import com.free.knowledge.model.vo.ChunkVO;
+import com.free.knowledge.model.vo.ConfluenceStatusVO;
+import com.free.knowledge.model.vo.ConfluenceSyncResultVO;
 import com.free.knowledge.model.vo.DocumentDetailVO;
 import com.free.knowledge.model.vo.DocumentVO;
 import com.free.knowledge.model.vo.DocumentVersionVO;
 import com.free.knowledge.model.vo.ImportResultVO;
 import com.free.knowledge.model.vo.ReindexResultVO;
+import com.free.knowledge.service.ConfluenceSyncService;
 import com.free.knowledge.service.DocumentService;
+import com.free.knowledge.service.DocumentSourceService;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
+import org.springframework.http.MediaType;
 import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.ModelAttribute;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
+import org.springframework.web.multipart.MultipartFile;
 
 @Tag(name = "知识文档", description = "需求 / 设计文档的导入、切块与元数据管理")
 @RestController
@@ -35,6 +45,8 @@ import org.springframework.web.bind.annotation.RestController;
 public class DocumentController {
 
     private final DocumentService documentService;
+    private final DocumentSourceService documentSourceService;
+    private final ConfluenceSyncService confluenceSyncService;
 
     @Operation(summary = "文档列表",
             description = "分页查询文档。keyword 匹配标题；docType / moduleId / status / sensitivity 精确筛选")
@@ -43,12 +55,45 @@ public class DocumentController {
         return R.ok(documentService.list(dto));
     }
 
+    @Operation(summary = "上传文档文件",
+            description = "multipart 上传 .md/.markdown/.txt/.pdf/.docx，解析为 Markdown 后走统一入库；"
+                    + "documentId 为空表示新建文档")
+    @PostMapping(value = "/upload", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
+    public R<ImportResultVO> upload(@RequestParam("file") MultipartFile file,
+                                    @ModelAttribute DocumentUploadDTO dto) {
+        return R.ok(documentSourceService.upload(file, dto, UserContext.getUserId(),
+                UserContext.getUsername()));
+    }
+
     @Operation(summary = "导入 Markdown 文档",
             description = "解析、切块并落库。documentId 为空表示新建文档；相同内容重复导入返回已有版本")
     @PostMapping("/import")
     public R<ImportResultVO> importDocument(@Valid @RequestBody DocumentImportDTO dto) {
         return R.ok(documentService.importDocument(dto, UserContext.getUserId(),
                 UserContext.getUsername()));
+    }
+
+    @Operation(summary = "Confluence 单页导入",
+            description = "pageUrl 或 pageId 二选一；按 source_ref=pageId 更新已有文档")
+    @PostMapping("/confluence/import")
+    public R<ImportResultVO> importConfluencePage(@RequestBody ConfluenceImportDTO dto) {
+        return R.ok(documentSourceService.importConfluencePage(dto, UserContext.getUserId(),
+                UserContext.getUsername()));
+    }
+
+    @Operation(summary = "Confluence 空间同步",
+            description = "按 spaceKey 分页拉取页面；limit 默认 50，上限由 max-pages-per-sync 控制")
+    @PostMapping("/confluence/sync")
+    public R<ConfluenceSyncResultVO> syncConfluence(@RequestBody ConfluenceSyncDTO dto) {
+        return R.ok(confluenceSyncService.sync(dto, UserContext.getUserId(),
+                UserContext.getUsername()));
+    }
+
+    @Operation(summary = "Confluence 可用性",
+            description = "只读探测：是否启用、配置是否齐备、允许的 host；不发起上游请求，不返回 token")
+    @GetMapping("/confluence/status")
+    public R<ConfluenceStatusVO> confluenceStatus() {
+        return R.ok(documentSourceService.confluenceStatus());
     }
 
     @Operation(summary = "文档详情",

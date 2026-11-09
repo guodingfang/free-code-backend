@@ -1,16 +1,19 @@
 package com.free.knowledge.service.impl;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import com.baomidou.mybatisplus.core.toolkit.IdWorker;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.free.common.constant.ResultCode;
 import com.free.common.core.PageResult;
 import com.free.common.exception.BusinessException;
+import com.free.knowledge.client.qdrant.QdrantClient;
 import com.free.knowledge.config.KnowledgeProperties;
 import com.free.knowledge.convert.DocumentConverter;
 import com.free.knowledge.mapper.RqChunkMapper;
 import com.free.knowledge.mapper.RqDocumentMapper;
 import com.free.knowledge.mapper.RqDocumentVersionMapper;
+import com.free.knowledge.model.command.DocumentImportCommand;
 import com.free.knowledge.model.document.DocumentContentDoc;
 import com.free.knowledge.model.dto.DocumentChunkListDTO;
 import com.free.knowledge.model.dto.DocumentImportDTO;
@@ -27,11 +30,13 @@ import com.free.knowledge.model.vo.DocumentVO;
 import com.free.knowledge.model.vo.DocumentVersionVO;
 import com.free.knowledge.model.vo.ImportResultVO;
 import com.free.knowledge.model.vo.ReindexResultVO;
+import com.free.knowledge.model.vo.SourceDocumentRef;
 import com.free.knowledge.repository.DocumentContentRepository;
 import com.free.knowledge.service.DocLinkService;
 import com.free.knowledge.service.DocumentService;
 import com.free.knowledge.service.JobService;
 import com.free.knowledge.service.support.ChunkTypeClassifier;
+import com.free.knowledge.service.support.ContentHash;
 import com.free.knowledge.service.support.KnowledgeConstants;
 import com.free.knowledge.service.support.MarkdownChunker;
 import com.free.knowledge.service.support.MarkdownParser;
@@ -43,6 +48,7 @@ import org.springframework.transaction.annotation.Transactional;
 
 import java.time.LocalDateTime;
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.HashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -71,6 +77,7 @@ public class DocumentServiceImpl implements DocumentService {
     private final JobService jobService;
     private final DocLinkService docLinkService;
     private final DocumentConverter documentConverter;
+    private final QdrantClient qdrantClient;
 
     @Override
     public PageResult<DocumentVO> list(DocumentListDTO dto) {
@@ -81,6 +88,8 @@ public class DocumentServiceImpl implements DocumentService {
         String status = normalizeOptionalEnum(dto.getStatus(), KnowledgeConstants.DOC_STATUSES, "status");
         String sensitivity = normalizeOptionalEnum(dto.getSensitivity(),
                 KnowledgeConstants.SENSITIVITIES, "sensitivity");
+        String sourceType = normalizeOptionalEnum(dto.getSourceType(),
+                KnowledgeConstants.SOURCE_TYPES, "sourceType");
         String tag = dto.getTag() == null ? null : dto.getTag().trim();
 
         LambdaQueryWrapper<RqDocument> wrapper = new LambdaQueryWrapper<RqDocument>()
@@ -93,6 +102,7 @@ public class DocumentServiceImpl implements DocumentService {
                 .eq(docType != null, RqDocument::getDocType, docType)
                 .eq(dto.getModuleId() != null, RqDocument::getModuleId, dto.getModuleId())
                 .eq(status != null, RqDocument::getStatus, status)
+                .eq(sourceType != null, RqDocument::getSourceType, sourceType)
                 .eq(sensitivity != null, RqDocument::getSensitivity, sensitivity)
                 .orderByDesc(RqDocument::getUpdatedAt);
 
@@ -107,23 +117,34 @@ public class DocumentServiceImpl implements DocumentService {
     @Override
     @Transactional
     public ImportResultVO importDocument(DocumentImportDTO dto, Long userId, String username) {
-        validateImport(dto);
-        String title = dto.getTitle().trim();
-        String content = dto.getContentMd();
-        String docType = normalizeEnum(dto.getDocType(), KnowledgeConstants.DOC_TYPES,
-                "other", "docType");
-        String sensitivity = normalizeEnum(dto.getSensitivity(), KnowledgeConstants.SENSITIVITIES,
-                KnowledgeConstants.SENSITIVITY_INTERNAL, "sensitivity");
-        List<String> tags = normalizeTags(dto.getTags());
+        return importMarkdown(DocumentImportCommand.manual(dto), userId, username);
+    }
 
-        MarkdownParser.ParseResult parsed = markdownParser.parse(content);
+    @Override
+    @Transactional
+    public ImportResultVO importMarkdown(DocumentImportCommand command, Long userId, String username) {
+        validateCommand(command);
+        String title = command.title().trim();
+        String markdown = command.markdown();
+        String docType = normalizeEnum(command.docType(), KnowledgeConstants.DOC_TYPES,
+                "other", "docType");
+        String sensitivity = normalizeEnum(command.sensitivity(), KnowledgeConstants.SENSITIVITIES,
+                KnowledgeConstants.SENSITIVITY_INTERNAL, "sensitivity");
+        List<String> tags = command.tags() == null ? List.of() : normalizeTags(command.tags());
+        String sourceType = normalizeSourceType(command.sourceType());
+        String parserId = isBlank(command.parserId()) ? "markdown" : command.parserId().trim();
+        String parserVersion = isBlank(command.parserVersion())
+                ? MarkdownParser.PARSER_VERSION
+                : command.parserVersion().trim();
+
+        MarkdownParser.ParseResult parsed = markdownParser.parse(markdown);
         List<MarkdownChunker.ChunkDraft> drafts = markdownChunker.chunk(title, parsed.blocks());
         if (drafts.isEmpty()) {
             throw new BusinessException(ResultCode.BUSINESS_ERROR, "文档内容为空，无法切块");
         }
-        String contentHash = computeContentHash(content);
+        String contentHash = ContentHash.of(markdown, parserVersion, properties.getChunk());
 
-        boolean newDocument = dto.getDocumentId() == null;
+        boolean newDocument = command.documentId() == null;
         RqDocument document;
         int version;
         if (newDocument) {
@@ -131,53 +152,67 @@ public class DocumentServiceImpl implements DocumentService {
             document = new RqDocument();
             document.setId(documentId);
             document.setCode("DOC-" + documentId);
-            document.setSourceType(KnowledgeConstants.SOURCE_MANUAL);
+            document.setSourceType(sourceType);
+            document.setSourceRef(trimToNull(command.sourceRef()));
+            document.setSourceSpace(trimToNull(command.sourceSpace()));
+            document.setSourceVersion(trimToNull(command.sourceVersion()));
             document.setStatus(KnowledgeConstants.STATUS_ACTIVE);
             document.setOwnerId(userId);
             document.setOwnerName(username);
             document.setCurrentVersion(0);
             document.setTitle(title);
-            document.setModuleId(dto.getModuleId());
+            document.setModuleId(command.moduleId());
             document.setDocType(docType);
             document.setSensitivity(sensitivity);
             document.setTags(tags);
             documentMapper.insert(document);
             version = 1;
         } else {
-            document = requireDocument(dto.getDocumentId());
+            document = requireDocument(command.documentId());
             RqDocumentVersion existing = findVersionByHash(document.getId(), contentHash);
             if (existing != null) {
-                // 相同内容重复导入：直接返回已有版本，不重复切块
-                return documentConverter.toImportResult(document, existing);
+                // 相同内容重复导入：更新标题与来源追踪，不建版本、不重复切块
+                document.setTitle(title);
+                applySourceTracking(document, command, sourceType);
+                reactivateIfArchived(document);
+                documentMapper.updateById(document);
+                ImportResultVO unchanged = documentConverter.toImportResult(document, existing);
+                unchanged.setUnchanged(true);
+                fillSourceResult(unchanged, document);
+                return unchanged;
             }
             document.setTitle(title);
-            if (dto.getModuleId() != null) {
-                document.setModuleId(dto.getModuleId());
+            if (command.moduleId() != null) {
+                document.setModuleId(command.moduleId());
             }
-            if (dto.getDocType() != null && !dto.getDocType().isBlank()) {
+            if (!isBlank(command.docType())) {
                 document.setDocType(docType);
             }
-            if (dto.getSensitivity() != null && !dto.getSensitivity().isBlank()) {
+            if (!isBlank(command.sensitivity())) {
                 document.setSensitivity(sensitivity);
             }
-            if (dto.getTags() != null) {
+            if (command.tags() != null) {
                 document.setTags(tags);
             }
+            applySourceTracking(document, command, sourceType);
+            reactivateIfArchived(document);
             version = safeInt(document.getCurrentVersion()) + 1;
         }
 
-        Long jobId = jobService.begin(KnowledgeConstants.JOB_INGEST, document.getId(),
-                userId, username, document.getModuleId(), null);
+        Long jobId = command.recordJob()
+                ? jobService.begin(KnowledgeConstants.JOB_INGEST, document.getId(),
+                        userId, username, document.getModuleId(), null)
+                : null;
         long start = System.currentTimeMillis();
         try {
             RqDocumentVersion documentVersion = new RqDocumentVersion();
             documentVersion.setDocumentId(document.getId());
             documentVersion.setVersion(version);
             documentVersion.setContentHash(contentHash);
-            documentVersion.setCharCount(content.length());
+            documentVersion.setCharCount(markdown.length());
             documentVersion.setHeadingCount(parsed.headingCount());
             documentVersion.setChunkCount(drafts.size());
-            documentVersion.setParserVersion(MarkdownParser.PARSER_VERSION);
+            documentVersion.setParserVersion(parserVersion);
             documentVersion.setChunkerVersion(MarkdownChunker.CHUNKER_VERSION);
             documentVersion.setIngestStatus(KnowledgeConstants.INGEST_PENDING);
             documentVersion.setOperatorId(userId);
@@ -188,11 +223,12 @@ public class DocumentServiceImpl implements DocumentService {
             contentDoc.setDocumentId(document.getId());
             contentDoc.setVersion(version);
             contentDoc.setFormat("markdown");
-            contentDoc.setRawText(content);
+            contentDoc.setSourceFormat(parserId);
+            contentDoc.setRawText(markdown);
             contentDoc.setBlocks(parsed.blocks());
             contentDoc.setOutline(parsed.outline());
             contentDoc.setContentHash(contentHash);
-            contentDoc.setParserVersion(MarkdownParser.PARSER_VERSION);
+            contentDoc.setParserVersion(parserVersion);
             contentDoc.setCreatedAt(LocalDateTime.now());
             contentDoc = contentRepository.save(contentDoc);
 
@@ -207,12 +243,76 @@ public class DocumentServiceImpl implements DocumentService {
 
             jobService.succeed(jobId, KnowledgeConstants.INGEST_CHUNKED,
                     System.currentTimeMillis() - start);
-            return documentConverter.toImportResult(document, documentVersion);
+            ImportResultVO result = documentConverter.toImportResult(document, documentVersion);
+            result.setUnchanged(false);
+            fillSourceResult(result, document);
+            return result;
         } catch (RuntimeException e) {
             jobService.fail(jobId, "INGEST_FAILED", errorMessage(e),
                     System.currentTimeMillis() - start);
             throw e;
         }
+    }
+
+    @Override
+    public String getTitle(Long id) {
+        return requireDocument(id).getTitle();
+    }
+
+    @Override
+    public SourceDocumentRef findSource(String sourceType, String sourceRef) {
+        if (isBlank(sourceType) || isBlank(sourceRef)) {
+            return null;
+        }
+        RqDocument document = documentMapper.selectOne(new LambdaQueryWrapper<RqDocument>()
+                .eq(RqDocument::getSourceType, sourceType.trim().toLowerCase(Locale.ROOT))
+                .eq(RqDocument::getSourceRef, sourceRef.trim())
+                .orderByDesc(RqDocument::getUpdatedAt)
+                .last("LIMIT 1"));
+        return document == null ? null : toSourceRef(document);
+    }
+
+    @Override
+    public List<SourceDocumentRef> listSources(String sourceType, String sourceSpace) {
+        if (isBlank(sourceType) || isBlank(sourceSpace)) {
+            return List.of();
+        }
+        return documentMapper.selectList(new LambdaQueryWrapper<RqDocument>()
+                        .eq(RqDocument::getSourceType, sourceType.trim().toLowerCase(Locale.ROOT))
+                        .eq(RqDocument::getSourceSpace, sourceSpace.trim())
+                        .orderByDesc(RqDocument::getUpdatedAt))
+                .stream()
+                .map(this::toSourceRef)
+                .toList();
+    }
+
+    @Override
+    @Transactional
+    public int archiveDocumentsExcept(String sourceType, String sourceSpace,
+                                      Collection<Long> keepDocumentIds) {
+        if (isBlank(sourceType) || isBlank(sourceSpace)) {
+            return 0;
+        }
+        LambdaUpdateWrapper<RqDocument> wrapper = new LambdaUpdateWrapper<RqDocument>()
+                .eq(RqDocument::getSourceType, sourceType.trim().toLowerCase(Locale.ROOT))
+                .eq(RqDocument::getSourceSpace, sourceSpace.trim())
+                .ne(RqDocument::getStatus, KnowledgeConstants.STATUS_ARCHIVED)
+                .set(RqDocument::getStatus, KnowledgeConstants.STATUS_ARCHIVED);
+        if (keepDocumentIds != null && !keepDocumentIds.isEmpty()) {
+            wrapper.notIn(RqDocument::getId, keepDocumentIds);
+        }
+        return documentMapper.update(null, wrapper);
+    }
+
+    @Override
+    public boolean reactivate(Long id) {
+        if (id == null) {
+            return false;
+        }
+        return documentMapper.update(null, new LambdaUpdateWrapper<RqDocument>()
+                .eq(RqDocument::getId, id)
+                .eq(RqDocument::getStatus, KnowledgeConstants.STATUS_ARCHIVED)
+                .set(RqDocument::getStatus, KnowledgeConstants.STATUS_ACTIVE)) > 0;
     }
 
     @Override
@@ -321,6 +421,8 @@ public class DocumentServiceImpl implements DocumentService {
         versionMapper.delete(new LambdaQueryWrapper<RqDocumentVersion>()
                 .eq(RqDocumentVersion::getDocumentId, id));
         documentMapper.deleteById(id);
+        // 派生索引清理是 fail-open：Qdrant 不可用时旧 point 会被检索回表复核丢弃
+        qdrantClient.deleteByDocumentId(id);
     }
 
     @Override
@@ -353,13 +455,17 @@ public class DocumentServiceImpl implements DocumentService {
         long start = System.currentTimeMillis();
         try {
             chunkMapper.deleteByDocumentVersion(document.getId(), versionNo);
+            qdrantClient.deleteByDocumentVersion(document.getId(), versionNo);
             insertChunks(document, versionNo, drafts,
                     document.getTags() == null ? List.of() : document.getTags());
 
             documentVersion.setCharCount(rawText.length());
             documentVersion.setHeadingCount(parsed.headingCount());
             documentVersion.setChunkCount(drafts.size());
-            documentVersion.setParserVersion(MarkdownParser.PARSER_VERSION);
+            // 保留原始解析器版本，避免 PDF/DOCX 文档重建后变成 md-v1
+            documentVersion.setParserVersion(isBlank(contentDoc.getParserVersion())
+                    ? MarkdownParser.PARSER_VERSION
+                    : contentDoc.getParserVersion());
             documentVersion.setChunkerVersion(MarkdownChunker.CHUNKER_VERSION);
             documentVersion.setIngestStatus(KnowledgeConstants.INGEST_CHUNKED);
             documentVersion.setErrorMessage(null);
@@ -404,34 +510,101 @@ public class DocumentServiceImpl implements DocumentService {
         }
     }
 
-    private void validateImport(DocumentImportDTO dto) {
-        String title = dto.getTitle() == null ? "" : dto.getTitle().trim();
+    private void validateCommand(DocumentImportCommand command) {
+        if (command == null) {
+            throw new BusinessException(ResultCode.PARAM_ERROR, "导入参数不能为空");
+        }
+        String title = command.title() == null ? "" : command.title().trim();
         if (title.isEmpty()) {
             throw new BusinessException(ResultCode.PARAM_ERROR, "title 不能为空");
         }
         if (title.length() > MAX_TITLE_LENGTH) {
             throw new BusinessException(ResultCode.PARAM_ERROR, "title 不能超过 255 字符");
         }
-        String content = dto.getContentMd();
-        if (content == null || content.isBlank()) {
-            throw new BusinessException(ResultCode.PARAM_ERROR, "contentMd 不能为空");
+        String markdown = command.markdown();
+        if (markdown == null || markdown.isBlank()) {
+            String field = KnowledgeConstants.SOURCE_MANUAL.equals(command.sourceType())
+                    ? "contentMd" : "文档内容";
+            throw new BusinessException(ResultCode.PARAM_ERROR, field + " 不能为空");
         }
-        if (content.length() > properties.getIngest().getMaxContentChars()) {
+        if (markdown.length() > properties.getIngest().getMaxContentChars()) {
             throw new BusinessException(ResultCode.PARAM_ERROR,
-                    "contentMd 超过上限 " + properties.getIngest().getMaxContentChars() + " 字符");
+                    "文档内容超过上限 " + properties.getIngest().getMaxContentChars() + " 字符");
         }
     }
 
-    private String computeContentHash(String content) {
-        KnowledgeProperties.Chunk chunk = properties.getChunk();
-        String input = content
-                + "|parser=" + MarkdownParser.PARSER_VERSION
-                + "|chunker=" + MarkdownChunker.CHUNKER_VERSION
-                + "|target=" + chunk.getTargetSize()
-                + "|max=" + chunk.getMaxSize()
-                + "|min=" + chunk.getMinSize()
-                + "|overlap=" + chunk.getOverlap();
-        return HashUtils.sha256(input);
+    private String normalizeSourceType(String value) {
+        if (isBlank(value)) {
+            return KnowledgeConstants.SOURCE_MANUAL;
+        }
+        return normalizeEnum(value, KnowledgeConstants.SOURCE_TYPES, null, "sourceType");
+    }
+
+    /**
+     * 来源追踪只允许「同来源」更新：manual 不覆盖 upload/confluence，
+     * 不同非 manual 来源之间也不互相覆盖。
+     */
+    /**
+     * 归档文档再次导入新版本（或来源内容未变但重新出现）时恢复为 active。
+     * 元数据更新接口不触发该逻辑，只有正文导入链路会复活文档。
+     */
+    private void reactivateIfArchived(RqDocument document) {
+        if (KnowledgeConstants.STATUS_ARCHIVED.equals(document.getStatus())) {
+            document.setStatus(KnowledgeConstants.STATUS_ACTIVE);
+        }
+    }
+
+    private void applySourceTracking(RqDocument document, DocumentImportCommand command,
+                                     String sourceType) {        if (KnowledgeConstants.SOURCE_MANUAL.equals(sourceType)) {
+            return;
+        }
+        String existing = document.getSourceType();
+        if (!isBlank(existing)
+                && !KnowledgeConstants.SOURCE_MANUAL.equals(existing)
+                && !existing.equals(sourceType)) {
+            return;
+        }
+        document.setSourceType(sourceType);
+        if (command.sourceRef() != null) {
+            document.setSourceRef(truncate(trimToNull(command.sourceRef()), 255));
+        }
+        if (command.sourceSpace() != null) {
+            document.setSourceSpace(truncate(trimToNull(command.sourceSpace()), 64));
+        }
+        if (command.sourceVersion() != null) {
+            document.setSourceVersion(truncate(trimToNull(command.sourceVersion()), 64));
+        }
+    }
+
+    private void fillSourceResult(ImportResultVO result, RqDocument document) {
+        result.setSourceType(document.getSourceType());
+        result.setSourceRef(document.getSourceRef());
+        result.setSourceSpace(document.getSourceSpace());
+        result.setSourceVersion(document.getSourceVersion());
+    }
+
+    private SourceDocumentRef toSourceRef(RqDocument document) {
+        return new SourceDocumentRef(
+                document.getId(),
+                document.getCode(),
+                document.getTitle(),
+                document.getSourceType(),
+                document.getSourceRef(),
+                document.getSourceSpace(),
+                document.getSourceVersion(),
+                document.getCurrentVersion(),
+                document.getStatus());
+    }
+
+    private String trimToNull(String value) {
+        if (value == null || value.isBlank()) {
+            return null;
+        }
+        return value.trim();
+    }
+
+    private boolean isBlank(String value) {
+        return value == null || value.isBlank();
     }
 
     private RqDocument requireDocument(Long id) {

@@ -18,7 +18,13 @@ public enum ResultCode {
     NOT_FOUND(1100, "资源不存在"),
     ALREADY_EXISTS(1101, "资源已存在"),
     REFERENCE_CONFLICT(1102, "存在关联引用"),
+    /** 资源正被其它操作占用（如同一 Confluence 空间已有同步任务） */
+    CONFLICT(1103, "资源冲突 / 正在处理"),
     BUSINESS_ERROR(1200, "业务校验失败"),
+    /** Confluence 未启用 / 未配置 base-url、token、host-allowlist：前端应禁用入口，不要引导重试 */
+    CONFLUENCE_UNAVAILABLE(1201, "Confluence 不可用"),
+    /** Confluence 上游请求失败（401/403/404、超时、页面无正文、响应解析失败）：可重试 */
+    CONFLUENCE_UPSTREAM(1202, "Confluence 上游请求失败"),
     SYSTEM_ERROR(5000, "服务端未知异常");
 
     private final int code;

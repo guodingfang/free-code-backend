@@ -145,4 +145,40 @@ class DocumentConverterTest {
 
         assertThat(vo.getTags()).containsExactly("需求", "指标");
     }
+
+    @Test
+    void sourceTrackingFieldsAreMapped() {
+        RqDocument document = new RqDocument();
+        document.setSourceType("confluence");
+        document.setSourceRef("123456");
+        document.setSourceSpace("ENG");
+        document.setSourceVersion("7");
+
+        DocumentVO list = converter.toVO(document, null);
+        DocumentDetailVO detail = converter.toDetailVO(document, null);
+
+        assertThat(list.getSourceType()).isEqualTo("confluence");
+        assertThat(list.getSourceRef()).isEqualTo("123456");
+        assertThat(list.getSourceSpace()).isEqualTo("ENG");
+        assertThat(list.getSourceVersion()).isEqualTo("7");
+        assertThat(detail.getSourceType()).isEqualTo("confluence");
+        assertThat(detail.getSourceRef()).isEqualTo("123456");
+    }
+
+    @Test
+    void importResultCarriesSourceFieldsAndLeavesUnchangedToService() {
+        RqDocument document = new RqDocument();
+        document.setSourceType("upload");
+        document.setSourceRef("需求.pdf");
+        document.setSourceVersion("abcd1234");
+        RqDocumentVersion version = new RqDocumentVersion();
+        version.setVersion(1);
+
+        ImportResultVO vo = converter.toImportResult(document, version);
+
+        assertThat(vo.getSourceType()).isEqualTo("upload");
+        assertThat(vo.getSourceRef()).isEqualTo("需求.pdf");
+        assertThat(vo.getSourceVersion()).isEqualTo("abcd1234");
+        assertThat(vo.getUnchanged()).isNull();
+    }
 }

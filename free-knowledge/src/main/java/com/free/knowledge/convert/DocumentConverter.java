@@ -89,7 +89,8 @@ public interface DocumentConverter {
 
     @Mappings({
             @Mapping(target = "documentId", source = "version.documentId"),
-            @Mapping(target = "code", source = "document.code")
+            @Mapping(target = "code", source = "document.code"),
+            @Mapping(target = "unchanged", ignore = true)
     })
     ImportResultVO toImportResult(RqDocument document, RqDocumentVersion version);
 

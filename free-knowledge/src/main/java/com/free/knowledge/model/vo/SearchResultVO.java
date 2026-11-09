@@ -13,6 +13,9 @@ public class SearchResultVO {
 
     private String mode;
 
+    /** 是否实际使用了向量召回；keyword 与向量降级时为 false */
+    private Boolean vectorUsed;
+
     private Integer total;
 
     /** 关键词召回结果；为空时 fallback=true */

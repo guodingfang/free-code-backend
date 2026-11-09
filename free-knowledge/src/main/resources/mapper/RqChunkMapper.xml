@@ -85,4 +85,81 @@
         <include refid="searchConditions"/>
     </select>
 
+    <resultMap id="embedCandidateMap" type="com.free.knowledge.model.projection.EmbedCandidate">
+        <id property="chunkId" column="chunk_id"/>
+        <result property="documentId" column="document_id"/>
+        <result property="version" column="version"/>
+        <result property="chunkNo" column="chunk_no"/>
+        <result property="chunkType" column="chunk_type"/>
+        <result property="headingPath" column="heading_path"/>
+        <result property="text" column="text"/>
+        <result property="metricCodes" column="metric_codes"
+                typeHandler="com.baomidou.mybatisplus.extension.handlers.JacksonTypeHandler"/>
+        <result property="contentHash" column="content_hash"/>
+        <result property="documentTitle" column="document_title"/>
+        <result property="moduleId" column="module_id"/>
+        <result property="docType" column="doc_type"/>
+        <result property="sensitivity" column="sensitivity"/>
+        <result property="docStatus" column="doc_status"/>
+        <result property="tags" column="document_tags"
+                typeHandler="com.baomidou.mybatisplus.extension.handlers.JacksonTypeHandler"/>
+        <result property="embeddingStatus" column="embedding_status"/>
+        <result property="embeddingModel" column="embedding_model"/>
+        <result property="embeddingDim" column="embedding_dim"/>
+    </resultMap>
+
+    <!--
+      embed 任务候选。只处理当前版本切块：旧版本切块在 rq_chunk 里仍保留，
+      但检索 SQL 只认 c.version = d.current_version，给旧版本建向量没有意义。
+      过滤字段一律取文档主档，与 keyword 检索的 searchConditions 保持一致。
+    -->
+    <select id="selectEmbedCandidates" resultMap="embedCandidateMap">
+        SELECT c.id            AS chunk_id,
+               c.document_id   AS document_id,
+               c.version       AS version,
+               c.chunk_no      AS chunk_no,
+               c.chunk_type    AS chunk_type,
+               c.heading_path  AS heading_path,
+               c.text          AS text,
+               c.metric_codes  AS metric_codes,
+               c.content_hash  AS content_hash,
+               c.embedding_status AS embedding_status,
+               c.embedding_model  AS embedding_model,
+               c.embedding_dim    AS embedding_dim,
+               d.title         AS document_title,
+               d.module_id     AS module_id,
+               d.doc_type      AS doc_type,
+               d.sensitivity   AS sensitivity,
+               d.status        AS doc_status,
+               d.tags          AS document_tags
+        FROM rq_chunk c
+        INNER JOIN rq_document d ON d.id = c.document_id
+        WHERE c.deleted = 0
+          AND d.deleted = 0
+          AND c.version = d.current_version
+          <!-- 与检索层、LLM 层口径一致：confidential 文档不送 embedding -->
+          AND d.sensitivity &lt;&gt; 'confidential'
+        <if test="documentId != null">
+            AND c.document_id = #{documentId}
+        </if>
+        <if test="version != null">
+            AND c.version = #{version}
+        </if>
+        <if test="moduleId != null">
+            AND d.module_id = #{moduleId}
+        </if>
+        <if test="!force">
+            AND (
+                c.embedding_status IS NULL
+                OR c.embedding_status &lt;&gt; 'embedded'
+                OR c.embedding_model IS NULL
+                OR c.embedding_model &lt;&gt; #{model}
+                OR c.embedding_dim IS NULL
+                OR c.embedding_dim &lt;&gt; #{dimension}
+            )
+        </if>
+        ORDER BY c.document_id ASC, c.chunk_no ASC
+        LIMIT #{limit}
+    </select>
+
 </mapper>

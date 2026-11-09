@@ -26,8 +26,11 @@ public class DocumentContentDoc {
 
     private Integer version;
 
-    /** markdown（P0 只有这一种） */
+    /** 规范格式，当前只有 markdown */
     private String format;
+
+    /** 原始来源格式：markdown / text / pdf / docx / confluence（旧文档为 null） */
+    private String sourceFormat;
 
     private String rawText;
 

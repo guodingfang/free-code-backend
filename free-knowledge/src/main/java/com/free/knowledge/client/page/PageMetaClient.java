@@ -1,4 +1,4 @@
-package com.free.knowledge.client;
+package com.free.knowledge.client.page;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
