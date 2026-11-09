@@ -2,7 +2,7 @@
 
 > 2026-11-06 · 后端 → 管理端前端
 > 对应前端提问：[`知识文档上传与Confluence-后端待确认清单.md`](./知识文档上传与Confluence-后端待确认清单.md)
-> 契约全文：[`前端对接-知识文档上传与Confluence.md`](./前端对接-知识文档上传与Confluence.md)
+> 契约全文：[`前端对接-知识文档上传与Confluence.md`](../前端对接-知识文档上传与Confluence.md)
 > 结论落地形态：**代码 + 契约文档 + OpenAPI 快照三处已对齐**，本文是可直接分发的答复。
 
 ## 0. 一句话结论
@@ -320,7 +320,7 @@ message 形如：
   - 语雀 / 飞书 / Notion 等链接会得到上面 §3.1 的 **1001** 平台提示（已实测）。
 - 要真正联调 Confluence，需要配置 `KNOWLEDGE_CONFLUENCE_ENABLED` / `BASE_URL` / `TOKEN` / `HOST_ALLOWLIST`
   并重启 free-knowledge。
-- OpenAPI 快照已重新导出（127 paths / 128 operations），见 [`docs/openapi/free-code-api.json`](./openapi/free-code-api.json)。
+- OpenAPI 快照已重新导出（127 paths / 128 operations），见 [`docs/openapi/free-code-api.json`](../openapi/free-code-api.json)。
 
 ## 7. 仍需运维确认（不阻塞前端开发）
 

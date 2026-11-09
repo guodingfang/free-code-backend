@@ -4,7 +4,7 @@
 >
 > 接口契约以代码和 `docs/openapi/free-code-api.json` 为准；本文只列变化点，未提到的接口保持原样。
 > 后端实现、解析规则、配置与迁移见 [`知识文档上传与Confluence导入.md`](./知识文档上传与Confluence导入.md)。
-> 待确认清单的逐项答复见 [`前端对接-知识文档上传与Confluence-后端答复.md`](./前端对接-知识文档上传与Confluence-后端答复.md)。
+> 待确认清单的逐项答复见 [`archive/前端对接-知识文档上传与Confluence-后端答复.md`](./archive/前端对接-知识文档上传与Confluence-后端答复.md)。
 
 ## 0. 一页速览
 

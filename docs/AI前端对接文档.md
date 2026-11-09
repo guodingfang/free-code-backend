@@ -359,7 +359,7 @@ Authorization: Bearer <accessToken>
 ### 4.6 先规划后生成（Plan → 确认 → 生成）
 
 > 前端需要配合改造的范围、Plan 卡片交互、校验结果分流与自测清单，见
-> `docs/P1前端配合说明.md`；本节只保留协议与字段。
+> `docs/archive/P1前端配合说明.md`；本节只保留协议与字段。
 
 推荐用于「整页新建」：先生成可评审的规划，用户确认后再生成 PageSchema。三个接口都是普通 JSON
 （生成除外，生成沿用 SSE 协议）。

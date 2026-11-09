@@ -1,7 +1,7 @@
 # 知识文档上传与 Confluence 导入：后端待确认清单
 
 > 2026-11-06 · 提出方：管理端前端
-> 依据契约：[`前端对接-知识文档上传与Confluence.md`](./前端对接-知识文档上传与Confluence.md)（下称「对接文档」）
+> 依据契约：[`前端对接-知识文档上传与Confluence.md`](../前端对接-知识文档上传与Confluence.md)（下称「对接文档」）
 > 范围：`/api/knowledge/documents/**` 的上传、Confluence 单页导入、空间同步、列表 / 详情 / 任务记录
 
 前端 P2 已按现有契约实现完毕。下面 12 项是契约没有覆盖、或者契约内部自相矛盾的地方。
@@ -287,8 +287,8 @@ GET /api/knowledge/documents/confluence/status
 ## 6. 后端书面答复（2026-11-06）
 
 > 结论均已落到代码与契约文档：
-> [`前端对接-知识文档上传与Confluence.md`](./前端对接-知识文档上传与Confluence.md) 与
-> [`知识文档上传与Confluence导入.md`](./知识文档上传与Confluence导入.md)。
+> [`前端对接-知识文档上传与Confluence.md`](../前端对接-知识文档上传与Confluence.md) 与
+> [`知识文档上传与Confluence导入.md`](../知识文档上传与Confluence导入.md)。
 > 前端可删除 §4 中对应兜底。
 
 ### 6.1 追加版本时未传的 metadata：**保留原值**

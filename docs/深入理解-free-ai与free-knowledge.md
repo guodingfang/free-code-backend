@@ -845,7 +845,7 @@ for 每 batch（默认 16）:
 
 - 管理端：`http://192.168.9.123:9539/login`（admin 应用），登录页对应
   `POST /api/auth/login`，登录后进首页看板。
-- 编辑器：同类部署的 9538（见 `P1前端实现复查与修改建议.md`），启动时调
+- 编辑器：同类部署的 9538（见 `archive/P1前端实现复查与修改建议.md`），启动时调
   `GET /api/pages/bootstrap`。
 - 前端仓库：`https://github.com/guodingfang/free-code/tree/feat-pro`
   （本次未取到目录内容，可能仓库私有；拿到本地路径后可逐页核对路由与本文第 2 章映射）。
