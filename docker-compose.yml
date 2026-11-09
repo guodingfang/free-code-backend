@@ -69,6 +69,46 @@ services:
       retries: 10
       start_period: 30s
 
+  # 知识域向量检索的派生索引（P1）。MySQL 仍是事实源，Qdrant 挂掉只降级为 keyword。
+  # 仅 expose 到 compose 内部网络，不发布宿主机端口。
+  # ⚠️ Qdrant 1.12 把「设置了但为空」的 API key 视为开启鉴权（空 key 永远对不上），
+  #    所以这里必须有非空默认值；本地用开发默认 key，生产必须用 QDRANT_API_KEY 覆盖。
+  qdrant:
+    image: qdrant/qdrant:v1.12.4
+    container_name: free-qdrant
+    restart: unless-stopped
+    expose:
+      - 6333
+    environment:
+      QDRANT__SERVICE__API_KEY: ${QDRANT_API_KEY:-free-code-qdrant-dev}
+      QDRANT__TELEMETRY_DISABLED: "true"
+    volumes:
+      - qdrant-data:/qdrant/storage
+
+  # 本地 embedding 推理（P1 方案A）：Ollama + bge-m3，供 free-knowledge 调用。
+  # 仅 expose 到 compose 内部网络；IDE 里跑的 free-knowledge 需要通过
+  # docker-compose.override.yml 把 11434 映射到 127.0.0.1（见该文件）。
+  # 生产不要用这个容器承载正式语料，改用内网 TEI/Xinference 或受控的云 embedding API。
+  ollama:
+    image: ollama/ollama:latest
+    container_name: free-ollama
+    restart: unless-stopped
+    expose:
+      - 11434
+    environment:
+      # 模型加载后保持 30 分钟，避免每次检索都冷启动
+      OLLAMA_KEEP_ALIVE: ${OLLAMA_KEEP_ALIVE:-30m}
+      OLLAMA_TELEMETRY_DISABLED: "true"
+    volumes:
+      # 模型缓存：容器重建不重复下载
+      - ollama-data:/root/.ollama
+    healthcheck:
+      test: ["CMD-SHELL", "ollama list >/dev/null 2>&1"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 20s
+
   # ===== 应用服务 =====
 
   free-system:
@@ -185,6 +225,45 @@ services:
       REDIS_PORT: 6379
       # 为空时 /internal/** 拒绝所有请求；跨服务调用需与调用方保持一致
       KNOWLEDGE_INTERNAL_TOKEN: ${KNOWLEDGE_INTERNAL_TOKEN:-}
+      # P1 向量检索：embedding 用独立密钥，禁止复用 LLM 的 AI_API_KEY。
+      # 默认指向 compose 内的 ollama；换云 API 时用环境变量覆盖 base-url / model / dim。
+      KNOWLEDGE_EMBEDDING_ENABLED: ${KNOWLEDGE_EMBEDDING_ENABLED:-false}
+      KNOWLEDGE_EMBEDDING_BASE_URL: ${KNOWLEDGE_EMBEDDING_BASE_URL:-http://ollama:11434/v1}
+      KNOWLEDGE_EMBEDDING_API_KEY: ${KNOWLEDGE_EMBEDDING_API_KEY:-}
+      KNOWLEDGE_EMBEDDING_MODEL: ${KNOWLEDGE_EMBEDDING_MODEL:-bge-m3}
+      KNOWLEDGE_EMBEDDING_DIM: ${KNOWLEDGE_EMBEDDING_DIM:-1024}
+      # compose 内 Ollama 是 CPU 推理，默认小批量 + 长读超时，避免单批 15s 超时
+      KNOWLEDGE_EMBEDDING_BATCH_SIZE: ${KNOWLEDGE_EMBEDDING_BATCH_SIZE:-4}
+      KNOWLEDGE_EMBEDDING_READ_TIMEOUT: ${KNOWLEDGE_EMBEDDING_READ_TIMEOUT:-120s}
+      # 阶段 2：定时增量向量化（方案 C）；多实例靠 Redis 租约互斥
+      KNOWLEDGE_EMBEDDING_AUTO_ENABLED: ${KNOWLEDGE_EMBEDDING_AUTO_ENABLED:-true}
+      KNOWLEDGE_EMBEDDING_AUTO_INTERVAL: ${KNOWLEDGE_EMBEDDING_AUTO_INTERVAL:-5m}
+      KNOWLEDGE_EMBEDDING_AUTO_INITIAL_DELAY: ${KNOWLEDGE_EMBEDDING_AUTO_INITIAL_DELAY:-1m}
+      KNOWLEDGE_EMBEDDING_AUTO_MAX_CHUNKS: ${KNOWLEDGE_EMBEDDING_AUTO_MAX_CHUNKS:-500}
+      KNOWLEDGE_EMBEDDING_AUTO_LOCK_TTL: ${KNOWLEDGE_EMBEDDING_AUTO_LOCK_TTL:-10m}
+      QDRANT_ENABLED: ${QDRANT_ENABLED:-false}
+      QDRANT_URL: ${QDRANT_URL:-http://qdrant:6333}
+      # 必须与 qdrant 服务的 QDRANT__SERVICE__API_KEY 一致；未设置时用同一个开发默认 key
+      QDRANT_API_KEY: ${QDRANT_API_KEY:-free-code-qdrant-dev}
+      # P2 文档上传：容器层与业务层双重限制；网关侧另有 GATEWAY_CODEC_MAX_IN_MEMORY_SIZE
+      KNOWLEDGE_UPLOAD_MAX_FILE_SIZE: ${KNOWLEDGE_UPLOAD_MAX_FILE_SIZE:-50MB}
+      KNOWLEDGE_UPLOAD_MAX_REQUEST_SIZE: ${KNOWLEDGE_UPLOAD_MAX_REQUEST_SIZE:-55MB}
+      KNOWLEDGE_UPLOAD_MAX_BYTES: ${KNOWLEDGE_UPLOAD_MAX_BYTES:-52428800}
+      KNOWLEDGE_UPLOAD_MAX_PDF_PAGES: ${KNOWLEDGE_UPLOAD_MAX_PDF_PAGES:-500}
+      # P2 Confluence：base-url / token 只从环境或 Nacos 注入；token 默认留空
+      KNOWLEDGE_CONFLUENCE_ENABLED: ${KNOWLEDGE_CONFLUENCE_ENABLED:-false}
+      KNOWLEDGE_CONFLUENCE_BASE_URL: ${KNOWLEDGE_CONFLUENCE_BASE_URL:-}
+      KNOWLEDGE_CONFLUENCE_TOKEN: ${KNOWLEDGE_CONFLUENCE_TOKEN:-}
+      KNOWLEDGE_CONFLUENCE_USERNAME: ${KNOWLEDGE_CONFLUENCE_USERNAME:-}
+      KNOWLEDGE_CONFLUENCE_HOST_ALLOWLIST: ${KNOWLEDGE_CONFLUENCE_HOST_ALLOWLIST:-}
+      KNOWLEDGE_CONFLUENCE_CONNECT_TIMEOUT: ${KNOWLEDGE_CONFLUENCE_CONNECT_TIMEOUT:-3s}
+      KNOWLEDGE_CONFLUENCE_READ_TIMEOUT: ${KNOWLEDGE_CONFLUENCE_READ_TIMEOUT:-15s}
+      KNOWLEDGE_CONFLUENCE_PAGE_SIZE: ${KNOWLEDGE_CONFLUENCE_PAGE_SIZE:-50}
+      KNOWLEDGE_CONFLUENCE_MAX_PAGES: ${KNOWLEDGE_CONFLUENCE_MAX_PAGES:-200}
+      KNOWLEDGE_CONFLUENCE_MAX_PAGE_CHARS: ${KNOWLEDGE_CONFLUENCE_MAX_PAGE_CHARS:-5000000}
+      KNOWLEDGE_CONFLUENCE_FAIL_FAST: ${KNOWLEDGE_CONFLUENCE_FAIL_FAST:-false}
+      KNOWLEDGE_CONFLUENCE_RECORD_PAGE_JOBS: ${KNOWLEDGE_CONFLUENCE_RECORD_PAGE_JOBS:-false}
+      KNOWLEDGE_CONFLUENCE_SYNC_LOCK_TTL: ${KNOWLEDGE_CONFLUENCE_SYNC_LOCK_TTL:-30m}
     depends_on:
       mysql:
         condition: service_healthy
@@ -193,6 +272,10 @@ services:
       redis:
         condition: service_healthy
       nacos:
+        condition: service_healthy
+      # Ollama 健康即可启动；首次需手工在容器内拉取模型（docker exec free-ollama ollama pull bge-m3），
+      # 未就绪时向量检索会降级为 keyword，不影响服务启动。
+      ollama:
         condition: service_healthy
     healthcheck:
       test: ["CMD-SHELL", "wget -q -O /dev/null http://localhost:8080/health || exit 1"]
@@ -222,10 +305,20 @@ services:
       MONGO_PORT: 27017
       REDIS_HOST: redis
       REDIS_PORT: 6379
+      # 标准对话接口上游：只改 base-url / api-key / models 即可换厂商。
+      # AI_API_KEY 优先；DEEPSEEK_API_KEY 仅作为旧变量名兼容。
       AI_BASE_URL: ${AI_BASE_URL:-http://192.168.9.188:13000/v1}
+      AI_API_KEY: ${AI_API_KEY:-${DEEPSEEK_API_KEY:-}}
+      AI_PROVIDER_NAME: ${AI_PROVIDER_NAME:-chat-completions}
+      AI_CHAT_PATH: ${AI_CHAT_PATH:-/chat/completions}
+      AI_DEFAULT_MODEL: ${AI_DEFAULT_MODEL:-}
+      AI_MODELS: ${AI_MODELS:-deepseek-flash,deepseek-v4-pro,deepseek-v4-flash}
+      # 为空表示信任 AI_BASE_URL；需要收紧时传逗号分隔的 host
+      AI_HOST_ALLOWLIST: ${AI_HOST_ALLOWLIST:-}
+      AI_ALLOW_INSECURE_BASE_URL: ${AI_ALLOW_INSECURE_BASE_URL:-true}
       AI_ENABLED: ${AI_ENABLED:-true}
-      # 密钥只从宿主机环境变量注入，不写进镜像/仓库
-      DEEPSEEK_API_KEY: ${DEEPSEEK_API_KEY:-}
+      # Plan 阶段调用 free-knowledge /internal/knowledge/retrieve；为空则规划不带引用
+      KNOWLEDGE_INTERNAL_TOKEN: ${KNOWLEDGE_INTERNAL_TOKEN:-}
     depends_on:
       mongodb:
         condition: service_healthy
@@ -259,6 +352,8 @@ services:
       REDIS_HOST: redis
       REDIS_PORT: 6379
       JWT_SECRET: ${JWT_SECRET:-free-code-secret-key-production}
+      # 知识域上传经网关转发 multipart，默认 256KB 内存缓冲会拒绝大文件
+      GATEWAY_CODEC_MAX_IN_MEMORY_SIZE: ${GATEWAY_CODEC_MAX_IN_MEMORY_SIZE:-60MB}
     depends_on:
       - free-system
       - free-page
@@ -275,3 +370,5 @@ volumes:
   mysql-data:
   mongo-data:
   redis-data:
+  qdrant-data:
+  ollama-data:

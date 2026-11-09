@@ -105,7 +105,9 @@ CREATE TABLE IF NOT EXISTS `pg_data_source` (
     `deleted` TINYINT DEFAULT 0,
     `created_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
     `updated_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
-    PRIMARY KEY (`id`)
+    PRIMARY KEY (`id`),
+    -- 与 V10 一致：函数唯一索引只约束未删除行，软删除后可重建同名 code
+    UNIQUE KEY `uk_code_active` ((IF(`deleted` = 0, `code`, NULL)))
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='数据源表';
 
 -- 模块变量表
@@ -120,7 +122,8 @@ CREATE TABLE IF NOT EXISTS `pg_variable` (
     `deleted` TINYINT DEFAULT 0,
     `created_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
     `updated_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
-    PRIMARY KEY (`id`)
+    PRIMARY KEY (`id`),
+    UNIQUE KEY `uk_code_active` ((IF(`deleted` = 0, `code`, NULL)))
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='模块变量表';
 
 -- 组件资产表
@@ -169,7 +172,8 @@ CREATE TABLE IF NOT EXISTS `pg_dict` (
     `deleted` TINYINT DEFAULT 0,
     `created_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
     `updated_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
-    PRIMARY KEY (`id`)
+    PRIMARY KEY (`id`),
+    UNIQUE KEY `uk_dict_type_active` ((IF(`deleted` = 0, `dict_type`, NULL)))
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='字典表';
 
 -- 模块-变量关联表（N:M）

@@ -53,7 +53,7 @@ CREATE TABLE IF NOT EXISTS `sys_menu` (
     `path` VARCHAR(200) DEFAULT NULL,
     `sort` INT DEFAULT 0,
     `visible` TINYINT DEFAULT 1,
-    `type` TINYINT DEFAULT 1 COMMENT '1菜单 2按钮/权限点',
+    `type` VARCHAR(20) NOT NULL DEFAULT 'menu' COMMENT '类型：catalog 目录 / menu 菜单 / button 按钮',
     `created_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
     `updated_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
     PRIMARY KEY (`id`),
@@ -112,23 +112,23 @@ INSERT IGNORE INTO `sys_role` (`id`, `code`, `name`, `description`, `is_builtin`
 (1, 'admin', '管理员', '系统管理员，拥有全部权限', 1),
 (2, 'user', '普通用户', '普通用户', 1);
 
--- 内置菜单
+-- 内置菜单（type 与 V11 迁移后的语义一致：有子节点的目录为 catalog，其余为 menu）
 INSERT IGNORE INTO `sys_menu` (`id`, `parent_id`, `code`, `label`, `icon`, `path`, `sort`, `visible`, `type`) VALUES
-(1, 0, 'dashboard', '看板', 'Dashboard', '/dashboard', 1, 1, 1),
-(2, 0, 'pages', '页面管理', 'File', '/pages', 2, 1, 1),
-(3, 0, 'templates', '模板管理', 'Files', '/templates', 3, 1, 1),
-(4, 0, 'modules', '模块管理', 'Box', '/modules', 4, 1, 1),
-(5, 0, 'components', '组件管理', 'Component', '/components', 5, 1, 1),
-(6, 0, 'assets', '资产管理', 'Folder', '/assets', 6, 1, 1),
-(7, 6, 'dataSources', '数据源', 'Connection', '/assets/dataSources', 1, 1, 1),
-(8, 6, 'variables', '变量', 'Coin', '/assets/variables', 2, 1, 1),
-(9, 6, 'dicts', '字典', 'Book', '/assets/dicts', 3, 1, 1),
-(10, 6, 'styleSets', '样式集', 'Brush', '/assets/styleSets', 4, 1, 1),
-(11, 0, 'users', '用户管理', 'User', '/system/users', 10, 1, 1),
-(12, 0, 'roles', '角色管理', 'UserGroup', '/system/roles', 11, 1, 1),
-(13, 0, 'menus', '菜单管理', 'Menu', '/system/menus', 12, 1, 1),
-(14, 0, 'logs', '操作日志', 'Document', '/system/logs', 20, 1, 1),
-(15, 0, 'settings', '系统设置', 'Setting', '/system/settings', 21, 1, 1);
+(1, 0, 'dashboard', '看板', 'Dashboard', '/dashboard', 1, 1, 'menu'),
+(2, 0, 'pages', '页面管理', 'File', '/pages', 2, 1, 'menu'),
+(3, 0, 'templates', '模板管理', 'Files', '/templates', 3, 1, 'menu'),
+(4, 0, 'modules', '模块管理', 'Box', '/modules', 4, 1, 'menu'),
+(5, 0, 'components', '组件管理', 'Component', '/components', 5, 1, 'menu'),
+(6, 0, 'assets', '资产管理', 'Folder', '/assets', 6, 1, 'catalog'),
+(7, 6, 'dataSources', '数据源', 'Connection', '/assets/dataSources', 1, 1, 'menu'),
+(8, 6, 'variables', '变量', 'Coin', '/assets/variables', 2, 1, 'menu'),
+(9, 6, 'dicts', '字典', 'Book', '/assets/dicts', 3, 1, 'menu'),
+(10, 6, 'styleSets', '样式集', 'Brush', '/assets/styleSets', 4, 1, 'menu'),
+(11, 0, 'users', '用户管理', 'User', '/system/users', 10, 1, 'menu'),
+(12, 0, 'roles', '角色管理', 'UserGroup', '/system/roles', 11, 1, 'menu'),
+(13, 0, 'menus', '菜单管理', 'Menu', '/system/menus', 12, 1, 'menu'),
+(14, 0, 'logs', '操作日志', 'Document', '/system/logs', 20, 1, 'menu'),
+(15, 0, 'settings', '系统设置', 'Setting', '/system/settings', 21, 1, 'menu');
 
 -- admin 角色关联全部菜单
 INSERT IGNORE INTO `sys_role_menu` (`role_id`, `menu_id`) VALUES
