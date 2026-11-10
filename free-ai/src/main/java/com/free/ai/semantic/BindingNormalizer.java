@@ -55,7 +55,7 @@ public class BindingNormalizer {
                     changed = ref != null && normalizeCard(props, ref, text(element, "id"));
                     cards += changed ? 1 : 0;
                 } else if ("ChartPro".equals(type) || "Chart".equals(type)) {
-                    changed = ref != null && normalizeChart(props, ref);
+                    changed = ref != null && normalizeChart(props, ref, text(element, "id"));
                     charts += changed ? 1 : 0;
                 } else {
                     changed = ref != null && normalizeTable(props, ref);
@@ -225,6 +225,15 @@ public class BindingNormalizer {
                     changed = true;
                 }
             }
+            // “指标卡”场景：一个卡片只保留一个主指标，避免把参考页的“差值”也塞进来
+            String token = cardToken(elementId);
+            if (StringUtils.hasText(token) && current.size() > 1) {
+                JsonNode preferred = findByLabelTokenWithoutDiff(current, token);
+                if (preferred != null) {
+                    props.putArray("dataList").add(preferred.deepCopy());
+                    changed = true;
+                }
+            }
         }
         if (!hasText(props, "dataField") && !hasNonEmptyArray(props, "dataList")) {
             for (String key : List.of("dataField", "labelField", "valueField", "emptyText")) {
@@ -253,23 +262,70 @@ public class BindingNormalizer {
         return null;
     }
 
-    private boolean normalizeChart(ObjectNode props, ObjectNode ref) {
+    private boolean normalizeChart(ObjectNode props, ObjectNode ref, String elementId) {
         boolean changed = false;
         if (!hasNonEmptyArray(props, "grids") && !hasNonEmptyArray(props, "series")
                 && !hasText(props, "dataField")) {
             return copyMinimalChart(props, ref);
         }
         Map<String, String> fieldByName = chartFields(ref);
-        if (fieldByName.isEmpty()) {
+        if (!fieldByName.isEmpty()) {
+            changed |= mapSeries(props.get("series"), fieldByName);
+            JsonNode grids = props.get("grids");
+            if (grids != null && grids.isArray()) {
+                for (JsonNode grid : grids) {
+                    if (grid.isObject()) {
+                        changed |= mapSeries(grid.get("series"), fieldByName);
+                    }
+                }
+            }
+        }
+        changed |= trimChartSeries(props);
+        return changed;
+    }
+
+    /**
+     * 生成页默认只保留一个 grid、一个柱 + 一条线，避免把参考页的多组分析图全搬过来。
+     */
+    private boolean trimChartSeries(ObjectNode props) {
+        JsonNode grids = props.get("grids");
+        if (grids == null || !grids.isArray() || grids.isEmpty()) {
             return false;
         }
-        changed |= mapSeries(props.get("series"), fieldByName);
-        JsonNode grids = props.get("grids");
-        if (grids != null && grids.isArray()) {
-            for (JsonNode grid : grids) {
-                if (grid.isObject()) {
-                    changed |= mapSeries(grid.get("series"), fieldByName);
+        boolean changed = false;
+        if (grids.size() > 1) {
+            ObjectNode first = ((ObjectNode) grids.get(0)).deepCopy();
+            props.putArray("grids").add(first);
+            grids = props.get("grids");
+            changed = true;
+        }
+        for (JsonNode grid : grids) {
+            if (!(grid instanceof ObjectNode gridNode)) {
+                continue;
+            }
+            JsonNode series = gridNode.get("series");
+            if (series == null || !series.isArray() || series.size() <= 2) {
+                continue;
+            }
+            JsonNode bar = null;
+            JsonNode line = null;
+            for (JsonNode item : series) {
+                String type = text(item, "type");
+                if (bar == null && ("bar".equals(type) || "column".equals(type))) {
+                    bar = item;
+                } else if (line == null && "line".equals(type)) {
+                    line = item;
                 }
+            }
+            if (bar != null || line != null) {
+                ArrayNode kept = gridNode.putArray("series");
+                if (bar != null) {
+                    kept.add(bar.deepCopy());
+                }
+                if (line != null) {
+                    kept.add(line.deepCopy());
+                }
+                changed = true;
             }
         }
         return changed;
@@ -488,6 +544,19 @@ public class BindingNormalizer {
             }
         }
         return null;
+    }
+
+    private JsonNode findByLabelTokenWithoutDiff(JsonNode list, String token) {
+        if (!StringUtils.hasText(token)) {
+            return null;
+        }
+        for (JsonNode item : list) {
+            String label = text(item, "label");
+            if (label != null && label.contains(token) && !label.contains("差")) {
+                return item;
+            }
+        }
+        return findByLabelToken(list, token);
     }
 
     private JsonNode findByTitle(JsonNode list, String title) {

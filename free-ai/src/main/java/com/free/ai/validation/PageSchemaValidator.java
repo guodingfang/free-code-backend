@@ -420,6 +420,9 @@ public class PageSchemaValidator {
             if (!StringUtils.hasText(type)) {
                 add(errors, seen, issue("UNKNOWN_COMPONENT", "/elementsMap/" + entry.getKey(),
                         entry.getKey(), "元素缺少组件类型"));
+            } else if ("Tab".equals(type) || "TabPanelPage".equals(type)) {
+                // 标签页子组件由父级 Tabs 提供，目录里不一定单独注册
+                continue;
             } else if (!catalog.types().contains(type)) {
                 add(errors, seen, issue("UNKNOWN_COMPONENT", "/elementsMap/" + entry.getKey(),
                         entry.getKey(), "组件类型不在已启用目录中: " + type));

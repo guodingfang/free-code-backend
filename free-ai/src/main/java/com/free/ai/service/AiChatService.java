@@ -19,6 +19,7 @@ import com.free.ai.scene.AiSceneHandler;
 import com.free.ai.scene.SceneRegistry;
 import com.free.ai.semantic.ComponentCatalogEnricher;
 import com.free.ai.semantic.BindingNormalizer;
+import com.free.ai.semantic.SchemaTreeNormalizer;
 import com.free.ai.semantic.PlatformResourceCatalog;
 import com.free.ai.semantic.SemanticContextEnricher;
 import com.free.ai.support.AiJson;
@@ -72,6 +73,7 @@ public class AiChatService {
     private final ComponentCatalogProvider componentCatalogProvider;
     private final ReferencePageClient referencePageClient;
     private final BindingNormalizer bindingNormalizer;
+    private final SchemaTreeNormalizer schemaTreeNormalizer;
     private final ScheduledExecutorService aiHeartbeatScheduler;
     private final Semaphore aiStreamSemaphore;
 
@@ -458,7 +460,13 @@ public class AiChatService {
             return new ValidationOutcome(content, parsed, 0);
         }
 
-        // 先从参考页面补齐数据映射，再校验；避免“有 apiId、没有 dataList/series/columns”的空壳页面
+        // 先按 elementsMap 重建树，再补数据映射；两者都是确定性修复，不覆盖用户布局
+        if (schemaTreeNormalizer.normalize(parsed.getSchema())) {
+            if (parsed.getWarnings() == null) {
+                parsed.setWarnings(new ArrayList<>());
+            }
+            parsed.getWarnings().add("已按 elementsMap 重建 elements 树，请复核层级");
+        }
         List<String> bindingWarnings = bindingNormalizer.apply(parsed.getSchema(), state.referencePages);
         if (!bindingWarnings.isEmpty()) {
             if (parsed.getWarnings() == null) {
