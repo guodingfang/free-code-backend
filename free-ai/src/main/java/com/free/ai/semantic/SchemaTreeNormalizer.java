@@ -41,6 +41,7 @@ public class SchemaTreeNormalizer {
                 id = entry.getKey();
                 node.put("id", id);
             }
+            normalizeShape(node);
             nodes.put(id, node);
         }
         if (nodes.isEmpty()) {
@@ -105,8 +106,57 @@ public class SchemaTreeNormalizer {
         return true;
     }
 
-    private String text(JsonNode node, String field) {
-        if (node == null || !node.isObject()) {
+    private void normalizeShape(ObjectNode element) {
+        ObjectNode config = object(element, "config");
+        JsonNode topProps = element.get("props");
+        if (topProps instanceof ObjectNode source) {
+            JsonNode existing = config.get("props");
+            if (existing == null || existing.isNull()
+                    || (existing.isObject() && existing.isEmpty())) {
+                config.set("props", source.deepCopy());
+            } else if (existing instanceof ObjectNode target) {
+                mergeMissing(source, target);
+            }
+            element.remove("props");
+        }
+        JsonNode topApi = element.get("api");
+        if (topApi instanceof ObjectNode source) {
+            JsonNode existing = config.get("api");
+            boolean empty = existing == null || existing.isNull()
+                    || (existing.isObject() && existing.isEmpty())
+                    || (!StringUtils.hasText(text(existing, "apiId"))
+                    && !StringUtils.hasText(text(existing, "dictType")));
+            if (empty) {
+                config.set("api", source.deepCopy());
+            } else if (existing instanceof ObjectNode target) {
+                mergeMissing(source, target);
+            }
+            element.remove("api");
+        }
+    }
+
+    private void mergeMissing(ObjectNode source, ObjectNode target) {
+        var fields = source.fields();
+        while (fields.hasNext()) {
+            var entry = fields.next();
+            JsonNode existing = target.get(entry.getKey());
+            if (existing == null || existing.isNull()
+                    || (existing.isValueNode() && !StringUtils.hasText(existing.asText()))
+                    || (existing.isContainerNode() && existing.isEmpty())) {
+                target.set(entry.getKey(), entry.getValue().deepCopy());
+            }
+        }
+    }
+
+    private ObjectNode object(ObjectNode parent, String key) {
+        JsonNode value = parent.get(key);
+        if (value instanceof ObjectNode node) {
+            return node;
+        }
+        return parent.putObject(key);
+    }
+
+    private String text(JsonNode node, String field) {        if (node == null || !node.isObject()) {
             return null;
         }
         JsonNode value = node.get(field);
