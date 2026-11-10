@@ -7,27 +7,29 @@ import org.springframework.stereotype.Component;
 import org.springframework.util.StringUtils;
 
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 /**
- * 按 elementsMap + parentId 重建 elements 树。
+ * 以 elementsMap 为准重建 elements 树，并按组件 childTypes 修正嵌套。
  * <p>
- * 模型经常只把根节点放进 elements，elementsMap 里却有一整套元素；
- * 校验会报 “elementsMap 中的元素未出现在 elements 树中”。这里以 elementsMap 为准重建，
- * 保留原有节点对象（config/children 会被重置）。
+ * 模型经常只把根节点放进 elements，且可能把子组件挂到不允许的父级下；
+ * 这里统一重建树、剔除 SearchForm 内置按钮、把非法子节点提升到最近的合法父级。
  */
 @Component
 public class SchemaTreeNormalizer {
 
-    public boolean normalize(JsonNode schema) {
+    public List<String> normalize(JsonNode schema, JsonNode catalog) {
+        List<String> warnings = new ArrayList<>();
         if (schema == null || !schema.isObject()) {
-            return false;
+            return warnings;
         }
         JsonNode elementsMap = schema.get("elementsMap");
         if (elementsMap == null || !elementsMap.isObject() || elementsMap.isEmpty()) {
-            return false;
+            return warnings;
         }
         Map<String, ObjectNode> nodes = new LinkedHashMap<>();
         var fields = elementsMap.fields();
@@ -45,8 +47,9 @@ public class SchemaTreeNormalizer {
             nodes.put(id, node);
         }
         if (nodes.isEmpty()) {
-            return false;
+            return warnings;
         }
+
         // SearchForm 自带查询/重置按钮；模型再生成 Button 会重复，直接剔除
         Map<String, String> typeById = new LinkedHashMap<>();
         for (ObjectNode node : nodes.values()) {
@@ -66,9 +69,19 @@ public class SchemaTreeNormalizer {
             nodes.remove(id);
             ((ObjectNode) elementsMap).remove(id);
         }
-        if (nodes.isEmpty()) {
-            return false;
+        if (!redundant.isEmpty()) {
+            warnings.add("已移除 SearchForm 内置的查询/重置按钮 " + redundant.size() + " 个");
         }
+        if (nodes.isEmpty()) {
+            return warnings;
+        }
+
+        // 按 childTypes 修正父级；非法子节点提升到最近的合法祖先，避免出现不存在的嵌套
+        Map<String, Set<String>> allowedByType = childTypes(catalog);
+        if (!allowedByType.isEmpty()) {
+            fixChildTypes(nodes, allowedByType, warnings);
+        }
+
         Map<String, List<ObjectNode>> children = new LinkedHashMap<>();
         List<ObjectNode> roots = new ArrayList<>();
         for (ObjectNode node : nodes.values()) {
@@ -103,7 +116,94 @@ public class SchemaTreeNormalizer {
         for (ObjectNode root : roots) {
             elements.add(root);
         }
-        return true;
+        warnings.add("已按 elementsMap 重建 elements 树，请复核层级");
+        return warnings;
+    }
+
+    private void fixChildTypes(Map<String, ObjectNode> nodes, Map<String, Set<String>> allowedByType,
+                               List<String> warnings) {
+        String pageRoot = null;
+        for (ObjectNode node : nodes.values()) {
+            if ("PageContainer".equals(text(node, "type"))) {
+                pageRoot = text(node, "id");
+                break;
+            }
+        }
+        for (ObjectNode node : nodes.values()) {
+            String id = text(node, "id");
+            String type = text(node, "type");
+            String parentId = text(node, "parentId");
+            if (!StringUtils.hasText(parentId) || parentId.equals(id)) {
+                continue;
+            }
+            ObjectNode parent = nodes.get(parentId);
+            if (parent == null) {
+                node.put("parentId", "");
+                warnings.add("元素 " + id + " 的父级不存在，已提升为根节点");
+                continue;
+            }
+            Set<String> allowed = allowedByType.get(text(parent, "type"));
+            if (allowed == null || allowed.contains(type)) {
+                continue;
+            }
+            String candidate = parentId;
+            String movedTo = null;
+            int guard = 0;
+            while (StringUtils.hasText(candidate) && guard++ < 20) {
+                ObjectNode ancestor = nodes.get(candidate);
+                if (ancestor == null) {
+                    break;
+                }
+                Set<String> ancestorAllowed = allowedByType.get(text(ancestor, "type"));
+                if (ancestorAllowed == null) {
+                    break;
+                }
+                if (ancestorAllowed.contains(type)) {
+                    movedTo = candidate;
+                    break;
+                }
+                candidate = text(ancestor, "parentId");
+            }
+            if (movedTo == null && pageRoot != null) {
+                Set<String> rootAllowed = allowedByType.get("PageContainer");
+                if (rootAllowed != null && rootAllowed.contains(type) && !pageRoot.equals(id)) {
+                    movedTo = pageRoot;
+                }
+            }
+            if (movedTo != null) {
+                node.put("parentId", movedTo);
+                warnings.add("元素 " + id + "（" + type + "）不允许放在 "
+                        + text(parent, "type") + " 下，已移动到 " + movedTo);
+            } else {
+                warnings.add("元素 " + id + "（" + type + "）找不到合法父级，请手工调整");
+            }
+        }
+    }
+
+    private Map<String, Set<String>> childTypes(JsonNode catalog) {
+        Map<String, Set<String>> result = new LinkedHashMap<>();
+        if (catalog == null || !catalog.isArray()) {
+            return result;
+        }
+        for (JsonNode item : catalog) {
+            String type = text(item, "type");
+            if (!StringUtils.hasText(type)) {
+                continue;
+            }
+            JsonNode childTypes = item.get("childTypes");
+            if (childTypes == null || !childTypes.isArray()) {
+                continue;
+            }
+            Set<String> allowed = new HashSet<>();
+            for (JsonNode child : childTypes) {
+                if (child.isTextual() && StringUtils.hasText(child.asText())
+                        && !"__none__".equals(child.asText())) {
+                    allowed.add(child.asText());
+                }
+            }
+            result.put(type, allowed);
+        }
+        return result;
     }
 
     private void normalizeShape(ObjectNode element) {
@@ -156,7 +256,8 @@ public class SchemaTreeNormalizer {
         return parent.putObject(key);
     }
 
-    private String text(JsonNode node, String field) {        if (node == null || !node.isObject()) {
+    private String text(JsonNode node, String field) {
+        if (node == null || !node.isObject()) {
             return null;
         }
         JsonNode value = node.get(field);

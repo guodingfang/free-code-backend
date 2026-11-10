@@ -100,7 +100,7 @@ public class PageSchemaValidator {
                     "组件目录不可用，已跳过组件类型与父子关系校验"));
         } else {
             checkComponentTypes(byId, catalog, errors, seen);
-            checkChildTypes(byId, catalog, warnings, seen);
+            checkChildTypes(byId, catalog, errors, seen);
         }
         String coverage = checkProps(byId, catalog, warnings, seen);
         checkResources(schema, warnings, errors, seen);
@@ -431,7 +431,7 @@ public class PageSchemaValidator {
     }
 
     private void checkChildTypes(Map<String, JsonNode> byId, Catalog catalog,
-                                 List<ValidationIssue> warnings, Set<String> seen) {
+                                 List<ValidationIssue> errors, Set<String> seen) {
         for (Map.Entry<String, JsonNode> entry : byId.entrySet()) {
             String parentId = entry.getKey();
             JsonNode parent = entry.getValue();
@@ -444,26 +444,26 @@ public class PageSchemaValidator {
             if (children != null && children.isArray()) {
                 for (JsonNode child : children) {
                     checkChildType(parentId, allowed, text(child, "id"), text(child, "type"),
-                            warnings, seen);
+                            errors, seen);
                 }
             }
             for (Map.Entry<String, JsonNode> candidate : byId.entrySet()) {
                 String candidateParent = text(candidate.getValue(), "parentId");
                 if (parentId.equals(candidateParent)) {
                     checkChildType(parentId, allowed, candidate.getKey(),
-                            text(candidate.getValue(), "type"), warnings, seen);
+                            text(candidate.getValue(), "type"), errors, seen);
                 }
             }
         }
     }
 
     private void checkChildType(String parentId, Set<String> allowed, String childId,
-                                String childType, List<ValidationIssue> warnings, Set<String> seen) {
+                                String childType, List<ValidationIssue> errors, Set<String> seen) {
         if (!StringUtils.hasText(childId) || !StringUtils.hasText(childType)) {
             return;
         }
         if (!allowed.contains(childType)) {
-            add(warnings, seen, issue("CHILD_TYPE", "/elementsMap/" + childId, childId,
+            add(errors, seen, issue("CHILD_TYPE", "/elementsMap/" + childId, childId,
                     "父元素 " + parentId + " 不允许包含 " + childType + "，允许: " + allowed));
         }
     }

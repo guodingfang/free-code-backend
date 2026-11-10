@@ -154,6 +154,9 @@ PageSchema **没有**顶层 `metrics` 字段，不要发明。指标只用于决
 
 > 数据组件只要绑了 `apiId`，就必须带映射：DataCard 用 `dataList`/`dataField`，
 > 图表用 `grids`/`series`，表格用 `columns`；否则会报 `MISSING_DATA_MAPPING`，生成结果不可用。
+>
+> 嵌套必须遵守组件目录的 `childTypes`：只有父组件 `childTypes` 里列出的类型才能作为子节点；
+> `DataCard`、`ChartPro` 是叶子组件，不要再往里放子元素。
 
 ## 参考页面（referencePages）
 

@@ -84,7 +84,7 @@ class PageSchemaValidatorTest {
     }
 
     @Test
-    void warnsOnChildTypeViolation() {
+    void errorsOnChildTypeViolation() {
         ObjectNode schema = validSchema();
         // container 只允许 line-chart；metric-card 在目录中但不是合法子类型
         ObjectNode root = (ObjectNode) schema.get("elements").get(0);
@@ -92,8 +92,8 @@ class PageSchemaValidatorTest {
 
         ValidationResult result = validator.validate(schema);
 
-        assertThat(result.isValidated()).isTrue();
-        assertThat(codes(result.getWarnings())).contains("CHILD_TYPE");
+        assertThat(result.isValidated()).isFalse();
+        assertThat(codes(result.getErrors())).contains("CHILD_TYPE");
     }
 
     @Test

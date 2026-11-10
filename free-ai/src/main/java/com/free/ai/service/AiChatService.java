@@ -242,6 +242,7 @@ public class AiChatService {
         state.enrichWarnings = enrichWarnings;
         state.platformResources = platformResources;
         state.referencePages = referencePages;
+        state.componentCatalog = dto.getContext() == null ? null : dto.getContext().getComponentCatalog();
         AiProperties.Stream streamOptions = properties.getStream();
         state.deltaPacer = streamOptions.isThrottleEnabled()
                 ? new DeltaPacer(streamOptions.getChunkChars(), streamOptions.getInterval(),
@@ -462,12 +463,14 @@ public class AiChatService {
             return new ValidationOutcome(content, parsed, 0);
         }
 
-        // 先按 elementsMap 重建树，再补数据映射；两者都是确定性修复，不覆盖用户布局
-        if (schemaTreeNormalizer.normalize(parsed.getSchema())) {
+        // 先按 elementsMap 重建树、按 childTypes 修正嵌套，再补数据映射
+        List<String> treeWarnings = schemaTreeNormalizer.normalize(
+                parsed.getSchema(), state.componentCatalog);
+        if (!treeWarnings.isEmpty()) {
             if (parsed.getWarnings() == null) {
                 parsed.setWarnings(new ArrayList<>());
             }
-            parsed.getWarnings().add("已按 elementsMap 重建 elements 树，请复核层级");
+            parsed.getWarnings().addAll(treeWarnings);
         }
         List<String> bindingWarnings = bindingNormalizer.apply(parsed.getSchema(), state.referencePages);
         if (!bindingWarnings.isEmpty()) {
@@ -986,6 +989,7 @@ public class AiChatService {
         private List<String> enrichWarnings = List.of();
         private JsonNode platformResources;
         private JsonNode referencePages;
+        private JsonNode componentCatalog;
 
         private final AtomicBoolean finalized = new AtomicBoolean(false);
         private final AtomicBoolean released = new AtomicBoolean(false);
