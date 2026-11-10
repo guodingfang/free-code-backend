@@ -80,7 +80,7 @@
 | [`archive/`](./archive/) | 归档文档（见上表） |
 | [`nacos/`](./nacos/) | 各服务 Nacos 配置模板与导入说明（远端配置会覆盖本地 yml） |
 | [`openapi/`](./openapi/) | 聚合 OpenAPI 文档、导出 / 合并脚本 |
-| [`eval/`](./eval/) | P1 检索与页面生成评测脚本、语料、基线结果与 runbook |
+| [`eval/`](./eval/) | P1 检索与页面生成评测脚本、语料、基线结果与 runbook；P2 生成质量黄金集（11 条） |
 
 ## 8. 维护约定
 
