@@ -46,6 +46,28 @@ public class SchemaTreeNormalizer {
         if (nodes.isEmpty()) {
             return false;
         }
+        // SearchForm 自带查询/重置按钮；模型再生成 Button 会重复，直接剔除
+        Map<String, String> typeById = new LinkedHashMap<>();
+        for (ObjectNode node : nodes.values()) {
+            typeById.put(text(node, "id"), text(node, "type"));
+        }
+        List<String> redundant = new ArrayList<>();
+        for (ObjectNode node : nodes.values()) {
+            if (!"Button".equals(text(node, "type"))) {
+                continue;
+            }
+            String parentId = text(node, "parentId");
+            if ("SearchForm".equals(typeById.get(parentId))) {
+                redundant.add(text(node, "id"));
+            }
+        }
+        for (String id : redundant) {
+            nodes.remove(id);
+            ((ObjectNode) elementsMap).remove(id);
+        }
+        if (nodes.isEmpty()) {
+            return false;
+        }
         Map<String, List<ObjectNode>> children = new LinkedHashMap<>();
         List<ObjectNode> roots = new ArrayList<>();
         for (ObjectNode node : nodes.values()) {

@@ -266,12 +266,22 @@ public class BindingNormalizer {
         boolean changed = false;
         if (!hasNonEmptyArray(props, "grids") && !hasNonEmptyArray(props, "series")
                 && !hasText(props, "dataField")) {
-            return copyMinimalChart(props, ref);
+            boolean filled = copyMinimalChart(props, ref);
+            normalizeSeriesTypesInGrids(props);
+            return filled;
+        }
+        normalizeSeriesTypes(props.get("series"));
+        JsonNode grids = props.get("grids");
+        if (grids != null && grids.isArray()) {
+            for (JsonNode grid : grids) {
+                if (grid.isObject()) {
+                    normalizeSeriesTypes(grid.get("series"));
+                }
+            }
         }
         Map<String, String> fieldByName = chartFields(ref);
         if (!fieldByName.isEmpty()) {
             changed |= mapSeries(props.get("series"), fieldByName);
-            JsonNode grids = props.get("grids");
             if (grids != null && grids.isArray()) {
                 for (JsonNode grid : grids) {
                     if (grid.isObject()) {
@@ -287,8 +297,30 @@ public class BindingNormalizer {
     /**
      * 生成页默认只保留一个 grid、一个柱 + 一条线，避免把参考页的多组分析图全搬过来。
      */
-    private boolean trimChartSeries(ObjectNode props) {
+    private void normalizeSeriesTypesInGrids(ObjectNode props) {
+        normalizeSeriesTypes(props.get("series"));
         JsonNode grids = props.get("grids");
+        if (grids != null && grids.isArray()) {
+            for (JsonNode grid : grids) {
+                if (grid.isObject()) {
+                    normalizeSeriesTypes(grid.get("series"));
+                }
+            }
+        }
+    }
+
+    private void normalizeSeriesTypes(JsonNode series) {
+        if (series == null || !series.isArray()) {
+            return;
+        }
+        for (JsonNode item : series) {
+            if (item instanceof ObjectNode node && "column".equals(text(node, "type"))) {
+                node.put("type", "bar");
+            }
+        }
+    }
+
+    private boolean trimChartSeries(ObjectNode props) {        JsonNode grids = props.get("grids");
         if (grids == null || !grids.isArray() || grids.isEmpty()) {
             return false;
         }
