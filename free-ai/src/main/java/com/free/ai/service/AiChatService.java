@@ -20,6 +20,7 @@ import com.free.ai.scene.SceneRegistry;
 import com.free.ai.semantic.ComponentCatalogEnricher;
 import com.free.ai.semantic.BindingNormalizer;
 import com.free.ai.semantic.SchemaTreeNormalizer;
+import com.free.ai.semantic.PageStyleNormalizer;
 import com.free.ai.semantic.PlatformResourceCatalog;
 import com.free.ai.semantic.SemanticContextEnricher;
 import com.free.ai.support.AiJson;
@@ -74,6 +75,7 @@ public class AiChatService {
     private final ReferencePageClient referencePageClient;
     private final BindingNormalizer bindingNormalizer;
     private final SchemaTreeNormalizer schemaTreeNormalizer;
+    private final PageStyleNormalizer pageStyleNormalizer;
     private final ScheduledExecutorService aiHeartbeatScheduler;
     private final Semaphore aiStreamSemaphore;
 
@@ -474,6 +476,7 @@ public class AiChatService {
             }
             parsed.getWarnings().addAll(bindingWarnings);
         }
+        pageStyleNormalizer.apply(parsed.getSchema());
 
         ValidationResult result = safeValidate(parsed);
         int rounds = 0;
