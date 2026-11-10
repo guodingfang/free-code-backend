@@ -31,6 +31,10 @@ public class SchemaTreeNormalizer {
         if (elementsMap == null || !elementsMap.isObject() || elementsMap.isEmpty()) {
             return warnings;
         }
+        moveTopLevelFields((ObjectNode) schema, (ObjectNode) elementsMap, warnings);
+        if (elementsMap.isEmpty()) {
+            return warnings;
+        }
         Map<String, ObjectNode> nodes = new LinkedHashMap<>();
         var fields = elementsMap.fields();
         while (fields.hasNext()) {
@@ -61,7 +65,12 @@ public class SchemaTreeNormalizer {
                 continue;
             }
             String parentId = text(node, "parentId");
-            if ("SearchForm".equals(typeById.get(parentId))) {
+            String buttonText = text(node.path("config").path("props"), "text");
+            String buttonLabel = text(node.path("config").path("props"), "label");
+            boolean builtin = "SearchForm".equals(typeById.get(parentId))
+                    || "查询".equals(buttonText) || "重置".equals(buttonText)
+                    || "查询".equals(buttonLabel) || "重置".equals(buttonLabel);
+            if (builtin) {
                 redundant.add(text(node, "id"));
             }
         }
@@ -204,6 +213,26 @@ public class SchemaTreeNormalizer {
             result.put(type, allowed);
         }
         return result;
+    }
+
+    private void moveTopLevelFields(ObjectNode schema, ObjectNode elementsMap,
+                                    List<String> warnings) {
+        List<String> moved = new ArrayList<>();
+        for (String key : List.of("dicts", "variables", "apis", "events", "version", "config")) {
+            if (!elementsMap.has(key)) {
+                continue;
+            }
+            JsonNode value = elementsMap.get(key);
+            if (!schema.has(key) || schema.get(key).isNull()
+                    || (schema.get(key).isContainerNode() && schema.get(key).isEmpty())) {
+                schema.set(key, value.deepCopy());
+                moved.add(key);
+            }
+            elementsMap.remove(key);
+        }
+        if (!moved.isEmpty()) {
+            warnings.add("已将 elementsMap 内的 " + String.join("/", moved) + " 移回页面顶层");
+        }
     }
 
     private void normalizeShape(ObjectNode element) {
