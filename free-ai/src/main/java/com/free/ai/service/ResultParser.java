@@ -25,6 +25,7 @@ public class ResultParser {
      * 页面场景：要求输出 PageSchema（或带 schema 的信封）。
      */
     public ParsedResult parse(String content, int maxSchemaBytes) {
+        content = stripBom(content);
         if (!StringUtils.hasText(content)) {
             return ParsedResult.raw("", "模型没有返回内容");
         }
@@ -40,6 +41,9 @@ public class ResultParser {
         List<String> warnings = new ArrayList<>();
         JsonNode schema = null;
         String explanation = "";
+        if (!stripBom(content).trim().endsWith("}") && !stripBom(content).trim().endsWith("]")) {
+            warnings.add("模型输出可能被截断，已尝试自动补齐闭合括号");
+        }
 
         if (root.has("schema")) {
             schema = resolveSchema(root.get("schema"), warnings);
@@ -68,6 +72,7 @@ public class ResultParser {
      * 兼容模型仍然套一层 {type, schema, explanation} 信封的写法。
      */
     public ParsedResult parseStructured(String content, int maxSchemaBytes) {
+        content = stripBom(content);
         if (!StringUtils.hasText(content)) {
             return ParsedResult.raw("", "模型没有返回内容");
         }
@@ -167,11 +172,31 @@ public class ResultParser {
      * 先按原文解析；失败则取第一个 { 到最后一个 }（或 [ 到 ]）之间的内容，
      * 兼容 Markdown 代码围栏和前后说明文字。
      */
+    private String stripBom(String content) {
+        if (content == null || content.isEmpty()) {
+            return content;
+        }
+        int index = 0;
+        while (index < content.length()) {
+            char ch = content.charAt(index);
+            if (ch == '\uFEFF' || ch == '\u200B') {
+                index++;
+            } else {
+                break;
+            }
+        }
+        return index == 0 ? content : content.substring(index);
+    }
+
     private JsonNode parseContent(String content) {
-        String trimmed = content.trim();
+        String trimmed = stripBom(content).trim();
         JsonNode direct = aiJson.tryRead(trimmed);
         if (direct != null) {
             return direct;
+        }
+        JsonNode salvaged = salvage(trimmed);
+        if (salvaged != null) {
+            return salvaged;
         }
         JsonNode object = readBetween(trimmed, '{', '}');
         JsonNode array = readBetween(trimmed, '[', ']');
@@ -179,6 +204,67 @@ public class ResultParser {
             return trimmed.indexOf('{') <= trimmed.indexOf('[') ? object : array;
         }
         return object != null ? object : array;
+    }
+
+    /**
+     * 模型偶尔会少输出最后 1–2 个闭合括号（finish_reason 仍是 stop）。
+     * 在字符串之外按栈补齐 {} / []，只补齐、不猜内容。
+     */
+    private JsonNode salvage(String content) {
+        int start = -1;
+        for (int i = 0; i < content.length(); i++) {
+            char ch = content.charAt(i);
+            if (ch == '{' || ch == '[') {
+                start = i;
+                break;
+            }
+        }
+        if (start < 0) {
+            return null;
+        }
+        java.util.Deque<Character> stack = new java.util.ArrayDeque<>();
+        boolean inString = false;
+        boolean escaped = false;
+        for (int i = start; i < content.length(); i++) {
+            char ch = content.charAt(i);
+            if (inString) {
+                if (escaped) {
+                    escaped = false;
+                } else if (ch == '\\') {
+                    escaped = true;
+                } else if (ch == '"') {
+                    inString = false;
+                }
+                continue;
+            }
+            if (ch == '"') {
+                inString = true;
+            } else if (ch == '{') {
+                stack.push('}');
+            } else if (ch == '[') {
+                stack.push(']');
+            } else if (ch == '}' || ch == ']') {
+                if (stack.isEmpty() || stack.peek() != ch) {
+                    return null;
+                }
+                stack.pop();
+            }
+        }
+        if (inString || stack.isEmpty()) {
+            return null;
+        }
+        StringBuilder repaired = new StringBuilder(content.substring(start));
+        while (!stack.isEmpty()) {
+            int last = repaired.length() - 1;
+            while (last >= 0 && Character.isWhitespace(repaired.charAt(last))) {
+                last--;
+            }
+            if (last >= 0 && repaired.charAt(last) == ',') {
+                repaired.deleteCharAt(last);
+            }
+            repaired.append(stack.pop());
+        }
+        return aiJson.tryRead(repaired.toString());
     }
 
     private JsonNode readBetween(String content, char open, char close) {

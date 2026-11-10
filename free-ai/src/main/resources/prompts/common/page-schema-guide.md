@@ -112,6 +112,49 @@ PageSchema **没有**顶层 `metrics` 字段，不要发明。指标只用于决
 6. 组件类型只能来自 `componentCatalog`（若提供）；没有目录时，只能沿用模板中已经出现过的类型，不要发明新类型。
 7. 样式、属性、数据绑定的字段名沿用模板；没有把握时保留模板默认值，不要删除字段。
 
+## 页面数据流（requestArgs / variableWrites）
+
+真实页面不是“声明了 API 就会自动取数”，还要把筛选参数传出去、把响应写回变量：
+
+```json
+"apis": {
+  "api_sum": {
+    "sourceType": "api",
+    "autoLoad": true,
+    "url": "/api/newEnergyShaanxi/neMediumLongPositionOverview/sum",
+    "method": "POST",
+    "requestArgs": {
+      "args": {},
+      "argModes": {},
+      "spreadArgs": [{"value": "{{ vars.searchParams }}", "mode": "body"}]
+    },
+    "variableWrites": [{"variable": "overviewData"}],
+    "result": {"code": "status", "codeValue": 200, "data": "data", "msg": "message"}
+  }
+},
+"variables": [
+  {"name": "searchParams", "type": "object",
+   "defaultValue": {"targetDate": [], "unitNameList": [], "page": 1, "pageSize": 24}},
+  {"name": "overviewData", "type": "object",
+   "defaultValue": {"allElectricityCharge": null, "allContractAvgPrice": null}}
+]
+```
+
+配套写法：
+
+- 筛选控件：`config.props.formItem.name` 写 `searchParams.unitNameList` / `searchParams.targetDate`；
+- 查询事件：`callApi` 的 `args` 引用 `{{ vars.searchParams }}`；
+- 指标卡：优先用 `dataList: [{label, value}]`，值写 `{{ vars.overviewData.allElectricityCharge }}`；
+- 图表：优先复制 `referencePages.elements[].props.grids`，`grids[].series[].field` 与 `xField`
+  必须是接口响应字段（如 `timeAxis`、`ce`、`cap`）；
+- 表格：`columns[].field` 必须是响应字段（如 `timeAxis`、`cc`、`ce`），不要用 `dataIndex`。
+
+字段名从 `referencePages.variables[].fields`、`referencePages.apis[].requestArgs/variableWrites`
+里复制；**不要发明** `totalFee`、`avgPrice`、`list`、`date` 这类不存在的字段。
+
+> 数据组件只要绑了 `apiId`，就必须带映射：DataCard 用 `dataList`/`dataField`，
+> 图表用 `grids`/`series`，表格用 `columns`；否则会报 `MISSING_DATA_MAPPING`，生成结果不可用。
+
 ## 参考页面（referencePages）
 
 如果输入里有 `referencePages`，它是同模块已发布页面的骨架，可优先参考：

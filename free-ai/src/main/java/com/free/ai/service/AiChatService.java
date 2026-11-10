@@ -18,6 +18,7 @@ import com.free.ai.client.knowledge.ReferencePageClient;
 import com.free.ai.scene.AiSceneHandler;
 import com.free.ai.scene.SceneRegistry;
 import com.free.ai.semantic.ComponentCatalogEnricher;
+import com.free.ai.semantic.BindingNormalizer;
 import com.free.ai.semantic.PlatformResourceCatalog;
 import com.free.ai.semantic.SemanticContextEnricher;
 import com.free.ai.support.AiJson;
@@ -70,6 +71,7 @@ public class AiChatService {
     private final ComponentCatalogEnricher componentCatalogEnricher;
     private final ComponentCatalogProvider componentCatalogProvider;
     private final ReferencePageClient referencePageClient;
+    private final BindingNormalizer bindingNormalizer;
     private final ScheduledExecutorService aiHeartbeatScheduler;
     private final Semaphore aiStreamSemaphore;
 
@@ -454,6 +456,15 @@ public class AiChatService {
                 || !state.scene.producesPageSchema() || !parsed.isParseOk()
                 || parsed.getSchema() == null || !parsed.getSchema().isObject()) {
             return new ValidationOutcome(content, parsed, 0);
+        }
+
+        // 先从参考页面补齐数据映射，再校验；避免“有 apiId、没有 dataList/series/columns”的空壳页面
+        List<String> bindingWarnings = bindingNormalizer.apply(parsed.getSchema(), state.referencePages);
+        if (!bindingWarnings.isEmpty()) {
+            if (parsed.getWarnings() == null) {
+                parsed.setWarnings(new ArrayList<>());
+            }
+            parsed.getWarnings().addAll(bindingWarnings);
         }
 
         ValidationResult result = safeValidate(parsed);

@@ -24,10 +24,12 @@
 - 如果用户需求含糊，做合理的最小实现，并在 `warnings` 中说明假设。
 - 如果模板为空，仍然输出合法的顶层结构，并生成一个最小可渲染页面。
 - **资源绑定**：数据源 / 字典 / 变量 / 指标只能引用 `platformResources` 中真实存在的 code；
-  按“PageSchema 结构参考”的“资源绑定写法”生成 `apis` / `dicts` / `variables` 和元素绑定，
-  不要只生成样式组件；没有匹配资源时保留静态结构，并在 `warnings` 说明缺什么。
-- **参考页面**：`referencePages` 里的 API / 元素绑定可作为优先参考；可以复用其 method/url/字段，
-  但**不要复制** headers / interceptors / token / mockData。
+  按“PageSchema 结构参考”的“资源绑定写法”和“页面数据流”生成 `apis` / `dicts` / `variables`；
+  API 必须补 `requestArgs`（传 `searchParams`）与 `variableWrites`（把响应写回变量），
+  组件从变量/响应字段取值，不要只声明 apiId。
+- **参考页面**：`referencePages` 里的 API / 变量字段 / `requestArgs` / `variableWrites` 可直接复用；
+  字段名从 `referencePages.variables[].fields` 复制，不要发明 `totalFee/avgPrice/list/date`；
+  不要复制 headers / interceptors / token / mockData。
 - 指标不是 PageSchema 的顶层字段：用指标名称/单位/粒度决定文案，数值绑定到数据源字段或变量。
 
 # 安全

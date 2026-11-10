@@ -1,0 +1,558 @@
+package com.free.ai.semantic;
+
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.node.ArrayNode;
+import com.fasterxml.jackson.databind.node.ObjectNode;
+import org.springframework.stereotype.Component;
+import org.springframework.util.StringUtils;
+
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+
+/**
+ * 生成结果的数据映射补齐器。
+ * <p>
+ * 模型经常能生成 API / 变量，但漏掉 DataCard.dataList、ChartPro.grids、TablePro.columns，
+ * 或把字段名写错（持仓电费 -> ce）。这里按参考页面的“标题 → 字段”做确定性补齐：
+ * 只补缺失/明显错误的绑定字段，不覆盖用户已有布局与文案。
+ */
+@Component
+public class BindingNormalizer {
+
+    public List<String> apply(JsonNode schema, JsonNode referencePages) {
+        if (schema == null || !schema.isObject() || referencePages == null || !referencePages.isArray()) {
+            return List.of();
+        }
+        JsonNode elementsMap = schema.get("elementsMap");
+        if (elementsMap == null || !elementsMap.isObject()) {
+            return List.of();
+        }
+        Map<String, List<ObjectNode>> refs = referenceProps(referencePages);
+        Map<String, List<ObjectNode>> refElements = referenceElements(referencePages);
+        Map<String, ObjectNode> refById = referenceById(referencePages);
+        int cards = 0;
+        int charts = 0;
+        int tables = 0;
+        int filters = 0;
+        Map<String, Integer> cardCursor = new LinkedHashMap<>();
+        var fields = elementsMap.fields();
+        while (fields.hasNext()) {
+            var entry = fields.next();
+            if (!(entry.getValue() instanceof ObjectNode element)) {
+                continue;
+            }
+            ObjectNode config = object(element, "config");
+            ObjectNode props = object(config, "props");
+            String apiId = text(config.path("api"), "apiId");
+            String type = text(element, "type");
+            if (isDataComponent(type)) {
+                ObjectNode ref = dataRef(refs, refById, type, text(element, "id"), cardCursor);
+                boolean changed = false;
+                if ("DataCard".equals(type)) {
+                    changed = ref != null && normalizeCard(props, ref, text(element, "id"));
+                    cards += changed ? 1 : 0;
+                } else if ("ChartPro".equals(type) || "Chart".equals(type)) {
+                    changed = ref != null && normalizeChart(props, ref);
+                    charts += changed ? 1 : 0;
+                } else {
+                    changed = ref != null && normalizeTable(props, ref);
+                    tables += changed ? 1 : 0;
+                }
+                // 图表/表格必须有 API 才可能取数；模型漏写时按接口 URL/名称推断
+                if (!StringUtils.hasText(apiId)
+                        && ("ChartPro".equals(type) || "Chart".equals(type)
+                        || "TablePro".equals(type) || "Table".equals(type))) {
+                    String inferred = inferApiId(schema, type);
+                    if (StringUtils.hasText(inferred)) {
+                        object(config, "api").put("apiId", inferred);
+                        changed = true;
+                    }
+                }
+                continue;
+            }
+            if (!StringUtils.hasText(apiId) && ("Select".equals(type) || "Cascader".equals(type)
+                    || "DatePickerRange".equals(type))) {
+                ObjectNode ref = pickFilter(refElements.getOrDefault(type, List.of()), props);
+                if (ref != null && normalizeFilter(config, props, ref)) {
+                    filters++;
+                }
+                continue;
+            }
+            if (!StringUtils.hasText(apiId)) {
+                continue;
+            }
+        }
+        List<String> warnings = new ArrayList<>();
+        if (cards + charts + tables + filters > 0) {
+            warnings.add("已从参考页面补齐数据映射：指标卡 " + cards + " 个、图表 " + charts
+                    + " 个、表格 " + tables + " 个、筛选 " + filters + " 个；请复核字段口径");
+        }
+        return warnings;
+    }
+
+    private boolean isDataComponent(String type) {
+        return "DataCard".equals(type) || "ChartPro".equals(type) || "Chart".equals(type)
+                || "TablePro".equals(type) || "Table".equals(type);
+    }
+
+    private ObjectNode dataRef(Map<String, List<ObjectNode>> refs, Map<String, ObjectNode> refById,
+                               String type, String elementId, Map<String, Integer> cursor) {
+        if (StringUtils.hasText(elementId) && refById.containsKey(elementId)) {
+            return refById.get(elementId);
+        }
+        if ("DataCard".equals(type)) {
+            List<ObjectNode> list = refs.getOrDefault("DataCard", List.of());
+            return pick(list, cursor.merge("DataCard", 1, Integer::sum) - 1);
+        }
+        if ("ChartPro".equals(type) || "Chart".equals(type)) {
+            return pick(refs.getOrDefault(type, refs.getOrDefault("ChartPro", List.of())), 0);
+        }
+        return pick(refs.getOrDefault(type, refs.getOrDefault("TablePro", List.of())), 0);
+    }
+
+    private String inferApiId(JsonNode schema, String type) {
+        JsonNode apis = schema.get("apis");
+        if (apis == null || !apis.isObject()) {
+            return null;
+        }
+        String fallback = null;
+        var fields = apis.fields();
+        while (fields.hasNext()) {
+            var entry = fields.next();
+            JsonNode api = entry.getValue();
+            String url = text(api, "url");
+            String name = text(api, "name");
+            if (!StringUtils.hasText(url)) {
+                continue;
+            }
+            if (fallback == null) {
+                fallback = entry.getKey();
+            }
+            String lowerUrl = url.toLowerCase(Locale.ROOT);
+            if ("DataCard".equals(type)
+                    && (lowerUrl.endsWith("/sum") || (name != null && name.contains("总览")))) {
+                return entry.getKey();
+            }
+            if (("ChartPro".equals(type) || "Chart".equals(type))
+                    && (lowerUrl.contains("analysis") || (name != null
+                    && (name.contains("图表") || name.contains("趋势"))))) {
+                return entry.getKey();
+            }
+            if (("TablePro".equals(type) || "Table".equals(type))
+                    && (lowerUrl.contains("details") || (name != null
+                    && (name.contains("明细") || name.contains("表格"))))) {
+                return entry.getKey();
+            }
+        }
+        return fallback;
+    }
+
+    private boolean normalizeFilter(ObjectNode config, ObjectNode props, ObjectNode ref) {
+        boolean changed = false;
+        JsonNode refApi = ref.get("api");
+        if (refApi instanceof ObjectNode && !StringUtils.hasText(text(config.path("api"), "apiId"))) {
+            config.set("api", refApi.deepCopy());
+            changed = true;
+        }
+        JsonNode refProps = ref.get("props");
+        if (refProps instanceof ObjectNode refPropNode) {
+            for (String key : List.of("formItem", "placeholder", "multiple")) {
+                if (!props.has(key)) {
+                    JsonNode value = refPropNode.get(key);
+                    if (value != null && !value.isNull()) {
+                        props.set(key, value.deepCopy());
+                        changed = true;
+                    }
+                }
+            }
+        }
+        return changed;
+    }
+
+    private ObjectNode pickFilter(List<ObjectNode> list, ObjectNode props) {
+        if (list == null || list.isEmpty()) {
+            return null;
+        }
+        String name = text(props.path("formItem"), "name");
+        String label = text(props.path("formItem"), "label");
+        String placeholder = text(props, "placeholder");
+        for (ObjectNode ref : list) {
+            String refName = text(ref.path("props").path("formItem"), "name");
+            if (StringUtils.hasText(name) && name.equals(refName)) {
+                return ref;
+            }
+            String refLabel = text(ref.path("props").path("formItem"), "label");
+            if (StringUtils.hasText(label) && label.equals(refLabel)) {
+                return ref;
+            }
+            String refPlaceholder = text(ref.path("props"), "placeholder");
+            if (StringUtils.hasText(placeholder) && placeholder.equals(refPlaceholder)) {
+                return ref;
+            }
+        }
+        return list.get(0);
+    }
+
+    private boolean normalizeCard(ObjectNode props, ObjectNode ref, String elementId) {
+        JsonNode refList = ref.get("dataList");
+        ArrayNode current = array(props, "dataList");
+        boolean changed = false;
+        if (refList != null && refList.isArray() && !refList.isEmpty()) {
+            if (current.isEmpty()) {
+                String token = cardToken(elementId);
+                JsonNode matched = findByLabelToken(refList, token);
+                if (matched != null) {
+                    current.add(matched.deepCopy());
+                } else {
+                    props.set("dataList", refList.deepCopy());
+                }
+                copyIfMissing(props, ref, "labelField");
+                copyIfMissing(props, ref, "valueField");
+                copyIfMissing(props, ref, "emptyText");
+                return true;
+            }
+            for (JsonNode item : current) {
+                if (!(item instanceof ObjectNode card)) {
+                    continue;
+                }
+                String label = text(card, "label");
+                JsonNode matched = findByLabel(refList, label);
+                if (matched != null && matched.hasNonNull("value")) {
+                    card.set("value", matched.get("value").deepCopy());
+                    changed = true;
+                }
+            }
+        }
+        if (!hasText(props, "dataField") && !hasNonEmptyArray(props, "dataList")) {
+            for (String key : List.of("dataField", "labelField", "valueField", "emptyText")) {
+                copyIfMissing(props, ref, key);
+            }
+            changed = true;
+        }
+        return changed;
+    }
+
+    private String cardToken(String elementId) {
+        if (!StringUtils.hasText(elementId)) {
+            return null;
+        }
+        String id = elementId.toLowerCase(Locale.ROOT);
+        if (id.contains("fee") || id.contains("电费")) {
+            return "电费";
+        }
+        if (id.contains("price") || id.contains("avg") || id.contains("均价")) {
+            return "均价";
+        }
+        if (id.contains("qty") || id.contains("quantity") || id.contains("energy")
+                || id.contains("电量")) {
+            return "电量";
+        }
+        return null;
+    }
+
+    private boolean normalizeChart(ObjectNode props, ObjectNode ref) {
+        boolean changed = false;
+        if (!hasNonEmptyArray(props, "grids") && !hasNonEmptyArray(props, "series")
+                && !hasText(props, "dataField")) {
+            return copyMinimalChart(props, ref);
+        }
+        Map<String, String> fieldByName = chartFields(ref);
+        if (fieldByName.isEmpty()) {
+            return false;
+        }
+        changed |= mapSeries(props.get("series"), fieldByName);
+        JsonNode grids = props.get("grids");
+        if (grids != null && grids.isArray()) {
+            for (JsonNode grid : grids) {
+                if (grid.isObject()) {
+                    changed |= mapSeries(grid.get("series"), fieldByName);
+                }
+            }
+        }
+        return changed;
+    }
+
+    /**
+     * 空图表默认只取“一个柱 + 一条线”，避免把参考页面的全部 series 都搬过来。
+     */
+    private boolean copyMinimalChart(ObjectNode props, ObjectNode ref) {
+        for (String key : List.of("xField", "dataField", "yAxis")) {
+            copyIfMissing(props, ref, key);
+        }
+        JsonNode refGrids = ref.get("grids");
+        if (refGrids != null && refGrids.isArray() && !refGrids.isEmpty()) {
+            JsonNode refGrid = refGrids.get(0);
+            ObjectNode grid = refGrid.deepCopy();
+            JsonNode series = refGrid.get("series");
+            JsonNode bar = null;
+            JsonNode line = null;
+            if (series != null && series.isArray()) {
+                for (JsonNode item : series) {
+                    String type = text(item, "type");
+                    if (bar == null && ("bar".equals(type) || "column".equals(type))) {
+                        bar = item;
+                    } else if (line == null && "line".equals(type)) {
+                        line = item;
+                    }
+                }
+            }
+            if (bar != null || line != null) {
+                ArrayNode chosen = grid.putArray("series");
+                if (bar != null) {
+                    chosen.add(bar.deepCopy());
+                }
+                if (line != null) {
+                    chosen.add(line.deepCopy());
+                }
+            }
+            props.putArray("grids").add(grid);
+            return true;
+        }
+        if (ref.get("series") != null) {
+            props.set("series", ref.get("series").deepCopy());
+            return true;
+        }
+        return false;
+    }
+
+    private boolean normalizeTable(ObjectNode props, ObjectNode ref) {
+        JsonNode refColumns = ref.get("columns");
+        ArrayNode current = array(props, "columns");
+        if (refColumns == null || !refColumns.isArray() || refColumns.isEmpty()) {
+            return false;
+        }
+        if (current.isEmpty()) {
+            props.set("columns", refColumns.deepCopy());
+            copyIfMissing(props, ref, "dataField");
+            copyIfMissing(props, ref, "rowKey");
+            return true;
+        }
+        boolean changed = false;
+        for (JsonNode item : current) {
+            if (!(item instanceof ObjectNode column)) {
+                continue;
+            }
+            String title = text(column, "title");
+            JsonNode matched = findByTitle(refColumns, title);
+            if (matched != null && matched.hasNonNull("field")) {
+                column.set("field", matched.get("field").deepCopy());
+                changed = true;
+            }
+        }
+        if (!hasText(props, "dataField")) {
+            copyIfMissing(props, ref, "dataField");
+            changed = true;
+        }
+        return changed;
+    }
+
+    // ---------------------------------------------------------------- 工具
+
+    private Map<String, ObjectNode> referenceById(JsonNode referencePages) {
+        Map<String, ObjectNode> result = new LinkedHashMap<>();
+        for (JsonNode page : referencePages) {
+            JsonNode elements = page.get("elements");
+            if (elements == null || !elements.isArray()) {
+                continue;
+            }
+            for (JsonNode element : elements) {
+                if (!(element instanceof ObjectNode node)) {
+                    continue;
+                }
+                String id = text(node, "id");
+                if (StringUtils.hasText(id) && node.get("props") instanceof ObjectNode) {
+                    result.putIfAbsent(id, node);
+                }
+            }
+        }
+        return result;
+    }
+
+    private Map<String, List<ObjectNode>> referenceElements(JsonNode referencePages) {
+        Map<String, List<ObjectNode>> result = new LinkedHashMap<>();
+        for (JsonNode page : referencePages) {
+            JsonNode elements = page.get("elements");
+            if (elements == null || !elements.isArray()) {
+                continue;
+            }
+            for (JsonNode element : elements) {
+                if (!(element instanceof ObjectNode node)) {
+                    continue;
+                }
+                String type = text(node, "type");
+                if (StringUtils.hasText(type)) {
+                    result.computeIfAbsent(type, k -> new ArrayList<>()).add(node);
+                }
+            }
+        }
+        return result;
+    }
+
+    private Map<String, List<ObjectNode>> referenceProps(JsonNode referencePages) {
+        Map<String, List<ObjectNode>> result = new LinkedHashMap<>();
+        for (JsonNode page : referencePages) {
+            JsonNode elements = page.get("elements");
+            if (elements == null || !elements.isArray()) {
+                continue;
+            }
+            for (JsonNode element : elements) {
+                if (!(element instanceof ObjectNode node)) {
+                    continue;
+                }
+                String type = text(node, "type");
+                JsonNode props = node.get("props");
+                if (StringUtils.hasText(type) && props instanceof ObjectNode propNode) {
+                    result.computeIfAbsent(type, k -> new ArrayList<>()).add(propNode);
+                }
+            }
+        }
+        return result;
+    }
+
+    private ObjectNode pick(List<ObjectNode> list, int index) {
+        if (list == null || list.isEmpty()) {
+            return null;
+        }
+        return list.get(Math.min(Math.max(index, 0), list.size() - 1));
+    }
+
+    private Map<String, String> chartFields(ObjectNode ref) {
+        Map<String, String> result = new LinkedHashMap<>();
+        collectSeries(ref.get("series"), result);
+        JsonNode grids = ref.get("grids");
+        if (grids != null && grids.isArray()) {
+            for (JsonNode grid : grids) {
+                if (grid.isObject()) {
+                    collectSeries(grid.get("series"), result);
+                }
+            }
+        }
+        return result;
+    }
+
+    private void collectSeries(JsonNode series, Map<String, String> result) {
+        if (series == null || !series.isArray()) {
+            return;
+        }
+        for (JsonNode item : series) {
+            String name = text(item, "name");
+            String field = text(item, "field");
+            if (StringUtils.hasText(name) && StringUtils.hasText(field)) {
+                result.putIfAbsent(normalize(name), field);
+            }
+        }
+    }
+
+    private boolean mapSeries(JsonNode series, Map<String, String> fields) {
+        if (series == null || !series.isArray()) {
+            return false;
+        }
+        boolean changed = false;
+        for (JsonNode item : series) {
+            if (!(item instanceof ObjectNode node)) {
+                continue;
+            }
+            String name = text(node, "name");
+            String field = fields.get(normalize(name));
+            if (StringUtils.hasText(field)) {
+                node.put("field", field);
+                changed = true;
+            }
+        }
+        return changed;
+    }
+
+    private JsonNode findByLabel(JsonNode list, String label) {
+        if (!StringUtils.hasText(label)) {
+            return null;
+        }
+        for (JsonNode item : list) {
+            if (label.equals(text(item, "label"))) {
+                return item;
+            }
+        }
+        return null;
+    }
+
+    private JsonNode findByLabelToken(JsonNode list, String token) {
+        if (!StringUtils.hasText(token)) {
+            return null;
+        }
+        for (JsonNode item : list) {
+            String label = text(item, "label");
+            if (label != null && label.contains(token)) {
+                return item;
+            }
+        }
+        return null;
+    }
+
+    private JsonNode findByTitle(JsonNode list, String title) {
+        if (!StringUtils.hasText(title)) {
+            return null;
+        }
+        for (JsonNode item : list) {
+            if (title.equals(text(item, "title"))) {
+                return item;
+            }
+        }
+        return null;
+    }
+
+    private void copyIfMissing(ObjectNode target, ObjectNode source, String key) {
+        if (target.hasNonNull(key) && !target.get(key).isNull()
+                && (target.get(key).isContainerNode() || StringUtils.hasText(target.get(key).asText()))) {
+            return;
+        }
+        JsonNode value = source.get(key);
+        if (value != null && !value.isNull()) {
+            target.set(key, value.deepCopy());
+        }
+    }
+
+    private ObjectNode object(ObjectNode parent, String key) {
+        JsonNode value = parent.get(key);
+        if (value instanceof ObjectNode node) {
+            return node;
+        }
+        ObjectNode node = parent.putObject(key);
+        return node;
+    }
+
+    private ArrayNode array(ObjectNode parent, String key) {
+        JsonNode value = parent.get(key);
+        if (value instanceof ArrayNode node) {
+            return node;
+        }
+        ArrayNode node = parent.putArray(key);
+        return node;
+    }
+
+    private boolean hasText(ObjectNode node, String key) {
+        return StringUtils.hasText(text(node, key));
+    }
+
+    private boolean hasNonEmptyArray(ObjectNode node, String key) {
+        JsonNode value = node.get(key);
+        return value != null && value.isArray() && !value.isEmpty();
+    }
+
+    private String text(JsonNode node, String field) {
+        if (node == null || !node.isObject()) {
+            return null;
+        }
+        JsonNode value = node.get(field);
+        if (value == null || value.isNull() || !value.isValueNode()) {
+            return null;
+        }
+        String text = value.asText();
+        return StringUtils.hasText(text) ? text.trim() : null;
+    }
+
+    private String normalize(String value) {
+        return value == null ? "" : value.trim().toLowerCase(Locale.ROOT);
+    }
+}

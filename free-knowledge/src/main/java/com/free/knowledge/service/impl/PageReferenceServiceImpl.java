@@ -159,6 +159,17 @@ public class PageReferenceServiceImpl implements PageReferenceService {
                 api.put("result", resultMapping);
             }
             api.put("authRequired", nonEmpty(raw.get("headers")) || nonEmpty(raw.get("interceptors")));
+            if (raw.get("autoLoad") instanceof Boolean autoLoad) {
+                api.put("autoLoad", autoLoad);
+            }
+            Map<String, Object> requestArgs = sanitizeRequestArgs(raw.get("requestArgs"));
+            if (requestArgs != null && !requestArgs.isEmpty()) {
+                api.put("requestArgs", requestArgs);
+            }
+            List<Map<String, Object>> variableWrites = sanitizeVariableWrites(raw.get("variableWrites"));
+            if (!variableWrites.isEmpty()) {
+                api.put("variableWrites", variableWrites);
+            }
             result.add(api);
         }
         return result;
@@ -212,6 +223,10 @@ public class PageReferenceServiceImpl implements PageReferenceService {
             put(variable, "name", firstNonBlank(text(raw.get("name")), text(raw.get("code")), entry.getKey()));
             put(variable, "type", text(raw.get("type")));
             put(variable, "description", text(raw.get("description")));
+            Map<String, Object> fields = asMap(raw.get("defaultValue"));
+            if (fields != null && !fields.isEmpty()) {
+                variable.put("fields", new ArrayList<>(fields.keySet()));
+            }
             result.add(variable);
         }
         return result;
@@ -232,9 +247,14 @@ public class PageReferenceServiceImpl implements PageReferenceService {
             put(element, "id", text(raw.get("id")));
             put(element, "type", text(raw.get("type")));
             put(element, "parentId", text(raw.get("parentId")));
-            Map<String, Object> api = sanitizeElementApi(raw.get("api"));
+            Map<String, Object> api = sanitizeElementApi(raw.get("apiBinding") != null
+                    ? raw.get("apiBinding") : raw.get("api"));
             if (api != null) {
                 element.put("api", api);
+            }
+            Map<String, Object> props = asMap(deepSanitize(raw.get("props"), 0));
+            if (props != null && !props.isEmpty()) {
+                element.put("props", props);
             }
             result.add(element);
         }
@@ -250,6 +270,10 @@ public class PageReferenceServiceImpl implements PageReferenceService {
         put(api, "apiId", text(raw.get("apiId")));
         put(api, "sourceField", text(raw.get("sourceField")));
         put(api, "dictType", text(raw.get("dictType")));
+        Object transforms = deepSanitize(raw.get("transforms"), 0);
+        if (transforms != null) {
+            api.put("transforms", transforms);
+        }
         return api.isEmpty() ? null : api;
     }
 
@@ -275,6 +299,86 @@ public class PageReferenceServiceImpl implements PageReferenceService {
             result.add(binding);
         }
         return result;
+    }
+
+    // ---------------------------------------------------------------- 数据流
+
+    private Map<String, Object> sanitizeRequestArgs(Object value) {
+        Map<String, Object> raw = asMap(value);
+        if (raw == null || raw.isEmpty()) {
+            return null;
+        }
+        return asMap(deepSanitize(raw, 0));
+    }
+
+    private List<Map<String, Object>> sanitizeVariableWrites(Object value) {
+        List<Map<String, Object>> result = new ArrayList<>();
+        if (!(value instanceof Collection<?> collection)) {
+            return result;
+        }
+        for (Object item : collection) {
+            Map<String, Object> raw = asMap(item);
+            if (raw == null) {
+                continue;
+            }
+            Map<String, Object> write = new LinkedHashMap<>();
+            put(write, "variable", text(raw.get("variable")));
+            put(write, "sourceField", text(raw.get("sourceField")));
+            if (!write.isEmpty()) {
+                result.add(write);
+            }
+            if (result.size() >= 10) {
+                break;
+            }
+        }
+        return result;
+    }
+
+    private Object deepSanitize(Object value, int depth) {
+        if (depth > 6) {
+            return null;
+        }
+        if (value instanceof Map<?, ?> map) {
+            Map<String, Object> result = new LinkedHashMap<>();
+            for (Map.Entry<?, ?> entry : map.entrySet()) {
+                String key = String.valueOf(entry.getKey());
+                if (isSensitiveKey(key)) {
+                    continue;
+                }
+                Object sanitized = deepSanitize(entry.getValue(), depth + 1);
+                if (sanitized != null) {
+                    result.put(key, sanitized);
+                }
+                if (result.size() >= 50) {
+                    break;
+                }
+            }
+            return result;
+        }
+        if (value instanceof Collection<?> collection) {
+            List<Object> result = new ArrayList<>();
+            for (Object item : collection) {
+                Object sanitized = deepSanitize(item, depth + 1);
+                if (sanitized != null) {
+                    result.add(sanitized);
+                }
+                if (result.size() >= 50) {
+                    break;
+                }
+            }
+            return result;
+        }
+        if (isScalar(value)) {
+            return value;
+        }
+        return null;
+    }
+
+    private boolean isSensitiveKey(String key) {
+        String lower = key == null ? "" : key.toLowerCase(java.util.Locale.ROOT);
+        return lower.contains("token") || lower.contains("secret") || lower.contains("password")
+                || lower.contains("authorization") || lower.contains("cookie")
+                || lower.contains("header") || lower.contains("apikey") || lower.contains("api_key");
     }
 
     // ---------------------------------------------------------------- 工具

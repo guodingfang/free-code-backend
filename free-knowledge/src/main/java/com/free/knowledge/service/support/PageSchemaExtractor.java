@@ -27,7 +27,7 @@ import java.util.TreeMap;
 public class PageSchemaExtractor {
 
     /** 抽取逻辑版本；算法变化时递增，纳入 schemaHash，触发重新索引 */
-    public static final String EXTRACTOR_VERSION = "page-extract-v1";
+    public static final String EXTRACTOR_VERSION = "page-extract-v2";
 
     private static final int MAX_SUMMARY_CHARS = 1_000;
     private static final int MAX_LISTED = 8;
@@ -56,8 +56,21 @@ public class PageSchemaExtractor {
             putIfPresent(summaryElement, "id", id);
             putIfPresent(summaryElement, "type", type);
             putIfPresent(summaryElement, "parentId", asString(element.get("parentId")));
+            Map<String, Object> config = asMap(element.get("config"));
+            Map<String, Object> apiConfig = asMap(config.get("api"));
             String api = asString(element.get("api"));
+            if ((api == null || api.isBlank()) && apiConfig != null) {
+                api = asString(apiConfig.get("apiId"));
+            }
             putIfPresent(summaryElement, "api", api);
+            Map<String, Object> apiBinding = bindingApi(apiConfig);
+            if (!apiBinding.isEmpty()) {
+                summaryElement.put("apiBinding", apiBinding);
+            }
+            Map<String, Object> props = bindingProps(type, element);
+            if (!props.isEmpty()) {
+                summaryElement.put("props", props);
+            }
             elements.add(summaryElement);
 
             if (api != null || id != null) {
@@ -259,6 +272,95 @@ public class PageSchemaExtractor {
             // 理论上不会发生（schema 来自 Jackson 反序列化）；退化为字符串哈希
             return HashUtils.sha256(String.valueOf(schema));
         }
+    }
+
+    private Map<String, Object> bindingApi(Map<String, Object> apiConfig) {
+        if (apiConfig == null || apiConfig.isEmpty()) {
+            return Map.of();
+        }
+        Map<String, Object> result = new LinkedHashMap<>();
+        putIfPresent(result, "apiId", asString(apiConfig.get("apiId")));
+        putIfPresent(result, "sourceField", asString(apiConfig.get("sourceField")));
+        putIfPresent(result, "dictType", asString(apiConfig.get("dictType")));
+        Object transforms = trimValue(apiConfig.get("transforms"), 0);
+        if (transforms != null) {
+            result.put("transforms", transforms);
+        }
+        return result;
+    }
+
+    /**
+     * 只保留“怎么绑定数据”的 props，供参考页面注入；不复制样式与业务文案。
+     */
+    private Map<String, Object> bindingProps(String type, Map<String, Object> element) {
+        if (type == null) {
+            return Map.of();
+        }
+        Map<String, Object> config = asMap(element.get("config"));
+        Map<String, Object> props = asMap(config.get("props"));
+        if (props == null || props.isEmpty()) {
+            return Map.of();
+        }
+        List<String> keys = switch (type) {
+            case "DataCard", "MetricCard" ->
+                    List.of("dataList", "dataField", "labelField", "valueField",
+                            "showIcon", "icon", "iconSize", "emptyText");
+            case "ChartPro", "Chart" ->
+                    List.of("dataField", "xField", "series", "yAxis", "title", "grids");
+            case "TablePro", "Table" ->
+                    List.of("dataField", "columns", "pagination", "rowKey");
+            case "Select", "Cascader", "DatePickerRange", "Input", "InputNumber" ->
+                    List.of("formItem", "placeholder", "mode", "multiple", "allowClear", "options");
+            case "SearchForm" -> List.of("layout");
+            case "CardPro" -> List.of("title");
+            case "Grid" -> List.of("columns", "gap", "gutter");
+            default -> List.of();
+        };
+        Map<String, Object> result = new LinkedHashMap<>();
+        for (String key : keys) {
+            Object value = props.get(key);
+            Object trimmed = trimValue(value, 0);
+            if (trimmed != null) {
+                result.put(key, trimmed);
+            }
+        }
+        return result;
+    }
+
+    private Object trimValue(Object value, int depth) {
+        if (value == null || depth > 6) {
+            return null;
+        }
+        if (value instanceof Map<?, ?> map) {
+            Map<String, Object> result = new LinkedHashMap<>();
+            for (Map.Entry<?, ?> entry : map.entrySet()) {
+                Object child = trimValue(entry.getValue(), depth + 1);
+                if (child != null) {
+                    result.put(String.valueOf(entry.getKey()), child);
+                }
+                if (result.size() >= 20) {
+                    break;
+                }
+            }
+            return result.isEmpty() ? null : result;
+        }
+        if (value instanceof Collection<?> collection) {
+            List<Object> result = new ArrayList<>();
+            for (Object item : collection) {
+                Object child = trimValue(item, depth + 1);
+                if (child != null) {
+                    result.add(child);
+                }
+                if (result.size() >= 20) {
+                    break;
+                }
+            }
+            return result.isEmpty() ? null : result;
+        }
+        if (value instanceof String || value instanceof Number || value instanceof Boolean) {
+            return value;
+        }
+        return null;
     }
 
     private Map<String, Object> asMap(Object value) {

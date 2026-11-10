@@ -26,6 +26,22 @@ class ResultParserTest {
     }
 
     @Test
+    void parsesEnvelopeWithBom() {
+        String content = "\uFEFF{\"type\":\"full\",\"schema\":{\"pageId\":\"2\",\"elements\":[],\"elementsMap\":{}}}";
+        ParsedResult result = parser.parse(content, 1024);
+        assertThat(result.isParseOk()).isTrue();
+        assertThat(result.getSchema().get("pageId").asText()).isEqualTo("2");
+    }
+
+    @Test
+    void salvagesMissingClosingBrace() {
+        String content = "{\"type\":\"full\",\"schema\":{\"pageId\":\"3\",\"elements\":[],\"elementsMap\":{}}";
+        ParsedResult result = parser.parse(content, 1024);
+        assertThat(result.isParseOk()).isTrue();
+        assertThat(result.getSchema().get("pageId").asText()).isEqualTo("3");
+    }
+
+    @Test
     void extractsJsonWithPrefixAndSuffix() {
         ParsedResult result = parser.parse(
                 "好的，结果如下：{\"type\":\"full\",\"schema\":{\"elements\":[]}} 希望有帮助", 1024);

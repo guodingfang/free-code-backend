@@ -28,10 +28,12 @@
 - 数据源 / 字典 / 变量 / 模块引用优先使用 `plan.sections[].dataBindings` 中给出的编码；
   Plan 没写绑定的 section，从 `platformResources` 里选择合适资源并写入 `apis` / `dicts` / `variables`；
   两边都没有时不要编造，保留可渲染的静态结构并在 `warnings` 说明。
-- 按“PageSchema 结构参考”的“资源绑定写法”生成绑定，不要只生成样式组件；
-  指标不是顶层字段，用名称/单位/粒度决定文案，数值绑定到数据源字段或变量。
-- `referencePages` 里的 API（如 `sum/analysis/details`）优先复用；可复制 method/url/字段，
-  不要复制 headers / interceptors / token / mockData。
+- 按“PageSchema 结构参考”的“资源绑定写法”和“页面数据流”生成绑定，不要只生成样式组件；
+  API 必须补 `requestArgs`（传 `searchParams`）与 `variableWrites`（写回 `overviewData` 等变量），
+  组件从变量/响应字段取值；字段名从 `referencePages.variables[].fields` 与 Plan `dataBindings` 复制，
+  不要发明 `totalFee/avgPrice/list/date`。
+- `referencePages` 里的 API（如 `sum/analysis/details`）优先复用；可复制 method/url/字段/requestArgs/
+  variableWrites，但不要复制 headers / interceptors / token / mockData。
 - `elements` 与 `elementsMap` 必须互相同步，所有 id 唯一，`children` / `parentId` 引用一致。
 - 页面名称贴合 `plan.summary`；默认简体中文，`locale` 明确不是 `zh-CN` 时使用对应语言。
 - 不要引入外部图片、脚本、样式表或不可信 URL。

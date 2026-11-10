@@ -104,21 +104,72 @@ public class PageSchemaValidator {
         }
         String coverage = checkProps(byId, catalog, warnings, seen);
         checkResources(schema, warnings, errors, seen);
-        checkBindingCoverage(byId, warnings, seen);
-        checkBindingRefs(schema, byId, errors, warnings, seen);
+        checkBindingCoverage(elementsMap, warnings, seen);
+        checkBindingRefs(schema, elementsMap, errors, warnings, seen);
+        checkDataMapping(elementsMap, errors, seen);
         return coverage;
+    }
+
+    /**
+     * 数据组件绑了 API 却没有字段映射，渲染时一定是空壳；作为可修复错误交给 repair。
+     */
+    private void checkDataMapping(JsonNode elementsMap, List<ValidationIssue> errors, Set<String> seen) {
+        var fields = elementsMap.fields();
+        while (fields.hasNext()) {
+            var entry = fields.next();
+            JsonNode element = entry.getValue();
+            JsonNode config = element.get("config");
+            if (config == null || !config.isObject()) {
+                continue;
+            }
+            JsonNode api = config.get("api");
+            String apiId = api == null ? null : text(api, "apiId");
+            if (!StringUtils.hasText(apiId)) {
+                continue;
+            }
+            JsonNode props = config.get("props");
+            String type = text(element, "type");
+            boolean missing = false;
+            if ("DataCard".equals(type)) {
+                missing = !hasNonEmptyArray(props, "dataList") && !hasText(props, "dataField");
+            } else if ("ChartPro".equals(type) || "Chart".equals(type)) {
+                missing = !hasNonEmptyArray(props, "grids") && !hasNonEmptyArray(props, "series")
+                        && !hasText(props, "dataField");
+            } else if ("TablePro".equals(type) || "Table".equals(type)) {
+                missing = !hasNonEmptyArray(props, "columns") && !hasText(props, "dataField");
+            }
+            if (missing) {
+                add(errors, seen, issue("MISSING_DATA_MAPPING",
+                        "/elementsMap/" + entry.getKey() + "/config/props",
+                        entry.getKey(), "数据组件已绑定 API，但缺少 dataList / series / columns 字段映射"));
+            }
+        }
+    }
+
+    private boolean hasNonEmptyArray(JsonNode node, String field) {
+        if (node == null || !node.isObject()) {
+            return false;
+        }
+        JsonNode value = node.get(field);
+        return value != null && value.isArray() && !value.isEmpty();
+    }
+
+    private boolean hasText(JsonNode node, String field) {
+        return StringUtils.hasText(text(node, field));
     }
 
     /**
      * 校验元素级绑定引用：apiId / dictType / {{ vars.x }} 必须能在页面里找到定义。
      */
-    private void checkBindingRefs(JsonNode schema, Map<String, JsonNode> byId,
+    private void checkBindingRefs(JsonNode schema, JsonNode elementsMap,
                                   List<ValidationIssue> errors, List<ValidationIssue> warnings,
                                   Set<String> seen) {
         Set<String> apiIds = fieldNames(schema.get("apis"));
         Set<String> dictTypes = dictTypes(schema.get("dicts"));
         Set<String> variables = variableNames(schema.get("variables"));
-        for (Map.Entry<String, JsonNode> entry : byId.entrySet()) {
+        var fields = elementsMap.fields();
+        while (fields.hasNext()) {
+            var entry = fields.next();
             JsonNode element = entry.getValue();
             JsonNode api = elementApi(element);
             if (api != null) {
@@ -216,10 +267,13 @@ public class PageSchemaValidator {
     /**
      * 数据展示组件没有接口绑定、也没有变量引用：该组件大概率只是静态占位。
      */
-    private void checkBindingCoverage(Map<String, JsonNode> byId, List<ValidationIssue> warnings,
+    private void checkBindingCoverage(JsonNode elementsMap, List<ValidationIssue> warnings,
                                       Set<String> seen) {
         List<String> unbound = new ArrayList<>();
-        for (JsonNode element : byId.values()) {
+        var fields = elementsMap.fields();
+        while (fields.hasNext()) {
+            var entry = fields.next();
+            JsonNode element = entry.getValue();
             String type = text(element, "type");
             if (type == null || !DATA_COMPONENTS.contains(type)) {
                 continue;
@@ -607,21 +661,7 @@ public class PageSchemaValidator {
             }
         }
 
-        Map<String, String> variables = collectVariableRefs(schema);
-        if (!variables.isEmpty()) {
-            if (snapshot.variableAvailable()) {
-                for (Map.Entry<String, String> entry : variables.entrySet()) {
-                    if (!snapshot.variableCodes().contains(entry.getKey())) {
-                        add(errors, seen, issue("MISSING_RESOURCE", entry.getValue(), null,
-                                "变量不存在: " + entry.getKey()));
-                    }
-                }
-            } else {
-                add(warnings, seen, issue("RESOURCE_UNREACHABLE", "/variables", null,
-                        "变量清单不可用，已跳过变量引用校验"));
-            }
-        }
-
+        // 页面变量是“定义”，不是全局资源引用；引用未定义变量由 UNKNOWN_VARIABLE 负责
         String moduleId = text(schema, "moduleId");
         if (StringUtils.hasText(moduleId)) {
             if (snapshot.moduleAvailable()) {
