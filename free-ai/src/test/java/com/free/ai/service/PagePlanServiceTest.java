@@ -8,6 +8,7 @@ import com.free.ai.client.chat.UpstreamErrorMapper;
 import com.free.ai.client.knowledge.ComponentCatalogProvider;
 import com.free.ai.client.knowledge.KnowledgeClient;
 import com.free.ai.client.knowledge.MetricsClient;
+import com.free.ai.client.knowledge.ReferencePageClient;
 import com.free.ai.client.page.PageResourceClient;
 import com.free.ai.config.AiProperties;
 import com.free.ai.model.document.AiPageDraftDoc;
@@ -50,6 +51,7 @@ class PagePlanServiceTest {
     private final KnowledgeClient knowledgeClient = mock(KnowledgeClient.class);
     private final ComponentCatalogProvider catalogProvider = mock(ComponentCatalogProvider.class);
     private final MetricsClient metricsClient = mock(MetricsClient.class);
+    private final ReferencePageClient referencePageClient = mock(ReferencePageClient.class);
     private final PageResourceClient resourceClient = mock(PageResourceClient.class);
     private final AiPageDraftRepository draftRepository = mock(AiPageDraftRepository.class);
 
@@ -64,7 +66,8 @@ class PagePlanServiceTest {
 
         service = new PagePlanService(properties, planScene, chatProvider, conversationService,
                 new HistoryBuilder(), knowledgeClient, catalogProvider, metricsClient,
-                resourceClient, draftRepository, aiJson, new UpstreamErrorMapper());
+                referencePageClient, resourceClient, draftRepository, aiJson,
+                new UpstreamErrorMapper());
 
         when(catalogProvider.fetchCatalog()).thenReturn(aiJson.read("[{\"type\":\"line-chart\"}]"));
         when(resourceClient.snapshot()).thenReturn(new PageResourceClient.ResourceSnapshot(
@@ -72,7 +75,7 @@ class PagePlanServiceTest {
                 true, Set.of("month"), true, Set.of("101")));
         when(metricsClient.resolve(any(), any(), any(), anyInt()))
                 .thenReturn(MetricsClient.ResolveResult.available(List.of()));
-        when(planScene.buildMessages(any(), any(), any(), any(), any(), any()))
+        when(planScene.buildMessages(any(), any(), any(), any(), any(), any(), any()))
                 .thenReturn(List.of());
         when(draftRepository.save(any(AiPageDraftDoc.class)))
                 .thenAnswer(invocation -> invocation.getArgument(0));
@@ -219,7 +222,7 @@ class PagePlanServiceTest {
 
         ArgumentCaptor<PagePlanScene.ReplanContext> replanCaptor =
                 ArgumentCaptor.forClass(PagePlanScene.ReplanContext.class);
-        verify(planScene).buildMessages(any(), any(), any(), any(), any(), replanCaptor.capture());
+        verify(planScene).buildMessages(any(), any(), any(), any(), any(), any(), replanCaptor.capture());
         PagePlanScene.ReplanContext replan = replanCaptor.getValue();
         assertThat(replan.round()).isEqualTo(2);
         assertThat(replan.parentPlanId()).isEqualTo("d1");

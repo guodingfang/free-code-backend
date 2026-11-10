@@ -58,10 +58,28 @@ public class MetricsClient {
         if (!StringUtils.hasText(config.getInternalToken())) {
             return ResolveResult.unavailable("未配置内部凭证");
         }
-        if ((codes == null || codes.isEmpty()) && !StringUtils.hasText(query)) {
-            return ResolveResult.available(List.of());
+        ResolveResult result = request(codes, query, moduleId, limit,
+                serviceId, config.getInternalToken());
+        // query 没命中时，回退到 module / 最近 active 指标，避免 Plan 完全没有指标可用
+        if (result.available() && result.isEmpty() && StringUtils.hasText(query)) {
+            ResolveResult fallback = request(null, null, moduleId, limit,
+                    serviceId, config.getInternalToken());
+            if (fallback.available() && !fallback.isEmpty()) {
+                return fallback;
+            }
+            if (moduleId != null) {
+                fallback = request(null, null, null, limit,
+                        serviceId, config.getInternalToken());
+                if (fallback.available() && !fallback.isEmpty()) {
+                    return fallback;
+                }
+            }
         }
+        return result;
+    }
 
+    private ResolveResult request(List<String> codes, String query, Long moduleId, int limit,
+                                  String serviceId, String token) {
         Map<String, Object> body = new LinkedHashMap<>();
         if (codes != null && !codes.isEmpty()) {
             body.put("codes", codes);
@@ -76,7 +94,7 @@ public class MetricsClient {
 
         HttpHeaders headers = new HttpHeaders();
         headers.setContentType(MediaType.APPLICATION_JSON);
-        headers.set("X-Internal-Token", config.getInternalToken());
+        headers.set("X-Internal-Token", token);
         try {
             String response = knowledgeRetrieveRestTemplate.postForObject(
                     "http://" + serviceId + RESOLVE_PATH,

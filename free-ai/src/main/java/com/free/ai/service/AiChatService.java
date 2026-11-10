@@ -14,6 +14,7 @@ import com.free.ai.model.dto.ChatStreamDTO;
 import com.free.ai.model.vo.AiConfigVO;
 import com.free.ai.prompt.HistoryBuilder;
 import com.free.ai.client.knowledge.ComponentCatalogProvider;
+import com.free.ai.client.knowledge.ReferencePageClient;
 import com.free.ai.scene.AiSceneHandler;
 import com.free.ai.scene.SceneRegistry;
 import com.free.ai.semantic.ComponentCatalogEnricher;
@@ -68,6 +69,7 @@ public class AiChatService {
     private final PlatformResourceCatalog platformResourceCatalog;
     private final ComponentCatalogEnricher componentCatalogEnricher;
     private final ComponentCatalogProvider componentCatalogProvider;
+    private final ReferencePageClient referencePageClient;
     private final ScheduledExecutorService aiHeartbeatScheduler;
     private final Semaphore aiStreamSemaphore;
 
@@ -148,6 +150,7 @@ public class AiChatService {
         List<com.free.ai.client.chat.ChatMessage> messages;
         List<String> enrichWarnings = new ArrayList<>();
         JsonNode platformResources = null;
+        JsonNode referencePages = null;
         try {
             ticket = quotaService.acquire(userId);
             if (conversationRef == null) {
@@ -173,6 +176,10 @@ public class AiChatService {
                 }
                 enrichWarnings.addAll(catalog.warnings());
                 fillAndEnrichComponentCatalog(dto);
+                referencePages = referencePageClient.fetch(dto.getMessage(), moduleIdOf(dto), 3);
+                if (referencePages != null && !referencePages.isEmpty()) {
+                    dto.getContext().getExtra().put("referencePages", referencePages);
+                }
             }
 
             // 再补齐 Plan 引用到的字典项 / 数据源契约 / 指标定义
@@ -228,6 +235,7 @@ public class AiChatService {
         state.startedAt = System.currentTimeMillis();
         state.enrichWarnings = enrichWarnings;
         state.platformResources = platformResources;
+        state.referencePages = referencePages;
         AiProperties.Stream streamOptions = properties.getStream();
         state.deltaPacer = streamOptions.isThrottleEnabled()
                 ? new DeltaPacer(streamOptions.getChunkChars(), streamOptions.getInterval(),
@@ -458,7 +466,8 @@ public class AiChatService {
 
         if (!truncated && !result.getErrors().isEmpty() && rounds < maxRounds && budgetLeft) {
             PageRepairService.RepairOutcome outcome =
-                    pageRepairService.repair(parsed.getSchema(), result, state.platformResources);
+                    pageRepairService.repair(parsed.getSchema(), result,
+                            state.platformResources, state.referencePages);
             if (outcome != null && outcome.parsed() != null && outcome.parsed().isParseOk()
                     && outcome.parsed().getSchema() != null && outcome.parsed().getSchema().isObject()) {
                 ParsedResult repaired = outcome.parsed();
@@ -954,6 +963,7 @@ public class AiChatService {
         private long startedAt;
         private List<String> enrichWarnings = List.of();
         private JsonNode platformResources;
+        private JsonNode referencePages;
 
         private final AtomicBoolean finalized = new AtomicBoolean(false);
         private final AtomicBoolean released = new AtomicBoolean(false);

@@ -80,15 +80,22 @@ public class PagePlanScene implements AiSceneHandler {
      */
     public List<ChatMessage> buildMessages(PagePlanDTO dto, List<ChatMessage> history,
                                            JsonNode retrieved, JsonNode catalog, JsonNode resources) {
-        return buildMessages(dto, history, retrieved, catalog, resources, null);
+        return buildMessages(dto, history, retrieved, catalog, resources, null, null);
     }
 
-    /**
-     * @param replan 再规划上下文；首次规划为 null
-     */
     public List<ChatMessage> buildMessages(PagePlanDTO dto, List<ChatMessage> history,
                                            JsonNode retrieved, JsonNode catalog, JsonNode resources,
                                            ReplanContext replan) {
+        return buildMessages(dto, history, retrieved, catalog, resources, null, replan);
+    }
+
+    /**
+     * @param referencePages 同模块已发布页面的骨架（API/字典/变量/绑定），可为 null
+     * @param replan         再规划上下文；首次规划为 null
+     */
+    public List<ChatMessage> buildMessages(PagePlanDTO dto, List<ChatMessage> history,
+                                           JsonNode retrieved, JsonNode catalog, JsonNode resources,
+                                           JsonNode referencePages, ReplanContext replan) {
         List<ChatMessage> messages = new ArrayList<>();
         messages.add(ChatMessage.system(prompts.get(systemPromptPath())));
         if (history != null) {
@@ -112,6 +119,9 @@ public class PagePlanScene implements AiSceneHandler {
         }
         if (resources != null && !resources.isNull() && !resources.isEmpty()) {
             payload.put("resources", resources);
+        }
+        if (referencePages != null && !referencePages.isNull() && !referencePages.isEmpty()) {
+            payload.put("referencePages", referencePages);
         }
         if (retrieved != null && !retrieved.isNull() && !retrieved.isEmpty()) {
             payload.put("knowledge", retrieved);

@@ -1,0 +1,376 @@
+package com.free.knowledge.service.impl;
+
+import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+import com.free.knowledge.mapper.RqPageIndexMapper;
+import com.free.knowledge.model.document.PageLogicDoc;
+import com.free.knowledge.model.dto.PageReferenceQueryDTO;
+import com.free.knowledge.model.entity.RqPageIndex;
+import com.free.knowledge.model.vo.PageReferenceVO;
+import com.free.knowledge.service.PageReferenceService;
+import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
+import org.springframework.data.domain.Sort;
+import org.springframework.data.mongodb.core.MongoTemplate;
+import org.springframework.data.mongodb.core.query.Criteria;
+import org.springframework.data.mongodb.core.query.Query;
+import org.springframework.stereotype.Service;
+import org.springframework.util.StringUtils;
+
+import java.util.ArrayList;
+import java.util.Collection;
+import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+
+/**
+ * 参考页面：从 MySQL 页面索引 + Mongo 页面逻辑快照里抽“怎么写页面”的骨架。
+ * <p>
+ * 安全边界：headers / interceptors / mockData / props / style 一律不返回；
+ * 拦截器只保留 authRequired 布尔值，真实值不离开知识域。
+ */
+@Slf4j
+@Service
+@RequiredArgsConstructor
+public class PageReferenceServiceImpl implements PageReferenceService {
+
+    private static final int MAX_PAGES = 5;
+    private static final int DEFAULT_PAGES = 3;
+    private static final int MAX_APIS = 20;
+    private static final int MAX_DICTS = 20;
+    private static final int MAX_VARIABLES = 30;
+    private static final int MAX_ELEMENTS = 50;
+    private static final int MAX_BINDINGS = 50;
+    private static final int MAX_FIELDS = 30;
+
+    private final RqPageIndexMapper pageIndexMapper;
+    private final MongoTemplate mongoTemplate;
+
+    @Override
+    public List<PageReferenceVO> reference(PageReferenceQueryDTO dto) {
+        int limit = dto == null || dto.getLimit() == null
+                ? DEFAULT_PAGES : Math.min(Math.max(dto.getLimit(), 1), MAX_PAGES);
+        String rawKeyword = dto == null || !StringUtils.hasText(dto.getQuery())
+                ? null : dto.getQuery().trim();
+        String keyword = rawKeyword != null && rawKeyword.length() > 100
+                ? rawKeyword.substring(0, 100) : rawKeyword;
+        Long moduleId = dto == null ? null : dto.getModuleId();
+
+        LambdaQueryWrapper<RqPageIndex> wrapper = new LambdaQueryWrapper<RqPageIndex>()
+                .eq(moduleId != null, RqPageIndex::getModuleId, moduleId)
+                .and(keyword != null, w -> w
+                        .like(RqPageIndex::getPageName, keyword)
+                        .or()
+                        .like(RqPageIndex::getSummary, keyword))
+                .orderByDesc(RqPageIndex::getLastIndexedAt)
+                .last("LIMIT " + limit);
+        List<RqPageIndex> indexes = pageIndexMapper.selectList(wrapper);
+        // 整句需求通常匹配不到页面名：同模块内退回“最近索引的页面”
+        if (indexes.isEmpty() && keyword != null && moduleId != null) {
+            indexes = pageIndexMapper.selectList(new LambdaQueryWrapper<RqPageIndex>()
+                    .eq(RqPageIndex::getModuleId, moduleId)
+                    .orderByDesc(RqPageIndex::getLastIndexedAt)
+                    .last("LIMIT " + limit));
+        }
+        if (indexes.isEmpty()) {
+            return List.of();
+        }
+        List<PageReferenceVO> result = new ArrayList<>();
+        for (RqPageIndex index : indexes) {
+            PageLogicDoc logic = loadLogic(index);
+            if (logic == null) {
+                continue;
+            }
+            result.add(toVO(index, logic));
+        }
+        return result;
+    }
+
+    private PageLogicDoc loadLogic(RqPageIndex index) {
+        try {
+            Query query = new Query(Criteria.where("pageId").is(index.getPageId()));
+            if (StringUtils.hasText(index.getSchemaHash())) {
+                query.addCriteria(Criteria.where("schemaHash").is(index.getSchemaHash()));
+            }
+            query.with(Sort.by(Sort.Direction.DESC, "version")).limit(1);
+            return mongoTemplate.findOne(query, PageLogicDoc.class);
+        } catch (RuntimeException e) {
+            log.debug("页面逻辑快照读取失败: pageId={}, error={}", index.getPageId(), e.getMessage());
+            return null;
+        }
+    }
+
+    private PageReferenceVO toVO(RqPageIndex index, PageLogicDoc logic) {
+        PageReferenceVO vo = new PageReferenceVO();
+        vo.setPageId(index.getPageId());
+        vo.setPageName(firstNonBlank(index.getPageName(), logic.getSummary()));
+        vo.setVersion(logic.getVersion());
+        vo.setSchemaHash(logic.getSchemaHash());
+        vo.setSummary(logic.getSummary());
+        vo.setApis(sanitizeApis(logic.getApis()));
+        vo.setDicts(sanitizeDicts(logic.getDicts()));
+        vo.setVariables(sanitizeVariables(logic.getVariables()));
+        vo.setElements(sanitizeElements(logic.getElements()));
+        vo.setBindings(sanitizeBindings(logic.getBindings()));
+        return vo;
+    }
+
+    // ---------------------------------------------------------------- API
+
+    private List<Map<String, Object>> sanitizeApis(Map<String, Object> apis) {
+        if (apis == null || apis.isEmpty()) {
+            return List.of();
+        }
+        List<Map<String, Object>> result = new ArrayList<>();
+        for (Map.Entry<String, Object> entry : apis.entrySet()) {
+            if (result.size() >= MAX_APIS) {
+                break;
+            }
+            Map<String, Object> raw = asMap(entry.getValue());
+            if (raw == null) {
+                continue;
+            }
+            Map<String, Object> api = new LinkedHashMap<>();
+            put(api, "id", firstNonBlank(text(raw.get("id")), entry.getKey()));
+            put(api, "code", text(raw.get("code")));
+            put(api, "name", text(raw.get("name")));
+            put(api, "method", text(raw.get("method")));
+            put(api, "url", stripQuery(text(raw.get("url"))));
+            put(api, "sourceType", text(raw.get("sourceType")));
+
+            Map<String, Object> source = asMap(raw.get("source"));
+            boolean global = source != null && "reference".equals(String.valueOf(source.get("mode")));
+            api.put("scope", global ? "global" : "page");
+            if (global) {
+                put(api, "dataSourceCode", text(raw.get("code")));
+            }
+            List<String> requestFields = new ArrayList<>(extractKeys(raw.get("params")));
+            for (String key : extractKeys(raw.get("body"))) {
+                if (!requestFields.contains(key)) {
+                    requestFields.add(key);
+                }
+            }
+            if (!requestFields.isEmpty()) {
+                api.put("requestFields", requestFields.subList(0, Math.min(MAX_FIELDS, requestFields.size())));
+            }
+            Map<String, Object> resultMapping = sanitizeResult(raw.get("result"));
+            if (resultMapping != null) {
+                api.put("result", resultMapping);
+            }
+            api.put("authRequired", nonEmpty(raw.get("headers")) || nonEmpty(raw.get("interceptors")));
+            result.add(api);
+        }
+        return result;
+    }
+
+    private Map<String, Object> sanitizeResult(Object value) {
+        Map<String, Object> raw = asMap(value);
+        if (raw == null || raw.isEmpty()) {
+            return null;
+        }
+        Map<String, Object> result = new LinkedHashMap<>();
+        for (String key : List.of("code", "codeValue", "data", "msg")) {
+            Object item = raw.get(key);
+            if (item != null && isScalar(item)) {
+                result.put(key, item);
+            }
+        }
+        return result.isEmpty() ? null : result;
+    }
+
+    // ---------------------------------------------------------------- 字典 / 变量
+
+    private List<Map<String, Object>> sanitizeDicts(Object rawDicts) {
+        List<Map<String, Object>> result = new ArrayList<>();
+        for (Map.Entry<String, Map<String, Object>> entry : entries(rawDicts).entrySet()) {
+            if (result.size() >= MAX_DICTS) {
+                break;
+            }
+            Map<String, Object> raw = entry.getValue();
+            Map<String, Object> dict = new LinkedHashMap<>();
+            put(dict, "dictType", firstNonBlank(text(raw.get("dictType")), entry.getKey()));
+            put(dict, "name", firstNonBlank(text(raw.get("dictTypeName")), text(raw.get("name"))));
+            put(dict, "description", text(raw.get("description")));
+            Map<String, Object> source = asMap(raw.get("source"));
+            if (source != null) {
+                put(dict, "moduleCode", text(source.get("moduleCode")));
+            }
+            result.add(dict);
+        }
+        return result;
+    }
+
+    private List<Map<String, Object>> sanitizeVariables(Object rawVariables) {
+        List<Map<String, Object>> result = new ArrayList<>();
+        for (Map.Entry<String, Map<String, Object>> entry : entries(rawVariables).entrySet()) {
+            if (result.size() >= MAX_VARIABLES) {
+                break;
+            }
+            Map<String, Object> raw = entry.getValue();
+            Map<String, Object> variable = new LinkedHashMap<>();
+            put(variable, "name", firstNonBlank(text(raw.get("name")), text(raw.get("code")), entry.getKey()));
+            put(variable, "type", text(raw.get("type")));
+            put(variable, "description", text(raw.get("description")));
+            result.add(variable);
+        }
+        return result;
+    }
+
+    // ---------------------------------------------------------------- 元素 / 绑定
+
+    private List<Map<String, Object>> sanitizeElements(List<Map<String, Object>> elements) {
+        if (elements == null || elements.isEmpty()) {
+            return List.of();
+        }
+        List<Map<String, Object>> result = new ArrayList<>();
+        for (Map<String, Object> raw : elements) {
+            if (result.size() >= MAX_ELEMENTS) {
+                break;
+            }
+            Map<String, Object> element = new LinkedHashMap<>();
+            put(element, "id", text(raw.get("id")));
+            put(element, "type", text(raw.get("type")));
+            put(element, "parentId", text(raw.get("parentId")));
+            Map<String, Object> api = sanitizeElementApi(raw.get("api"));
+            if (api != null) {
+                element.put("api", api);
+            }
+            result.add(element);
+        }
+        return result;
+    }
+
+    private Map<String, Object> sanitizeElementApi(Object value) {
+        Map<String, Object> raw = asMap(value);
+        if (raw == null || raw.isEmpty()) {
+            return null;
+        }
+        Map<String, Object> api = new LinkedHashMap<>();
+        put(api, "apiId", text(raw.get("apiId")));
+        put(api, "sourceField", text(raw.get("sourceField")));
+        put(api, "dictType", text(raw.get("dictType")));
+        return api.isEmpty() ? null : api;
+    }
+
+    private List<Map<String, Object>> sanitizeBindings(List<Map<String, Object>> bindings) {
+        if (bindings == null || bindings.isEmpty()) {
+            return List.of();
+        }
+        List<Map<String, Object>> result = new ArrayList<>();
+        for (Map<String, Object> raw : bindings) {
+            if (result.size() >= MAX_BINDINGS) {
+                break;
+            }
+            Map<String, Object> binding = new LinkedHashMap<>();
+            put(binding, "elementId", text(raw.get("elementId")));
+            put(binding, "type", text(raw.get("type")));
+            Object rawApi = raw.get("api");
+            Map<String, Object> apiMap = asMap(rawApi);
+            put(binding, "apiId", apiMap != null
+                    ? text(apiMap.get("apiId")) : text(rawApi));
+            put(binding, "dataSourceCode", text(raw.get("dataSourceCode")));
+            putList(binding, "dictTypes", raw.get("dictTypes"));
+            putList(binding, "variableCodes", raw.get("variableCodes"));
+            result.add(binding);
+        }
+        return result;
+    }
+
+    // ---------------------------------------------------------------- 工具
+
+    private Map<String, Map<String, Object>> entries(Object raw) {
+        Map<String, Map<String, Object>> result = new LinkedHashMap<>();
+        if (raw instanceof List<?> list) {
+            for (Object item : list) {
+                Map<String, Object> map = asMap(item);
+                if (map == null) {
+                    continue;
+                }
+                String key = firstNonBlank(text(map.get("dictType")), text(map.get("name")),
+                        text(map.get("code")), String.valueOf(result.size()));
+                result.putIfAbsent(key, map);
+            }
+        } else if (raw instanceof Map<?, ?> map) {
+            for (Map.Entry<?, ?> entry : map.entrySet()) {
+                Map<String, Object> value = asMap(entry.getValue());
+                if (value != null) {
+                    result.putIfAbsent(String.valueOf(entry.getKey()), value);
+                }
+            }
+        }
+        return result;
+    }
+
+    private List<String> extractKeys(Object value) {
+        Map<String, Object> map = asMap(value);
+        if (map == null || map.isEmpty()) {
+            return new ArrayList<>();
+        }
+        return new ArrayList<>(map.keySet());
+    }
+
+    private boolean nonEmpty(Object value) {
+        if (value instanceof Map<?, ?> map) {
+            return !map.isEmpty();
+        }
+        if (value instanceof Collection<?> collection) {
+            return !collection.isEmpty();
+        }
+        return value != null;
+    }
+
+    private boolean isScalar(Object value) {
+        return value instanceof String || value instanceof Number || value instanceof Boolean;
+    }
+
+    private String stripQuery(String url) {
+        if (!StringUtils.hasText(url)) {
+            return null;
+        }
+        int query = url.indexOf('?');
+        int fragment = url.indexOf('#');
+        int end = query < 0 ? fragment : (fragment < 0 ? query : Math.min(query, fragment));
+        return end < 0 ? url : url.substring(0, end);
+    }
+
+    private Map<String, Object> asMap(Object value) {
+        if (!(value instanceof Map<?, ?> map)) {
+            return null;
+        }
+        Map<String, Object> result = new LinkedHashMap<>();
+        for (Map.Entry<?, ?> entry : map.entrySet()) {
+            result.put(String.valueOf(entry.getKey()), entry.getValue());
+        }
+        return result;
+    }
+
+    private String text(Object value) {
+        if (value == null) {
+            return null;
+        }
+        String text = String.valueOf(value).trim();
+        return text.isEmpty() ? null : text;
+    }
+
+    private String firstNonBlank(String... values) {
+        for (String value : values) {
+            if (StringUtils.hasText(value)) {
+                return value;
+            }
+        }
+        return null;
+    }
+
+    private void put(Map<String, Object> target, String key, String value) {
+        if (StringUtils.hasText(value)) {
+            target.put(key, value);
+        }
+    }
+
+    private void putList(Map<String, Object> target, String key, Object value) {
+        if (value instanceof Collection<?> collection && !collection.isEmpty()) {
+            target.put(key, new ArrayList<>(collection));
+        }
+    }
+}

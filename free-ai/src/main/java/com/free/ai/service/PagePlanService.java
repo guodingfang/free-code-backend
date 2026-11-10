@@ -10,6 +10,7 @@ import com.free.ai.client.chat.ChatRequest;
 import com.free.ai.client.knowledge.ComponentCatalogProvider;
 import com.free.ai.client.knowledge.KnowledgeClient;
 import com.free.ai.client.knowledge.MetricsClient;
+import com.free.ai.client.knowledge.ReferencePageClient;
 import com.free.ai.client.chat.MappedError;
 import com.free.ai.client.page.PageResourceClient;
 import com.free.ai.client.chat.UpstreamErrorMapper;
@@ -73,6 +74,7 @@ public class PagePlanService {
     private final KnowledgeClient knowledgeClient;
     private final ComponentCatalogProvider componentCatalogProvider;
     private final MetricsClient metricsClient;
+    private final ReferencePageClient referencePageClient;
     private final PageResourceClient pageResourceClient;
     private final AiPageDraftRepository draftRepository;
     private final AiJson aiJson;
@@ -144,11 +146,13 @@ public class PagePlanService {
         if (resources.isEmpty()) {
             warnings.add("资源清单不可用，规划中的数据源/字典/变量绑定未经确认");
         }
+        JsonNode referencePages = referencePageClient.fetch(retrieveQuery,
+                parseLongOrNull(context.getModuleId()), 3);
 
         ReplanContext replan = parent == null ? null
                 : new ReplanContext(parent.getId(), round, previousPlan, answers, feedback);
         List<ChatMessage> messages = planScene.buildMessages(dto, history, knowledgePayload,
-                catalog, resources, replan);
+                catalog, resources, referencePages, replan);
         AiProperties.SceneOptions options = sceneOptions();
         ChatRequest request = ChatRequest.builder()
                 .model(modelOf(options))

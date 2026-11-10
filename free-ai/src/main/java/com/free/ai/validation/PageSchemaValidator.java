@@ -17,6 +17,8 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 /**
  * 生成结果的确定性校验：结构、元素 id、组件类型、父子关系、props 契约、资源引用。
@@ -38,6 +40,8 @@ public class PageSchemaValidator {
     private static final Set<String> DATA_COMPONENTS = Set.of(
             "DataCard", "MetricCard", "LineChart", "BarChart", "PieChart",
             "DataTable", "Table", "Chart", "List");
+
+    private static final Pattern VAR_REF = Pattern.compile("\\{\\{\\s*vars\\.([A-Za-z0-9_]+)");
 
     private final ComponentCatalogProvider catalogProvider;
     private final ComponentContractProvider contractProvider;
@@ -101,7 +105,112 @@ public class PageSchemaValidator {
         String coverage = checkProps(byId, catalog, warnings, seen);
         checkResources(schema, warnings, errors, seen);
         checkBindingCoverage(byId, warnings, seen);
+        checkBindingRefs(schema, byId, errors, warnings, seen);
         return coverage;
+    }
+
+    /**
+     * 校验元素级绑定引用：apiId / dictType / {{ vars.x }} 必须能在页面里找到定义。
+     */
+    private void checkBindingRefs(JsonNode schema, Map<String, JsonNode> byId,
+                                  List<ValidationIssue> errors, List<ValidationIssue> warnings,
+                                  Set<String> seen) {
+        Set<String> apiIds = fieldNames(schema.get("apis"));
+        Set<String> dictTypes = dictTypes(schema.get("dicts"));
+        Set<String> variables = variableNames(schema.get("variables"));
+        for (Map.Entry<String, JsonNode> entry : byId.entrySet()) {
+            JsonNode element = entry.getValue();
+            JsonNode api = elementApi(element);
+            if (api != null) {
+                String apiId = text(api, "apiId");
+                if (StringUtils.hasText(apiId) && !apiIds.contains(apiId)) {
+                    add(errors, seen, issue("UNKNOWN_API",
+                            "/elementsMap/" + entry.getKey() + "/config/api/apiId",
+                            entry.getKey(), "apiId 不存在于页面 apis: " + apiId));
+                }
+                String dictType = text(api, "dictType");
+                if (StringUtils.hasText(dictType) && !dictTypes.contains(dictType)) {
+                    add(errors, seen, issue("UNKNOWN_DICT",
+                            "/elementsMap/" + entry.getKey() + "/config/api/dictType",
+                            entry.getKey(), "dictType 不存在于页面 dicts: " + dictType));
+                }
+            }
+            Matcher matcher = VAR_REF.matcher(element.toString());
+            while (matcher.find()) {
+                String name = matcher.group(1);
+                if (!variables.contains(name)) {
+                    add(warnings, seen, issue("UNKNOWN_VARIABLE",
+                            "/elementsMap/" + entry.getKey(),
+                            entry.getKey(), "变量未在页面 variables 中定义: " + name));
+                }
+            }
+        }
+    }
+
+    private JsonNode elementApi(JsonNode element) {
+        JsonNode config = element.get("config");
+        if (config != null && config.isObject()) {
+            JsonNode api = config.get("api");
+            if (api != null && api.isObject()) {
+                return api;
+            }
+        }
+        JsonNode api = element.get("api");
+        return api != null && api.isObject() ? api : null;
+    }
+
+    private Set<String> fieldNames(JsonNode node) {
+        Set<String> result = new HashSet<>();
+        if (node != null && node.isObject()) {
+            node.fieldNames().forEachRemaining(result::add);
+        }
+        return result;
+    }
+
+    private Set<String> dictTypes(JsonNode dicts) {
+        Set<String> result = new HashSet<>();
+        if (dicts == null) {
+            return result;
+        }
+        if (dicts.isArray()) {
+            for (JsonNode item : dicts) {
+                String type = text(item, "dictType");
+                if (StringUtils.hasText(type)) {
+                    result.add(type);
+                }
+            }
+        } else if (dicts.isObject()) {
+            dicts.fieldNames().forEachRemaining(result::add);
+        }
+        return result;
+    }
+
+    private Set<String> variableNames(JsonNode variables) {
+        Set<String> result = new HashSet<>();
+        if (variables == null) {
+            return result;
+        }
+        if (variables.isArray()) {
+            for (JsonNode item : variables) {
+                String name = firstText(item, "name", "code");
+                if (StringUtils.hasText(name)) {
+                    result.add(name);
+                }
+            }
+        } else if (variables.isObject()) {
+            variables.fieldNames().forEachRemaining(result::add);
+        }
+        return result;
+    }
+
+    private String firstText(JsonNode node, String... fields) {
+        for (String field : fields) {
+            String value = text(node, field);
+            if (StringUtils.hasText(value)) {
+                return value;
+            }
+        }
+        return null;
     }
 
     /**

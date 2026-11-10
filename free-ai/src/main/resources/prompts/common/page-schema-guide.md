@@ -112,6 +112,17 @@ PageSchema **没有**顶层 `metrics` 字段，不要发明。指标只用于决
 6. 组件类型只能来自 `componentCatalog`（若提供）；没有目录时，只能沿用模板中已经出现过的类型，不要发明新类型。
 7. 样式、属性、数据绑定的字段名沿用模板；没有把握时保留模板默认值，不要删除字段。
 
+## 参考页面（referencePages）
+
+如果输入里有 `referencePages`，它是同模块已发布页面的骨架，可优先参考：
+
+- `apis[]`：接口 id / name / method / url / requestFields / result / scope；
+  `scope=global` 时用 `dataSourceCode`，`scope=page` 时按 method/url 重新声明；
+- `dicts[]`、`variables[]`：字典与变量命名；
+- `elements[]`、`bindings[]`：组件类型和元素绑定方式。
+
+只能复用 method / url / 字段 / 绑定关系；**不要复制** `headers`、`interceptors`、token、`mockData`。
+
 ## 元素绑定写法（重要）
 
 数据绑定块在元素的 **`config.api`** 里（不是顶层），统一结构：

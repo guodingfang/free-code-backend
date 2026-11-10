@@ -4,8 +4,10 @@ import com.free.common.core.R;
 import com.free.knowledge.model.dto.KnowledgeRetrieveDTO;
 import com.free.knowledge.model.dto.MetricResolveDTO;
 import com.free.knowledge.model.dto.PageIndexRebuildDTO;
+import com.free.knowledge.model.dto.PageReferenceQueryDTO;
 import com.free.knowledge.service.MetricService;
 import com.free.knowledge.service.PageIndexService;
+import com.free.knowledge.service.PageReferenceService;
 import com.free.knowledge.service.SearchService;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
@@ -31,6 +33,7 @@ public class InternalKnowledgeController {
     private final PageIndexService pageIndexService;
     private final SearchService searchService;
     private final MetricService metricService;
+    private final PageReferenceService pageReferenceService;
 
     @Operation(summary = "重建页面索引（内部）",
             description = "建议由 free-page 发布回调直接推送 schema；也支持只传 pageId 由本服务回查")
@@ -53,5 +56,13 @@ public class InternalKnowledgeController {
     @PostMapping("/metrics/resolve")
     public R<?> resolveMetrics(@Valid @RequestBody MetricResolveDTO dto) {
         return R.ok(metricService.resolve(dto));
+    }
+
+    @Operation(summary = "参考页面（内部）",
+            description = "供 free-ai 参考同模块已发布页面的 API / 字典 / 变量 / 绑定；"
+                    + "已脱敏，不返回 headers / interceptors / mockData")
+    @PostMapping("/pages/reference")
+    public R<?> referencePages(@RequestBody PageReferenceQueryDTO dto) {
+        return R.ok(pageReferenceService.reference(dto));
     }
 }

@@ -38,10 +38,15 @@ public class PageRepairService {
     private final AiJson aiJson;
 
     public RepairOutcome repair(JsonNode schema, ValidationResult validation) {
-        return repair(schema, validation, null);
+        return repair(schema, validation, null, null);
     }
 
     public RepairOutcome repair(JsonNode schema, ValidationResult validation, JsonNode resources) {
+        return repair(schema, validation, resources, null);
+    }
+
+    public RepairOutcome repair(JsonNode schema, ValidationResult validation,
+                                JsonNode resources, JsonNode referencePages) {
         AiProperties.SceneOptions options = properties.getScenes().get(SCENE);
         if (options == null) {
             return null;
@@ -53,6 +58,9 @@ public class PageRepairService {
         report.set("warnings", aiJson.valueToTree(validation.getWarnings()));
         if (resources != null && !resources.isNull() && !resources.isEmpty()) {
             payload.set("platformResources", resources);
+        }
+        if (referencePages != null && !referencePages.isNull() && !referencePages.isEmpty()) {
+            payload.set("referencePages", referencePages);
         }
         payload.put("instruction", "只修复 validation.errors 中的错误，输出完整 PageSchema；"
                 + "资源引用只能使用 platformResources 里的 code，不要编造");
