@@ -68,6 +68,7 @@ public class AiChatService {
     private final UpstreamErrorMapper errorMapper;
     private final PageSchemaValidator pageSchemaValidator;
     private final PageRepairService pageRepairService;
+    private final PageParseRepairService pageParseRepairService;
     private final SemanticContextEnricher semanticContextEnricher;
     private final PlatformResourceCatalog platformResourceCatalog;
     private final ComponentCatalogEnricher componentCatalogEnricher;
@@ -389,6 +390,23 @@ public class AiChatService {
         } catch (Exception e) {
             parsed = ParsedResult.raw(content, "解析模型输出失败");
         }
+        // 页面场景：原文不是合法 JSON 时，先做一轮“只修 JSON”的非流式补全
+        if (!parsed.isParseOk() && !truncated && state.scene != null
+                && state.scene.producesPageSchema() && parseRepairBudgetLeft(state)) {
+            PageParseRepairService.RepairOutcome parseOutcome =
+                    pageParseRepairService.repair(content, parsed.getWarnings());
+            if (parseOutcome != null) {
+                parsed = parseOutcome.parsed();
+                content = parsed.getRawContent() != null ? parsed.getRawContent() : content;
+                state.parseRepairRounds = 1;
+                state.repairPromptTokens += parseOutcome.promptTokens();
+                state.repairCompletionTokens += parseOutcome.completionTokens();
+                if (parsed.getWarnings() == null) {
+                    parsed.setWarnings(new ArrayList<>());
+                }
+                parsed.getWarnings().add("原始输出不是合法 JSON，已自动修复为完整 JSON，请复核");
+            }
+        }
         if (parsed.getWarnings() == null) {
             parsed.setWarnings(new ArrayList<>());
         }
@@ -523,6 +541,14 @@ public class AiChatService {
         parsed.setValidated(result.isValidated());
         parsed.setValidation(result);
         return new ValidationOutcome(content, parsed, rounds);
+    }
+
+    private boolean parseRepairBudgetLeft(StreamState state) {
+        AiProperties.Validation config = properties.getValidation();
+        double ratio = config == null ? 0.7 : Math.max(0.1, Math.min(0.95,
+                config.getRepairBudgetRatio()));
+        long elapsed = System.currentTimeMillis() - state.startedAt;
+        return elapsed < (long) (streamTimeout().toMillis() * ratio);
     }
 
     private ValidationResult safeValidate(ParsedResult parsed) {
@@ -696,6 +722,7 @@ public class AiChatService {
         done.put("content", content);
         ObjectNode result = parsed.toJson(aiJson);
         result.put("repairRounds", state.repairRounds);
+        result.put("parseRepairRounds", state.parseRepairRounds);
         done.put("result", result);
         done.put("usage", usagePayload(usage));
         done.put("durationMs", durationMs);
@@ -1002,6 +1029,7 @@ public class AiChatService {
         private volatile Disposable disposable;
         private volatile ScheduledFuture<?> heartbeat;
         private int repairRounds;
+        private int parseRepairRounds;
         private long repairPromptTokens;
         private long repairCompletionTokens;
     }

@@ -82,15 +82,15 @@ node docs/eval/run-p2-generation-eval.mjs --only=P2-G01,P2-G02
 ## 5. 已知缺口
 
 - `P2-G06`：Schema 通过，但移动端视觉/断点没有真正验证；
-- `P2-G11`：`page_modify` 偶发不可解析 JSON，需要解析失败重试；
+- `P2-G11`：JSON 修复已加；多次回归 1 次通过、1 次 `validated/errors`，结构校验仍有偶发问题，需看 `validation` 明细；
 - `P2-G09`：表格列数已由补齐器压到 8 列，但列选择还是启发式；
 - `P2-G10`：允许 warnings，但要求不编造接口/字段；
 - **应用烟测未执行**：所有 `mustApply` 目前只记为 `not-run`，下一步接 console / ECharts / 截图。
 
 ## 6. 下一步
 
-1. 解析失败自动重试/修复（解决 G11 flake）；
-2. 应用烟测：生成 → 应用 → console / ECharts / 截图；
-3. 组件契约与 childTypes 中间层继续补；
+1. 应用烟测：生成 → 应用 → console / ECharts / 截图；
+2. 组件契约与 childTypes 中间层继续补；
+3. 多次回归 G11，确认 JSON 修复是否把偶发失败压下去；
 4. 用真实需求替换/新增用例。
 

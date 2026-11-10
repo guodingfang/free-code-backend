@@ -19,7 +19,7 @@
   "knownGaps": [
     "P2-G06 移动端：Schema 通过，但移动端断点/密度尚无真实渲染验证",
     "P2-G10 极简描述：允许 warnings，但要求不编造接口/字段",
-    "P2-G11 页面修改：模型偶发返回不可解析 JSON，单独重跑可通过，需要解析失败重试",
+    "P2-G11 页面修改：已加 JSON 修复；多次回归仍偶发 validated/errors，需看 validation 明细",
     "应用烟测：mustApply 目前只记录 not-run，尚未接 console/ECharts/截图"
   ],
   "samples": [
