@@ -32,6 +32,10 @@ const dryRun = args.get('dry-run') === 'true';
 const apply = args.get('apply') !== 'false';
 const gate = args.get('gate') !== 'false';
 const timeout = args.get('timeout') || '300000';
+const baselineDir = args.get('baseline-dir')
+  ? path.resolve(args.get('baseline-dir'))
+  : null;
+const driftFailOn = args.get('drift-fail-on') || 'none';
 
 const golden = JSON.parse(await readFile(path.join(here, 'p2-generation-golden-set.json'), 'utf8'));
 const allCases = (golden.samples || []).map((item) => item.id);
@@ -147,6 +151,57 @@ async function main() {
     applySummary = await buildApplySummary();
   }
 
+  let driftBreaking = 0;
+  if (baselineDir) {
+    const driftDir = path.join(outDir, 'drift');
+    await mkdir(driftDir, { recursive: true });
+    const driftCases = [];
+    for (const id of cases) {
+      const baseline = path.join(baselineDir, id + '.json');
+      const current = path.join(outDir, 'schemas', id + '.json');
+      const report = path.join(driftDir, id + '.json');
+      try {
+        await readFile(baseline);
+        await readFile(current);
+      } catch {
+        driftCases.push({ caseId: id, missing: true, stable: false });
+        continue;
+      }
+      const exit = await run('drift-' + id, 'drift.mjs', [
+        '--baseline=' + baseline,
+        '--current=' + current,
+        '--out=' + report,
+        '--fail-on=' + driftFailOn
+      ]);
+      try {
+        const data = JSON.parse(await readFile(report, 'utf8'));
+        const breaking = (data.breaking || []).length;
+        driftBreaking += breaking;
+        driftCases.push({
+          caseId: id,
+          driftScore: data.driftScore,
+          breaking,
+          warnings: (data.warnings || []).length,
+          stable: data.stable,
+          passed: exit === 0
+        });
+      } catch {
+        driftCases.push({ caseId: id, missing: true, stable: false });
+      }
+    }
+    const driftSummary = {
+      generatedAt: new Date().toISOString(),
+      baselineDir,
+      total: driftCases.length,
+      stable: driftCases.filter((item) => item.stable).length,
+      breaking: driftCases.reduce((sum, item) => sum + (item.breaking || 0), 0),
+      warningCases: driftCases.filter((item) => (item.warnings || 0) > 0).length,
+      cases: driftCases
+    };
+    await writeFile(path.join(outDir, 'drift-summary.json'), JSON.stringify(driftSummary, null, 2), 'utf8');
+    console.log(`\n[drift] stable=${driftSummary.stable}/${driftSummary.total} breaking=${driftSummary.breaking} warningCases=${driftSummary.warningCases}`);
+  }
+
   if (gate) {
     const gateExit = await run('gate', 'ci-gate.mjs', [
       '--results=' + schemaResults,
@@ -154,7 +209,8 @@ async function main() {
       '--out=' + path.join(outDir, 'gate-report.json')
     ]);
     console.log('\nGATE_EXIT=' + gateExit);
-    process.exit(gateExit);
+    const driftExit = driftFailOn !== 'none' && driftBreaking > 0 ? 1 : 0;
+    process.exit(gateExit || driftExit);
   }
 }
 

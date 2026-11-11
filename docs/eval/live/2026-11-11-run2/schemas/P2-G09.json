@@ -1,0 +1,1205 @@
+{
+  "pageId": "",
+  "pageName": "营收查询",
+  "moduleId": "2112373170365976578",
+  "config": {
+    "style": {
+      "backgroundColor": "var(--background-color-emphasis)",
+      "padding": "16px"
+    }
+  },
+  "events": [
+    {
+      "nickName": "查询事件",
+      "eventName": "onSearch",
+      "actions": [
+        {
+          "type": "callApi",
+          "params": {
+            "apiId": "api_revenue_details",
+            "args": {
+              "searchParams": "{{ vars.searchParams }}"
+            }
+          }
+        }
+      ]
+    }
+  ],
+  "apis": {
+    "api_revenue_details": {
+      "id": "api_revenue_details",
+      "name": "营收查询-明细数据",
+      "sourceType": "api",
+      "autoLoad": true,
+      "url": "/api/newEnergyShaanxi/neMediumLongPositionOverview/details",
+      "method": "POST",
+      "requestArgs": {
+        "args": {},
+        "argModes": {},
+        "spreadArgs": [
+          {
+            "value": "{{ vars.searchParams }}",
+            "mode": "body"
+          }
+        ]
+      },
+      "variableWrites": [
+        {
+          "variable": "detailData"
+        }
+      ],
+      "result": {
+        "code": "status",
+        "codeValue": 200,
+        "data": "data",
+        "msg": "message"
+      }
+    },
+    "api_trading_unit_list": {
+      "id": "api_trading_unit_list",
+      "name": "租户列表",
+      "sourceType": "api",
+      "autoLoad": true,
+      "url": "/api/newEnergyShaanxi/manage/tradingUnit/list",
+      "method": "POST",
+      "result": {
+        "code": "status",
+        "codeValue": 200,
+        "data": "data",
+        "msg": "message"
+      },
+      "dataSourceCode": "trading_unit_list",
+      "source": {
+        "mode": "reference",
+        "moduleId": "2112373170365976578"
+      }
+    }
+  },
+  "variables": [
+    {
+      "name": "searchParams",
+      "type": "object",
+      "defaultValue": {
+        "targetDate": [],
+        "cycles": [],
+        "unitTypeList": [],
+        "unitNameList": [],
+        "page": 1,
+        "pageSize": 20,
+        "total": 0
+      },
+      "description": "查询筛选参数"
+    },
+    {
+      "name": "detailData",
+      "type": "object",
+      "defaultValue": {
+        "records": [],
+        "total": 0
+      },
+      "description": "明细数据"
+    }
+  ],
+  "elements": [
+    {
+      "id": "PageContainer_rvq1a2b3c4",
+      "type": "PageContainer",
+      "config": {
+        "props": {
+          "title": "营收查询",
+          "showHeader": true,
+          "autoContentHeight": true,
+          "showSlotHeader": true
+        },
+        "style": {
+          "height": "100%",
+          "backgroundColor": "var(--background-color-emphasis)",
+          "margin": "0px",
+          "padding": "0px"
+        }
+      },
+      "elements": [
+        {
+          "id": "SearchForm_rvq5d6e7f8",
+          "type": "SearchForm",
+          "parentId": "PageContainer_rvq1a2b3c4",
+          "config": {
+            "props": {
+              "inline": true,
+              "labelWidth": 100,
+              "searchText": "查询",
+              "resetText": "重置",
+              "labelPosition": "right"
+            },
+            "style": {
+              "padding": "20px",
+              "backgroundColor": "var(--background-color)",
+              "borderRadius": "4px",
+              "margin": "0px 0px 16px 0px"
+            }
+          },
+          "elements": [
+            {
+              "id": "DatePickerRange_rvq9g0h1i2",
+              "type": "DatePickerRange",
+              "parentId": "SearchForm_rvq5d6e7f8",
+              "config": {
+                "props": {
+                  "formItem": {
+                    "label": "标的日期",
+                    "name": "searchParams.targetDate"
+                  },
+                  "formWrap": {
+                    "clearable": true,
+                    "valueFormat": "YYYY-MM-DD",
+                    "startPlaceholder": "开始日期",
+                    "endPlaceholder": "结束日期"
+                  }
+                },
+                "style": {
+                  "width": "250px"
+                }
+              },
+              "elements": []
+            },
+            {
+              "id": "Select_rvq3j4k5l6",
+              "type": "Select",
+              "parentId": "SearchForm_rvq5d6e7f8",
+              "config": {
+                "props": {
+                  "formItem": {
+                    "label": "交易单元选择",
+                    "name": "searchParams.unitNameList"
+                  },
+                  "formWrap": {
+                    "multiple": true,
+                    "clearable": true,
+                    "filterable": true,
+                    "placeholder": "请选择交易单元"
+                  },
+                  "options": []
+                },
+                "api": {
+                  "apiId": "api_trading_unit_list",
+                  "sourceField": "",
+                  "dictType": "",
+                  "transforms": [
+                    {
+                      "type": "mapTo",
+                      "mapping": {
+                        "value": "unitName",
+                        "label": "unitName"
+                      }
+                    }
+                  ]
+                },
+                "style": {
+                  "width": "250px"
+                }
+              },
+              "elements": []
+            },
+            {
+              "id": "Select_rvq7m8n9o0",
+              "type": "Select",
+              "parentId": "SearchForm_rvq5d6e7f8",
+              "config": {
+                "props": {
+                  "formItem": {
+                    "label": "交易周期",
+                    "name": "searchParams.cycles"
+                  },
+                  "formWrap": {
+                    "multiple": true,
+                    "clearable": true,
+                    "placeholder": "请选择交易周期"
+                  },
+                  "options": []
+                },
+                "api": {
+                  "dictType": "trade_cycle"
+                },
+                "style": {
+                  "width": "250px"
+                }
+              },
+              "elements": []
+            },
+            {
+              "id": "Select_rvq1p2q3r4",
+              "type": "Select",
+              "parentId": "SearchForm_rvq5d6e7f8",
+              "config": {
+                "props": {
+                  "formItem": {
+                    "label": "类型",
+                    "name": "searchParams.unitTypeList"
+                  },
+                  "formWrap": {
+                    "multiple": true,
+                    "clearable": true,
+                    "placeholder": "请选择类型"
+                  },
+                  "options": []
+                },
+                "api": {
+                  "dictType": "unitType"
+                },
+                "style": {
+                  "width": "250px"
+                }
+              },
+              "elements": []
+            }
+          ]
+        },
+        {
+          "id": "CardPro_rvq5s6t7u8",
+          "type": "CardPro",
+          "parentId": "PageContainer_rvq1a2b3c4",
+          "config": {
+            "props": {
+              "title": "营收明细数据",
+              "showHeader": true,
+              "showHeaderSplitLine": true,
+              "allowCollapse": true,
+              "maxContentHeight": "1000px",
+              "showSlotHeader": false,
+              "showSlotFooter": false
+            },
+            "style": {
+              "padding": "10px 20px 20px 20px",
+              "borderRadius": "10px",
+              "borderWidth": "1px",
+              "borderStyle": "solid",
+              "borderColor": "var(--el-border-color-light)",
+              "backgroundColor": "var(--background-color)",
+              "margin": "0px 0px 16px 0px"
+            }
+          },
+          "elements": [
+            {
+              "id": "TablePro_rvq9v0w1x2",
+              "type": "TablePro",
+              "parentId": "CardPro_rvq5s6t7u8",
+              "config": {
+                "props": {
+                  "dataField": "records",
+                  "rowKey": "id",
+                  "border": true,
+                  "stripe": true,
+                  "size": "middle",
+                  "emptyText": "暂无数据",
+                  "columns": [
+                    {
+                      "field": "timeAxis",
+                      "title": "日期",
+                      "width": 160,
+                      "align": "center",
+                      "visible": true,
+                      "sortable": false
+                    },
+                    {
+                      "field": "cc",
+                      "title": "持仓电费（元）",
+                      "align": "left",
+                      "sortable": false,
+                      "visible": true,
+                      "minWidth": 130
+                    },
+                    {
+                      "field": "ccsdn",
+                      "title": "日前电费差（元）",
+                      "align": "left",
+                      "sortable": false,
+                      "visible": true,
+                      "minWidth": 140
+                    },
+                    {
+                      "field": "ce",
+                      "title": "持仓电量（MWh）",
+                      "align": "left",
+                      "sortable": false,
+                      "visible": true,
+                      "minWidth": 140
+                    },
+                    {
+                      "field": "re",
+                      "title": "实际发电量（MWh）",
+                      "align": "left",
+                      "sortable": false,
+                      "visible": true,
+                      "minWidth": 160
+                    },
+                    {
+                      "field": "fe",
+                      "title": "原始发电量预测（MWh）",
+                      "align": "left",
+                      "sortable": false,
+                      "visible": true,
+                      "minWidth": 200
+                    },
+                    {
+                      "field": "cap",
+                      "title": "持仓加权均价（元/MWh）",
+                      "align": "left",
+                      "sortable": false,
+                      "visible": true,
+                      "minWidth": 200
+                    },
+                    {
+                      "field": "dnap",
+                      "title": "日前节点均价（元/MWh）",
+                      "align": "left",
+                      "sortable": false,
+                      "visible": true,
+                      "minWidth": 200
+                    }
+                  ],
+                  "showHeader": true
+                },
+                "api": {
+                  "apiId": "api_revenue_details",
+                  "sourceField": "",
+                  "dictType": ""
+                },
+                "style": {
+                  "borderRadius": "8px"
+                }
+              },
+              "elements": []
+            },
+            {
+              "id": "Pagination_rvq3y4z5a6",
+              "type": "Pagination",
+              "parentId": "CardPro_rvq5s6t7u8",
+              "config": {
+                "props": {
+                  "pageSize": 20,
+                  "currentPage": 1,
+                  "total": "{{ vars.searchParams.total }}",
+                  "layout": "total, sizes, prev, pager, next",
+                  "background": true
+                },
+                "style": {
+                  "backgroundColor": "var(--background-color)"
+                }
+              },
+              "elements": []
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  "elementsMap": {
+    "PageContainer_rvq1a2b3c4": {
+      "id": "PageContainer_rvq1a2b3c4",
+      "type": "PageContainer",
+      "config": {
+        "props": {
+          "title": "营收查询",
+          "showHeader": true,
+          "autoContentHeight": true,
+          "showSlotHeader": true
+        },
+        "style": {
+          "height": "100%",
+          "backgroundColor": "var(--background-color-emphasis)",
+          "margin": "0px",
+          "padding": "0px"
+        }
+      },
+      "elements": [
+        {
+          "id": "SearchForm_rvq5d6e7f8",
+          "type": "SearchForm",
+          "parentId": "PageContainer_rvq1a2b3c4",
+          "config": {
+            "props": {
+              "inline": true,
+              "labelWidth": 100,
+              "searchText": "查询",
+              "resetText": "重置",
+              "labelPosition": "right"
+            },
+            "style": {
+              "padding": "20px",
+              "backgroundColor": "var(--background-color)",
+              "borderRadius": "4px",
+              "margin": "0px 0px 16px 0px"
+            }
+          },
+          "elements": [
+            {
+              "id": "DatePickerRange_rvq9g0h1i2",
+              "type": "DatePickerRange",
+              "parentId": "SearchForm_rvq5d6e7f8",
+              "config": {
+                "props": {
+                  "formItem": {
+                    "label": "标的日期",
+                    "name": "searchParams.targetDate"
+                  },
+                  "formWrap": {
+                    "clearable": true,
+                    "valueFormat": "YYYY-MM-DD",
+                    "startPlaceholder": "开始日期",
+                    "endPlaceholder": "结束日期"
+                  }
+                },
+                "style": {
+                  "width": "250px"
+                }
+              },
+              "elements": []
+            },
+            {
+              "id": "Select_rvq3j4k5l6",
+              "type": "Select",
+              "parentId": "SearchForm_rvq5d6e7f8",
+              "config": {
+                "props": {
+                  "formItem": {
+                    "label": "交易单元选择",
+                    "name": "searchParams.unitNameList"
+                  },
+                  "formWrap": {
+                    "multiple": true,
+                    "clearable": true,
+                    "filterable": true,
+                    "placeholder": "请选择交易单元"
+                  },
+                  "options": []
+                },
+                "api": {
+                  "apiId": "api_trading_unit_list",
+                  "sourceField": "",
+                  "dictType": "",
+                  "transforms": [
+                    {
+                      "type": "mapTo",
+                      "mapping": {
+                        "value": "unitName",
+                        "label": "unitName"
+                      }
+                    }
+                  ]
+                },
+                "style": {
+                  "width": "250px"
+                }
+              },
+              "elements": []
+            },
+            {
+              "id": "Select_rvq7m8n9o0",
+              "type": "Select",
+              "parentId": "SearchForm_rvq5d6e7f8",
+              "config": {
+                "props": {
+                  "formItem": {
+                    "label": "交易周期",
+                    "name": "searchParams.cycles"
+                  },
+                  "formWrap": {
+                    "multiple": true,
+                    "clearable": true,
+                    "placeholder": "请选择交易周期"
+                  },
+                  "options": []
+                },
+                "api": {
+                  "dictType": "trade_cycle"
+                },
+                "style": {
+                  "width": "250px"
+                }
+              },
+              "elements": []
+            },
+            {
+              "id": "Select_rvq1p2q3r4",
+              "type": "Select",
+              "parentId": "SearchForm_rvq5d6e7f8",
+              "config": {
+                "props": {
+                  "formItem": {
+                    "label": "类型",
+                    "name": "searchParams.unitTypeList"
+                  },
+                  "formWrap": {
+                    "multiple": true,
+                    "clearable": true,
+                    "placeholder": "请选择类型"
+                  },
+                  "options": []
+                },
+                "api": {
+                  "dictType": "unitType"
+                },
+                "style": {
+                  "width": "250px"
+                }
+              },
+              "elements": []
+            }
+          ]
+        },
+        {
+          "id": "CardPro_rvq5s6t7u8",
+          "type": "CardPro",
+          "parentId": "PageContainer_rvq1a2b3c4",
+          "config": {
+            "props": {
+              "title": "营收明细数据",
+              "showHeader": true,
+              "showHeaderSplitLine": true,
+              "allowCollapse": true,
+              "maxContentHeight": "1000px",
+              "showSlotHeader": false,
+              "showSlotFooter": false
+            },
+            "style": {
+              "padding": "10px 20px 20px 20px",
+              "borderRadius": "10px",
+              "borderWidth": "1px",
+              "borderStyle": "solid",
+              "borderColor": "var(--el-border-color-light)",
+              "backgroundColor": "var(--background-color)",
+              "margin": "0px 0px 16px 0px"
+            }
+          },
+          "elements": [
+            {
+              "id": "TablePro_rvq9v0w1x2",
+              "type": "TablePro",
+              "parentId": "CardPro_rvq5s6t7u8",
+              "config": {
+                "props": {
+                  "dataField": "records",
+                  "rowKey": "id",
+                  "border": true,
+                  "stripe": true,
+                  "size": "middle",
+                  "emptyText": "暂无数据",
+                  "columns": [
+                    {
+                      "field": "timeAxis",
+                      "title": "日期",
+                      "width": 160,
+                      "align": "center",
+                      "visible": true,
+                      "sortable": false
+                    },
+                    {
+                      "field": "cc",
+                      "title": "持仓电费（元）",
+                      "align": "left",
+                      "sortable": false,
+                      "visible": true,
+                      "minWidth": 130
+                    },
+                    {
+                      "field": "ccsdn",
+                      "title": "日前电费差（元）",
+                      "align": "left",
+                      "sortable": false,
+                      "visible": true,
+                      "minWidth": 140
+                    },
+                    {
+                      "field": "ce",
+                      "title": "持仓电量（MWh）",
+                      "align": "left",
+                      "sortable": false,
+                      "visible": true,
+                      "minWidth": 140
+                    },
+                    {
+                      "field": "re",
+                      "title": "实际发电量（MWh）",
+                      "align": "left",
+                      "sortable": false,
+                      "visible": true,
+                      "minWidth": 160
+                    },
+                    {
+                      "field": "fe",
+                      "title": "原始发电量预测（MWh）",
+                      "align": "left",
+                      "sortable": false,
+                      "visible": true,
+                      "minWidth": 200
+                    },
+                    {
+                      "field": "cap",
+                      "title": "持仓加权均价（元/MWh）",
+                      "align": "left",
+                      "sortable": false,
+                      "visible": true,
+                      "minWidth": 200
+                    },
+                    {
+                      "field": "dnap",
+                      "title": "日前节点均价（元/MWh）",
+                      "align": "left",
+                      "sortable": false,
+                      "visible": true,
+                      "minWidth": 200
+                    }
+                  ],
+                  "showHeader": true
+                },
+                "api": {
+                  "apiId": "api_revenue_details",
+                  "sourceField": "",
+                  "dictType": ""
+                },
+                "style": {
+                  "borderRadius": "8px"
+                }
+              },
+              "elements": []
+            },
+            {
+              "id": "Pagination_rvq3y4z5a6",
+              "type": "Pagination",
+              "parentId": "CardPro_rvq5s6t7u8",
+              "config": {
+                "props": {
+                  "pageSize": 20,
+                  "currentPage": 1,
+                  "total": "{{ vars.searchParams.total }}",
+                  "layout": "total, sizes, prev, pager, next",
+                  "background": true
+                },
+                "style": {
+                  "backgroundColor": "var(--background-color)"
+                }
+              },
+              "elements": []
+            }
+          ]
+        }
+      ]
+    },
+    "SearchForm_rvq5d6e7f8": {
+      "id": "SearchForm_rvq5d6e7f8",
+      "type": "SearchForm",
+      "parentId": "PageContainer_rvq1a2b3c4",
+      "config": {
+        "props": {
+          "inline": true,
+          "labelWidth": 100,
+          "searchText": "查询",
+          "resetText": "重置",
+          "labelPosition": "right"
+        },
+        "style": {
+          "padding": "20px",
+          "backgroundColor": "var(--background-color)",
+          "borderRadius": "4px",
+          "margin": "0px 0px 16px 0px"
+        }
+      },
+      "elements": [
+        {
+          "id": "DatePickerRange_rvq9g0h1i2",
+          "type": "DatePickerRange",
+          "parentId": "SearchForm_rvq5d6e7f8",
+          "config": {
+            "props": {
+              "formItem": {
+                "label": "标的日期",
+                "name": "searchParams.targetDate"
+              },
+              "formWrap": {
+                "clearable": true,
+                "valueFormat": "YYYY-MM-DD",
+                "startPlaceholder": "开始日期",
+                "endPlaceholder": "结束日期"
+              }
+            },
+            "style": {
+              "width": "250px"
+            }
+          },
+          "elements": []
+        },
+        {
+          "id": "Select_rvq3j4k5l6",
+          "type": "Select",
+          "parentId": "SearchForm_rvq5d6e7f8",
+          "config": {
+            "props": {
+              "formItem": {
+                "label": "交易单元选择",
+                "name": "searchParams.unitNameList"
+              },
+              "formWrap": {
+                "multiple": true,
+                "clearable": true,
+                "filterable": true,
+                "placeholder": "请选择交易单元"
+              },
+              "options": []
+            },
+            "api": {
+              "apiId": "api_trading_unit_list",
+              "sourceField": "",
+              "dictType": "",
+              "transforms": [
+                {
+                  "type": "mapTo",
+                  "mapping": {
+                    "value": "unitName",
+                    "label": "unitName"
+                  }
+                }
+              ]
+            },
+            "style": {
+              "width": "250px"
+            }
+          },
+          "elements": []
+        },
+        {
+          "id": "Select_rvq7m8n9o0",
+          "type": "Select",
+          "parentId": "SearchForm_rvq5d6e7f8",
+          "config": {
+            "props": {
+              "formItem": {
+                "label": "交易周期",
+                "name": "searchParams.cycles"
+              },
+              "formWrap": {
+                "multiple": true,
+                "clearable": true,
+                "placeholder": "请选择交易周期"
+              },
+              "options": []
+            },
+            "api": {
+              "dictType": "trade_cycle"
+            },
+            "style": {
+              "width": "250px"
+            }
+          },
+          "elements": []
+        },
+        {
+          "id": "Select_rvq1p2q3r4",
+          "type": "Select",
+          "parentId": "SearchForm_rvq5d6e7f8",
+          "config": {
+            "props": {
+              "formItem": {
+                "label": "类型",
+                "name": "searchParams.unitTypeList"
+              },
+              "formWrap": {
+                "multiple": true,
+                "clearable": true,
+                "placeholder": "请选择类型"
+              },
+              "options": []
+            },
+            "api": {
+              "dictType": "unitType"
+            },
+            "style": {
+              "width": "250px"
+            }
+          },
+          "elements": []
+        }
+      ]
+    },
+    "DatePickerRange_rvq9g0h1i2": {
+      "id": "DatePickerRange_rvq9g0h1i2",
+      "type": "DatePickerRange",
+      "parentId": "SearchForm_rvq5d6e7f8",
+      "config": {
+        "props": {
+          "formItem": {
+            "label": "标的日期",
+            "name": "searchParams.targetDate"
+          },
+          "formWrap": {
+            "clearable": true,
+            "valueFormat": "YYYY-MM-DD",
+            "startPlaceholder": "开始日期",
+            "endPlaceholder": "结束日期"
+          }
+        },
+        "style": {
+          "width": "250px"
+        }
+      },
+      "elements": []
+    },
+    "Select_rvq3j4k5l6": {
+      "id": "Select_rvq3j4k5l6",
+      "type": "Select",
+      "parentId": "SearchForm_rvq5d6e7f8",
+      "config": {
+        "props": {
+          "formItem": {
+            "label": "交易单元选择",
+            "name": "searchParams.unitNameList"
+          },
+          "formWrap": {
+            "multiple": true,
+            "clearable": true,
+            "filterable": true,
+            "placeholder": "请选择交易单元"
+          },
+          "options": []
+        },
+        "api": {
+          "apiId": "api_trading_unit_list",
+          "sourceField": "",
+          "dictType": "",
+          "transforms": [
+            {
+              "type": "mapTo",
+              "mapping": {
+                "value": "unitName",
+                "label": "unitName"
+              }
+            }
+          ]
+        },
+        "style": {
+          "width": "250px"
+        }
+      },
+      "elements": []
+    },
+    "Select_rvq7m8n9o0": {
+      "id": "Select_rvq7m8n9o0",
+      "type": "Select",
+      "parentId": "SearchForm_rvq5d6e7f8",
+      "config": {
+        "props": {
+          "formItem": {
+            "label": "交易周期",
+            "name": "searchParams.cycles"
+          },
+          "formWrap": {
+            "multiple": true,
+            "clearable": true,
+            "placeholder": "请选择交易周期"
+          },
+          "options": []
+        },
+        "api": {
+          "dictType": "trade_cycle"
+        },
+        "style": {
+          "width": "250px"
+        }
+      },
+      "elements": []
+    },
+    "Select_rvq1p2q3r4": {
+      "id": "Select_rvq1p2q3r4",
+      "type": "Select",
+      "parentId": "SearchForm_rvq5d6e7f8",
+      "config": {
+        "props": {
+          "formItem": {
+            "label": "类型",
+            "name": "searchParams.unitTypeList"
+          },
+          "formWrap": {
+            "multiple": true,
+            "clearable": true,
+            "placeholder": "请选择类型"
+          },
+          "options": []
+        },
+        "api": {
+          "dictType": "unitType"
+        },
+        "style": {
+          "width": "250px"
+        }
+      },
+      "elements": []
+    },
+    "CardPro_rvq5s6t7u8": {
+      "id": "CardPro_rvq5s6t7u8",
+      "type": "CardPro",
+      "parentId": "PageContainer_rvq1a2b3c4",
+      "config": {
+        "props": {
+          "title": "营收明细数据",
+          "showHeader": true,
+          "showHeaderSplitLine": true,
+          "allowCollapse": true,
+          "maxContentHeight": "1000px",
+          "showSlotHeader": false,
+          "showSlotFooter": false
+        },
+        "style": {
+          "padding": "10px 20px 20px 20px",
+          "borderRadius": "10px",
+          "borderWidth": "1px",
+          "borderStyle": "solid",
+          "borderColor": "var(--el-border-color-light)",
+          "backgroundColor": "var(--background-color)",
+          "margin": "0px 0px 16px 0px"
+        }
+      },
+      "elements": [
+        {
+          "id": "TablePro_rvq9v0w1x2",
+          "type": "TablePro",
+          "parentId": "CardPro_rvq5s6t7u8",
+          "config": {
+            "props": {
+              "dataField": "records",
+              "rowKey": "id",
+              "border": true,
+              "stripe": true,
+              "size": "middle",
+              "emptyText": "暂无数据",
+              "columns": [
+                {
+                  "field": "timeAxis",
+                  "title": "日期",
+                  "width": 160,
+                  "align": "center",
+                  "visible": true,
+                  "sortable": false
+                },
+                {
+                  "field": "cc",
+                  "title": "持仓电费（元）",
+                  "align": "left",
+                  "sortable": false,
+                  "visible": true,
+                  "minWidth": 130
+                },
+                {
+                  "field": "ccsdn",
+                  "title": "日前电费差（元）",
+                  "align": "left",
+                  "sortable": false,
+                  "visible": true,
+                  "minWidth": 140
+                },
+                {
+                  "field": "ce",
+                  "title": "持仓电量（MWh）",
+                  "align": "left",
+                  "sortable": false,
+                  "visible": true,
+                  "minWidth": 140
+                },
+                {
+                  "field": "re",
+                  "title": "实际发电量（MWh）",
+                  "align": "left",
+                  "sortable": false,
+                  "visible": true,
+                  "minWidth": 160
+                },
+                {
+                  "field": "fe",
+                  "title": "原始发电量预测（MWh）",
+                  "align": "left",
+                  "sortable": false,
+                  "visible": true,
+                  "minWidth": 200
+                },
+                {
+                  "field": "cap",
+                  "title": "持仓加权均价（元/MWh）",
+                  "align": "left",
+                  "sortable": false,
+                  "visible": true,
+                  "minWidth": 200
+                },
+                {
+                  "field": "dnap",
+                  "title": "日前节点均价（元/MWh）",
+                  "align": "left",
+                  "sortable": false,
+                  "visible": true,
+                  "minWidth": 200
+                }
+              ],
+              "showHeader": true
+            },
+            "api": {
+              "apiId": "api_revenue_details",
+              "sourceField": "",
+              "dictType": ""
+            },
+            "style": {
+              "borderRadius": "8px"
+            }
+          },
+          "elements": []
+        },
+        {
+          "id": "Pagination_rvq3y4z5a6",
+          "type": "Pagination",
+          "parentId": "CardPro_rvq5s6t7u8",
+          "config": {
+            "props": {
+              "pageSize": 20,
+              "currentPage": 1,
+              "total": "{{ vars.searchParams.total }}",
+              "layout": "total, sizes, prev, pager, next",
+              "background": true
+            },
+            "style": {
+              "backgroundColor": "var(--background-color)"
+            }
+          },
+          "elements": []
+        }
+      ]
+    },
+    "TablePro_rvq9v0w1x2": {
+      "id": "TablePro_rvq9v0w1x2",
+      "type": "TablePro",
+      "parentId": "CardPro_rvq5s6t7u8",
+      "config": {
+        "props": {
+          "dataField": "records",
+          "rowKey": "id",
+          "border": true,
+          "stripe": true,
+          "size": "middle",
+          "emptyText": "暂无数据",
+          "columns": [
+            {
+              "field": "timeAxis",
+              "title": "日期",
+              "width": 160,
+              "align": "center",
+              "visible": true,
+              "sortable": false
+            },
+            {
+              "field": "cc",
+              "title": "持仓电费（元）",
+              "align": "left",
+              "sortable": false,
+              "visible": true,
+              "minWidth": 130
+            },
+            {
+              "field": "ccsdn",
+              "title": "日前电费差（元）",
+              "align": "left",
+              "sortable": false,
+              "visible": true,
+              "minWidth": 140
+            },
+            {
+              "field": "ce",
+              "title": "持仓电量（MWh）",
+              "align": "left",
+              "sortable": false,
+              "visible": true,
+              "minWidth": 140
+            },
+            {
+              "field": "re",
+              "title": "实际发电量（MWh）",
+              "align": "left",
+              "sortable": false,
+              "visible": true,
+              "minWidth": 160
+            },
+            {
+              "field": "fe",
+              "title": "原始发电量预测（MWh）",
+              "align": "left",
+              "sortable": false,
+              "visible": true,
+              "minWidth": 200
+            },
+            {
+              "field": "cap",
+              "title": "持仓加权均价（元/MWh）",
+              "align": "left",
+              "sortable": false,
+              "visible": true,
+              "minWidth": 200
+            },
+            {
+              "field": "dnap",
+              "title": "日前节点均价（元/MWh）",
+              "align": "left",
+              "sortable": false,
+              "visible": true,
+              "minWidth": 200
+            }
+          ],
+          "showHeader": true
+        },
+        "api": {
+          "apiId": "api_revenue_details",
+          "sourceField": "",
+          "dictType": ""
+        },
+        "style": {
+          "borderRadius": "8px"
+        }
+      },
+      "elements": []
+    },
+    "Pagination_rvq3y4z5a6": {
+      "id": "Pagination_rvq3y4z5a6",
+      "type": "Pagination",
+      "parentId": "CardPro_rvq5s6t7u8",
+      "config": {
+        "props": {
+          "pageSize": 20,
+          "currentPage": 1,
+          "total": "{{ vars.searchParams.total }}",
+          "layout": "total, sizes, prev, pager, next",
+          "background": true
+        },
+        "style": {
+          "backgroundColor": "var(--background-color)"
+        }
+      },
+      "elements": []
+    }
+  },
+  "dicts": [
+    {
+      "dictType": "trade_cycle",
+      "dictTypeName": "交易周期",
+      "source": {
+        "mode": "reference",
+        "moduleId": "2112373170365976578",
+        "moduleCode": "newEnergyShaanxiSs"
+      },
+      "description": ""
+    },
+    {
+      "dictType": "unitType",
+      "dictTypeName": "场站类型",
+      "source": {
+        "mode": "reference",
+        "moduleId": "2112373170365976578",
+        "moduleCode": "newEnergyShaanxiSs"
+      },
+      "description": ""
+    }
+  ],
+  "version": 1
+}

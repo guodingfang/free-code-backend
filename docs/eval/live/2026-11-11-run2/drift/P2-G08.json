@@ -1,0 +1,71 @@
+{
+  "checkedAt": "2026-11-11T05:36:48.908Z",
+  "baseline": "D:\\work\\fx-project\\service\\free-code\\docs\\eval\\live\\2026-11-11\\schemas\\P2-G08.json",
+  "current": "D:\\work\\fx-project\\service\\free-code\\docs\\eval\\live\\2026-11-11-run2\\schemas\\P2-G08.json",
+  "driftScore": 0.545,
+  "breaking": [
+    {
+      "kind": "API_REMOVED",
+      "detail": "接口/数据源被移除：trading_unit_list",
+      "severity": "breaking"
+    },
+    {
+      "kind": "API_REMOVED",
+      "detail": "接口/数据源被移除：/api/newEnergyShaanxi/neMediumLongPositionOverview/analysis",
+      "severity": "breaking"
+    }
+  ],
+  "warnings": [
+    {
+      "kind": "TYPE_REMOVED",
+      "detail": "组件类型被移除：Select",
+      "severity": "warning"
+    },
+    {
+      "kind": "TYPE_REMOVED",
+      "detail": "组件类型被移除：ChartPro",
+      "severity": "warning"
+    },
+    {
+      "kind": "TYPE_ADDED",
+      "detail": "新增组件类型：BarChart",
+      "severity": "warning"
+    },
+    {
+      "kind": "VARIABLE_REMOVED",
+      "detail": "变量被移除：rankData",
+      "severity": "warning"
+    },
+    {
+      "kind": "CHILD_PAIR_REMOVED",
+      "detail": "父子结构被移除：SearchForm>Select",
+      "severity": "warning"
+    },
+    {
+      "kind": "CHILD_PAIR_REMOVED",
+      "detail": "父子结构被移除：CardPro>ChartPro",
+      "severity": "warning"
+    },
+    {
+      "kind": "SERIES_REMOVED",
+      "detail": "图表系列被移除：ChartPro.bar",
+      "severity": "warning"
+    },
+    {
+      "kind": "SERIES_REMOVED",
+      "detail": "图表系列被移除：ChartPro.line",
+      "severity": "warning"
+    }
+  ],
+  "info": [
+    {
+      "kind": "ELEMENT_COUNT_CHANGED",
+      "detail": "元素数量 9 → 8"
+    },
+    {
+      "kind": "STYLE_KEYS_CHANGED",
+      "detail": "样式 key 数量 24 → 21"
+    }
+  ],
+  "stable": false
+}

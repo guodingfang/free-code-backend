@@ -156,7 +156,14 @@ node docs/eval/drift.mjs \
 - `info`：元素数量、样式 key 数量变化；
 - `driftScore`：0–1，越高变化越大。
 
-`--fail-on=breaking` 时只有 breaking 会非 0 退出。
+`--fail-on=breaking` 时只有 breaking 会非 0 退出。Live gate 默认只输出 drift 报告，严格模式用 `--drift-fail-on=breaking`。
+
+首轮真实对比（`live/2026-11-11` → `live/2026-11-11-run2`）：
+
+- stable 8/11；
+- G08 breaking 2：接口/ChartPro 变化；
+- G10 breaking 1：`schedule_select_tree` 移除；
+- 其余 warning 多为表格列/组件选型变化。
 
 ### live 全量门禁
 

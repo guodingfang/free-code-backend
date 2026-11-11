@@ -1,6 +1,6 @@
 {
   "version": "p2-2026-11-10",
-  "generatedAt": "2026-11-11T04:52:02.281Z",
+  "generatedAt": "2026-11-11T05:24:03.928Z",
   "total": 11,
   "passed": 10,
   "failed": 1,
@@ -181,11 +181,11 @@
       ],
       "usage": {
         "promptTokens": 12916,
-        "completionTokens": 6009,
-        "totalTokens": 18925,
+        "completionTokens": 5767,
+        "totalTokens": 18683,
         "estimated": false
       },
-      "latencyMs": 39165,
+      "latencyMs": 38483,
       "parseRepairRounds": 0,
       "validation": {
         "validated": true,
@@ -193,8 +193,8 @@
         "warnings": [
           {
             "code": "PROP_TYPE",
-            "path": "/elementsMap/el_search_form/config/props/labelWidth",
-            "elementId": "el_search_form",
+            "path": "/elementsMap/SearchForm_rev_query/config/props/labelWidth",
+            "elementId": "SearchForm_rev_query",
             "message": "props.labelWidth 期望 string，实际为 number"
           }
         ],
@@ -202,7 +202,7 @@
       },
       "finishReason": "stop",
       "truncated": false,
-      "schemaPath": "D:\\work\\fx-project\\service\\free-code\\docs\\eval\\live\\2026-11-11\\schemas\\P2-G01.json",
+      "schemaPath": "D:\\work\\fx-project\\service\\free-code\\docs\\eval\\live\\2026-11-11-run2\\schemas\\P2-G01.json",
       "error": null
     },
     {
@@ -231,7 +231,7 @@
         {
           "name": "warnings",
           "ok": true,
-          "detail": "warnings=2, max=6"
+          "detail": "warnings=1, max=6"
         },
         {
           "name": "truncated",
@@ -326,11 +326,11 @@
       ],
       "usage": {
         "promptTokens": 12910,
-        "completionTokens": 2911,
-        "totalTokens": 15821,
+        "completionTokens": 4968,
+        "totalTokens": 17878,
         "estimated": false
       },
-      "latencyMs": 28251,
+      "latencyMs": 35010,
       "parseRepairRounds": 0,
       "validation": {
         "validated": true,
@@ -338,22 +338,16 @@
         "warnings": [
           {
             "code": "PROP_TYPE",
-            "path": "/elementsMap/SearchForm_jd7f3s2k2b/config/props/labelWidth",
-            "elementId": "SearchForm_jd7f3s2k2b",
+            "path": "/elementsMap/SearchForm_sf1/config/props/labelWidth",
+            "elementId": "SearchForm_sf1",
             "message": "props.labelWidth 期望 string，实际为 number"
-          },
-          {
-            "code": "UNKNOWN_PROP",
-            "path": "/elementsMap/DatePickerRange_jd7f3s2k4d/config/props/formWrap.placeholder",
-            "elementId": "DatePickerRange_jd7f3s2k4d",
-            "message": "props.formWrap.placeholder 未在组件契约中声明"
           }
         ],
         "catalogCoverage": "high"
       },
       "finishReason": "stop",
       "truncated": false,
-      "schemaPath": "D:\\work\\fx-project\\service\\free-code\\docs\\eval\\live\\2026-11-11\\schemas\\P2-G02.json",
+      "schemaPath": "D:\\work\\fx-project\\service\\free-code\\docs\\eval\\live\\2026-11-11-run2\\schemas\\P2-G02.json",
       "error": null
     },
     {
@@ -477,28 +471,28 @@
       ],
       "usage": {
         "promptTokens": 12906,
-        "completionTokens": 3143,
-        "totalTokens": 16049,
+        "completionTokens": 3745,
+        "totalTokens": 16651,
         "estimated": false
       },
-      "latencyMs": 33982,
+      "latencyMs": 37801,
       "parseRepairRounds": 0,
       "validation": {
         "validated": true,
         "errors": [],
         "warnings": [
           {
-            "code": "PROP_TYPE",
-            "path": "/elementsMap/SearchForm_sf001/config/props/labelWidth",
-            "elementId": "SearchForm_sf001",
-            "message": "props.labelWidth 期望 string，实际为 number"
+            "code": "UNKNOWN_PROP",
+            "path": "/elementsMap/ChartPro_ptrend/config/props/legendPosition",
+            "elementId": "ChartPro_ptrend",
+            "message": "props.legendPosition 未在组件契约中声明"
           }
         ],
         "catalogCoverage": "high"
       },
       "finishReason": "stop",
       "truncated": false,
-      "schemaPath": "D:\\work\\fx-project\\service\\free-code\\docs\\eval\\live\\2026-11-11\\schemas\\P2-G03.json",
+      "schemaPath": "D:\\work\\fx-project\\service\\free-code\\docs\\eval\\live\\2026-11-11-run2\\schemas\\P2-G03.json",
       "error": null
     },
     {
@@ -607,11 +601,11 @@
       ],
       "usage": {
         "promptTokens": 12901,
-        "completionTokens": 2422,
-        "totalTokens": 15323,
+        "completionTokens": 1914,
+        "totalTokens": 14815,
         "estimated": false
       },
-      "latencyMs": 30004,
+      "latencyMs": 27412,
       "parseRepairRounds": 0,
       "validation": {
         "validated": true,
@@ -621,7 +615,7 @@
       },
       "finishReason": "stop",
       "truncated": false,
-      "schemaPath": "D:\\work\\fx-project\\service\\free-code\\docs\\eval\\live\\2026-11-11\\schemas\\P2-G04.json",
+      "schemaPath": "D:\\work\\fx-project\\service\\free-code\\docs\\eval\\live\\2026-11-11-run2\\schemas\\P2-G04.json",
       "error": null
     },
     {
@@ -745,11 +739,11 @@
       ],
       "usage": {
         "promptTokens": 12905,
-        "completionTokens": 8859,
-        "totalTokens": 21764,
+        "completionTokens": 5857,
+        "totalTokens": 18762,
         "estimated": false
       },
-      "latencyMs": 36618,
+      "latencyMs": 38507,
       "parseRepairRounds": 0,
       "validation": {
         "validated": true,
@@ -759,7 +753,7 @@
       },
       "finishReason": "stop",
       "truncated": false,
-      "schemaPath": "D:\\work\\fx-project\\service\\free-code\\docs\\eval\\live\\2026-11-11\\schemas\\P2-G05.json",
+      "schemaPath": "D:\\work\\fx-project\\service\\free-code\\docs\\eval\\live\\2026-11-11-run2\\schemas\\P2-G05.json",
       "error": null
     },
     {
@@ -823,7 +817,7 @@
         {
           "name": "minDataCards",
           "ok": true,
-          "detail": "5 >= 3"
+          "detail": "4 >= 3"
         },
         {
           "name": "api:/neMediumLongPositionOverview/sum",
@@ -868,7 +862,7 @@
         {
           "name": "style:padding",
           "ok": true,
-          "detail": "0px,0px"
+          "detail": "0px,20px"
         },
         {
           "name": "style:backgroundColor",
@@ -883,28 +877,28 @@
       ],
       "usage": {
         "promptTokens": 12900,
-        "completionTokens": 5166,
-        "totalTokens": 18066,
+        "completionTokens": 5073,
+        "totalTokens": 17973,
         "estimated": false
       },
-      "latencyMs": 30994,
+      "latencyMs": 33608,
       "parseRepairRounds": 0,
       "validation": {
         "validated": true,
         "errors": [],
         "warnings": [
           {
-            "code": "UNKNOWN_PROP",
-            "path": "/elementsMap/ChartPro_trend/config/props/legendPosition",
-            "elementId": "ChartPro_trend",
-            "message": "props.legendPosition 未在组件契约中声明"
+            "code": "PROP_TYPE",
+            "path": "/elementsMap/Flex_kb1a0m2w/config/props/wrap",
+            "elementId": "Flex_kb1a0m2w",
+            "message": "props.wrap 期望 string，实际为 boolean"
           }
         ],
         "catalogCoverage": "high"
       },
       "finishReason": "stop",
       "truncated": false,
-      "schemaPath": "D:\\work\\fx-project\\service\\free-code\\docs\\eval\\live\\2026-11-11\\schemas\\P2-G06.json",
+      "schemaPath": "D:\\work\\fx-project\\service\\free-code\\docs\\eval\\live\\2026-11-11-run2\\schemas\\P2-G06.json",
       "error": null
     },
     {
@@ -933,7 +927,7 @@
         {
           "name": "warnings",
           "ok": true,
-          "detail": "warnings=0, max=6"
+          "detail": "warnings=1, max=6"
         },
         {
           "name": "truncated",
@@ -1018,21 +1012,28 @@
       ],
       "usage": {
         "promptTokens": 12900,
-        "completionTokens": 3311,
-        "totalTokens": 16211,
+        "completionTokens": 4038,
+        "totalTokens": 16938,
         "estimated": false
       },
-      "latencyMs": 34578,
+      "latencyMs": 37058,
       "parseRepairRounds": 0,
       "validation": {
         "validated": true,
         "errors": [],
-        "warnings": [],
+        "warnings": [
+          {
+            "code": "UNKNOWN_PROP",
+            "path": "/elementsMap/ChartPro_trend1/config/props/legendPosition",
+            "elementId": "ChartPro_trend1",
+            "message": "props.legendPosition 未在组件契约中声明"
+          }
+        ],
         "catalogCoverage": "high"
       },
       "finishReason": "stop",
       "truncated": false,
-      "schemaPath": "D:\\work\\fx-project\\service\\free-code\\docs\\eval\\live\\2026-11-11\\schemas\\P2-G07.json",
+      "schemaPath": "D:\\work\\fx-project\\service\\free-code\\docs\\eval\\live\\2026-11-11-run2\\schemas\\P2-G07.json",
       "error": null
     },
     {
@@ -1042,7 +1043,8 @@
       "prompt": "做一个交易单元营收排行页，按交易单元展示电费和电量排行，带日期筛选。",
       "passed": false,
       "failed": [
-        "type:TablePro"
+        "type:TablePro",
+        "ds:trading_unit_list"
       ],
       "checks": [
         {
@@ -1092,7 +1094,7 @@
         },
         {
           "name": "ds:trading_unit_list",
-          "ok": true,
+          "ok": false,
           "detail": "trading_unit_list"
         },
         {
@@ -1108,128 +1110,55 @@
       ],
       "usage": {
         "promptTokens": 12899,
-        "completionTokens": 4913,
-        "totalTokens": 17812,
+        "completionTokens": 4303,
+        "totalTokens": 17202,
         "estimated": false
       },
-      "latencyMs": 41566,
+      "latencyMs": 40967,
       "parseRepairRounds": 0,
       "validation": {
         "validated": true,
         "errors": [],
         "warnings": [
           {
-            "code": "PROP_TYPE",
-            "path": "/elementsMap/el_search/config/props/labelWidth",
-            "elementId": "el_search",
-            "message": "props.labelWidth 期望 string，实际为 number"
+            "code": "NO_DATA_BINDING",
+            "path": "/elements",
+            "message": "以下数据组件没有接口绑定也没有变量引用，可能是静态占位：BarChart(BarChart_feerank)、BarChart(BarChart_qtyrank)；请先在数据源管理创建资源，或在平台变量中绑定"
           }
         ],
         "catalogCoverage": "high"
       },
       "finishReason": "stop",
       "truncated": false,
-      "schemaPath": "D:\\work\\fx-project\\service\\free-code\\docs\\eval\\live\\2026-11-11\\schemas\\P2-G08.json",
+      "schemaPath": "D:\\work\\fx-project\\service\\free-code\\docs\\eval\\live\\2026-11-11-run2\\schemas\\P2-G08.json",
       "error": null,
       "schema": {
         "pageId": "",
         "pageName": "交易单元营收排行",
         "moduleId": "2112373170365976578",
         "config": {
-          "layout": "default",
           "style": {
             "backgroundColor": "var(--background-color-emphasis)",
             "padding": "16px"
           }
         },
-        "events": [
-          {
-            "nickName": "查询事件",
-            "eventName": "onSearch",
-            "actions": [
-              {
-                "type": "callApi",
-                "params": {
-                  "apiId": "api_rank",
-                  "args": {}
-                }
-              }
-            ]
-          }
-        ],
-        "apis": {
-          "api_trading_unit": {
-            "id": "api_trading_unit",
-            "name": "租户列表",
-            "sourceType": "api",
-            "autoLoad": true,
-            "url": "/api/newEnergyShaanxi/manage/tradingUnit/list",
-            "method": "POST",
-            "result": {
-              "code": "status",
-              "codeValue": 200,
-              "data": "data",
-              "msg": "message"
-            },
-            "dataSourceCode": "trading_unit_list",
-            "source": {
-              "mode": "reference",
-              "moduleId": "2112373170365976578"
-            }
-          },
-          "api_rank": {
-            "id": "api_rank",
-            "name": "交易单元营收排行",
-            "sourceType": "api",
-            "autoLoad": true,
-            "url": "/api/newEnergyShaanxi/neMediumLongPositionOverview/analysis",
-            "method": "POST",
-            "requestArgs": {
-              "args": {},
-              "argModes": {},
-              "spreadArgs": [
-                {
-                  "value": "{{ vars.searchParams }}",
-                  "mode": "body"
-                }
-              ]
-            },
-            "variableWrites": [
-              {
-                "variable": "rankData"
-              }
-            ],
-            "result": {
-              "code": "status",
-              "codeValue": 200,
-              "data": "data",
-              "msg": "message"
-            }
-          }
-        },
+        "events": [],
+        "apis": {},
         "variables": [
           {
             "name": "searchParams",
             "type": "object",
+            "description": "页面筛选参数",
             "defaultValue": {
               "targetDate": [],
-              "unitNameList": [],
               "page": 1,
               "pageSize": 20
-            },
-            "description": "查询条件"
-          },
-          {
-            "name": "rankData",
-            "type": "object",
-            "defaultValue": {},
-            "description": "排行数据"
+            }
           }
         ],
-        "dicts": [],
         "elements": [
           {
-            "id": "el_page",
+            "id": "PageContainer_rank01",
             "type": "PageContainer",
             "config": {
               "props": {
@@ -1237,6 +1166,11 @@
                 "showHeader": true,
                 "autoContentHeight": true,
                 "showSlotHeader": true
+              },
+              "api": {
+                "apiId": null,
+                "sourceField": "",
+                "dictType": ""
               },
               "style": {
                 "height": "100%",
@@ -1247,16 +1181,21 @@
             },
             "elements": [
               {
-                "id": "el_search",
+                "id": "SearchForm_rank01",
                 "type": "SearchForm",
-                "parentId": "el_page",
+                "parentId": "PageContainer_rank01",
                 "config": {
                   "props": {
-                    "inline": true,
-                    "labelWidth": 90,
                     "searchText": "查询",
                     "resetText": "重置",
+                    "labelWidth": "90px",
+                    "inline": true,
                     "labelPosition": "right"
+                  },
+                  "api": {
+                    "apiId": null,
+                    "sourceField": "",
+                    "dictType": ""
                   },
                   "style": {
                     "padding": "20px",
@@ -1267,9 +1206,9 @@
                 },
                 "elements": [
                   {
-                    "id": "el_date",
+                    "id": "DatePickerRange_rank01",
                     "type": "DatePickerRange",
-                    "parentId": "el_search",
+                    "parentId": "SearchForm_rank01",
                     "config": {
                       "props": {
                         "formItem": {
@@ -1277,48 +1216,16 @@
                           "name": "searchParams.targetDate"
                         },
                         "formWrap": {
-                          "valueFormat": "YYYY-MM-DD",
                           "clearable": true,
+                          "valueFormat": "YYYY-MM-DD",
                           "startPlaceholder": "开始日期",
                           "endPlaceholder": "结束日期"
                         }
                       },
-                      "style": {
-                        "width": "250px"
-                      }
-                    },
-                    "elements": []
-                  },
-                  {
-                    "id": "el_unit",
-                    "type": "Select",
-                    "parentId": "el_search",
-                    "config": {
-                      "props": {
-                        "formItem": {
-                          "label": "交易单元",
-                          "name": "searchParams.unitNameList"
-                        },
-                        "formWrap": {
-                          "multiple": true,
-                          "clearable": true,
-                          "filterable": true,
-                          "placeholder": "请选择交易单元"
-                        }
-                      },
                       "api": {
-                        "apiId": "api_trading_unit",
+                        "apiId": null,
                         "sourceField": "",
-                        "dictType": "",
-                        "transforms": [
-                          {
-                            "type": "mapTo",
-                            "mapping": {
-                              "value": "unitName",
-                              "label": "unitName"
-                            }
-                          }
-                        ]
+                        "dictType": ""
                       },
                       "style": {
                         "width": "250px"
@@ -1329,18 +1236,23 @@
                 ]
               },
               {
-                "id": "el_grid",
+                "id": "Grid_rank01",
                 "type": "Grid",
-                "parentId": "el_page",
+                "parentId": "PageContainer_rank01",
                 "config": {
                   "props": {
                     "columns": "repeat(2,1fr)",
-                    "gap": 12,
+                    "gap": 16,
                     "rows": "auto",
                     "justifyItems": "stretch",
                     "alignItems": "stretch",
                     "justifyContent": "start",
                     "alignContent": "start"
+                  },
+                  "api": {
+                    "apiId": null,
+                    "sourceField": "",
+                    "dictType": ""
                   },
                   "style": {
                     "padding": "0px",
@@ -1350,9 +1262,9 @@
                 },
                 "elements": [
                   {
-                    "id": "el_card_fee",
+                    "id": "CardPro_feerank",
                     "type": "CardPro",
-                    "parentId": "el_grid",
+                    "parentId": "Grid_rank01",
                     "config": {
                       "props": {
                         "title": "交易单元电费排行",
@@ -1363,86 +1275,10 @@
                         "showSlotHeader": false,
                         "showSlotFooter": false
                       },
-                      "style": {
-                        "padding": "10px 20px 20px 20px",
-                        "borderRadius": "10px",
-                        "borderWidth": "1px",
-                        "borderStyle": "solid",
-                        "borderColor": "var(--el-border-color-light)",
-                        "backgroundColor": "var(--background-color)",
-                        "margin": "0px 0px 16px 0px"
-                      }
-                    },
-                    "elements": [
-                      {
-                        "id": "el_chart_fee",
-                        "type": "ChartPro",
-                        "parentId": "el_card_fee",
-                        "config": {
-                          "props": {
-                            "xField": "timeAxis",
-                            "dataField": "",
-                            "grids": [
-                              {
-                                "title": "交易单元电费排行",
-                                "unit": [
-                                  "电费(元)",
-                                  ""
-                                ],
-                                "series": [
-                                  {
-                                    "name": "持仓电费",
-                                    "type": "bar",
-                                    "yAxis": "left",
-                                    "stack": "",
-                                    "field": "cc",
-                                    "data": [
-                                      0
-                                    ]
-                                  },
-                                  {
-                                    "name": "持仓加权均价",
-                                    "type": "line",
-                                    "data": [
-                                      0
-                                    ],
-                                    "yAxis": "right",
-                                    "stack": "",
-                                    "field": "cap"
-                                  }
-                                ]
-                              }
-                            ]
-                          },
-                          "api": {
-                            "apiId": "api_rank",
-                            "sourceField": "",
-                            "dictType": ""
-                          },
-                          "style": {
-                            "height": "400px",
-                            "padding": "20px",
-                            "borderRadius": "4px",
-                            "backgroundColor": "var(--background-color)"
-                          }
-                        },
-                        "elements": []
-                      }
-                    ]
-                  },
-                  {
-                    "id": "el_card_qty",
-                    "type": "CardPro",
-                    "parentId": "el_grid",
-                    "config": {
-                      "props": {
-                        "title": "交易单元电量排行",
-                        "showHeader": true,
-                        "showHeaderSplitLine": true,
-                        "allowCollapse": true,
-                        "maxContentHeight": "1000px",
-                        "showSlotHeader": false,
-                        "showSlotFooter": false
+                      "api": {
+                        "apiId": null,
+                        "sourceField": "",
+                        "dictType": ""
                       },
                       "style": {
                         "padding": "10px 20px 20px 20px",
@@ -1456,54 +1292,96 @@
                     },
                     "elements": [
                       {
-                        "id": "el_chart_qty",
-                        "type": "ChartPro",
-                        "parentId": "el_card_qty",
+                        "id": "BarChart_feerank",
+                        "type": "BarChart",
+                        "parentId": "CardPro_feerank",
                         "config": {
                           "props": {
-                            "xField": "timeAxis",
-                            "dataField": "",
-                            "grids": [
+                            "dataField": "records",
+                            "yField": "unitName",
+                            "series": [
                               {
-                                "title": "交易单元电量排行",
-                                "unit": [
-                                  "电量(MWh)",
-                                  ""
-                                ],
-                                "series": [
-                                  {
-                                    "name": "持仓电量",
-                                    "type": "bar",
-                                    "yAxis": "left",
-                                    "stack": "",
-                                    "field": "ce",
-                                    "data": [
-                                      0
-                                    ]
-                                  },
-                                  {
-                                    "name": "持仓加权均价",
-                                    "type": "line",
-                                    "data": [
-                                      0
-                                    ],
-                                    "yAxis": "right",
-                                    "stack": "",
-                                    "field": "cap"
-                                  }
-                                ]
+                                "name": "持仓电费（元）",
+                                "type": "bar",
+                                "stack": "",
+                                "field": "cc"
                               }
-                            ]
+                            ],
+                            "showEmpty": true,
+                            "showTooltip": true,
+                            "legendPosition": "top"
                           },
                           "api": {
-                            "apiId": "api_rank",
+                            "apiId": null,
                             "sourceField": "",
                             "dictType": ""
                           },
                           "style": {
-                            "height": "400px",
-                            "padding": "20px",
-                            "borderRadius": "4px",
+                            "height": "300px",
+                            "backgroundColor": "var(--background-color)"
+                          }
+                        },
+                        "elements": []
+                      }
+                    ]
+                  },
+                  {
+                    "id": "CardPro_qtyrank",
+                    "type": "CardPro",
+                    "parentId": "Grid_rank01",
+                    "config": {
+                      "props": {
+                        "title": "交易单元电量排行",
+                        "showHeader": true,
+                        "showHeaderSplitLine": true,
+                        "allowCollapse": true,
+                        "maxContentHeight": "1000px",
+                        "showSlotHeader": false,
+                        "showSlotFooter": false
+                      },
+                      "api": {
+                        "apiId": null,
+                        "sourceField": "",
+                        "dictType": ""
+                      },
+                      "style": {
+                        "padding": "10px 20px 20px 20px",
+                        "borderRadius": "10px",
+                        "borderWidth": "1px",
+                        "borderStyle": "solid",
+                        "borderColor": "var(--el-border-color-light)",
+                        "backgroundColor": "var(--background-color)",
+                        "margin": "0px 0px 16px 0px"
+                      }
+                    },
+                    "elements": [
+                      {
+                        "id": "BarChart_qtyrank",
+                        "type": "BarChart",
+                        "parentId": "CardPro_qtyrank",
+                        "config": {
+                          "props": {
+                            "dataField": "records",
+                            "yField": "unitName",
+                            "series": [
+                              {
+                                "name": "持仓电量（MWh）",
+                                "type": "bar",
+                                "stack": "",
+                                "field": "ce"
+                              }
+                            ],
+                            "showEmpty": true,
+                            "showTooltip": true,
+                            "legendPosition": "top"
+                          },
+                          "api": {
+                            "apiId": null,
+                            "sourceField": "",
+                            "dictType": ""
+                          },
+                          "style": {
+                            "height": "300px",
                             "backgroundColor": "var(--background-color)"
                           }
                         },
@@ -1517,8 +1395,8 @@
           }
         ],
         "elementsMap": {
-          "el_page": {
-            "id": "el_page",
+          "PageContainer_rank01": {
+            "id": "PageContainer_rank01",
             "type": "PageContainer",
             "config": {
               "props": {
@@ -1526,6 +1404,11 @@
                 "showHeader": true,
                 "autoContentHeight": true,
                 "showSlotHeader": true
+              },
+              "api": {
+                "apiId": null,
+                "sourceField": "",
+                "dictType": ""
               },
               "style": {
                 "height": "100%",
@@ -1536,16 +1419,21 @@
             },
             "elements": [
               {
-                "id": "el_search",
+                "id": "SearchForm_rank01",
                 "type": "SearchForm",
-                "parentId": "el_page",
+                "parentId": "PageContainer_rank01",
                 "config": {
                   "props": {
-                    "inline": true,
-                    "labelWidth": 90,
                     "searchText": "查询",
                     "resetText": "重置",
+                    "labelWidth": "90px",
+                    "inline": true,
                     "labelPosition": "right"
+                  },
+                  "api": {
+                    "apiId": null,
+                    "sourceField": "",
+                    "dictType": ""
                   },
                   "style": {
                     "padding": "20px",
@@ -1556,9 +1444,9 @@
                 },
                 "elements": [
                   {
-                    "id": "el_date",
+                    "id": "DatePickerRange_rank01",
                     "type": "DatePickerRange",
-                    "parentId": "el_search",
+                    "parentId": "SearchForm_rank01",
                     "config": {
                       "props": {
                         "formItem": {
@@ -1566,48 +1454,16 @@
                           "name": "searchParams.targetDate"
                         },
                         "formWrap": {
-                          "valueFormat": "YYYY-MM-DD",
                           "clearable": true,
+                          "valueFormat": "YYYY-MM-DD",
                           "startPlaceholder": "开始日期",
                           "endPlaceholder": "结束日期"
                         }
                       },
-                      "style": {
-                        "width": "250px"
-                      }
-                    },
-                    "elements": []
-                  },
-                  {
-                    "id": "el_unit",
-                    "type": "Select",
-                    "parentId": "el_search",
-                    "config": {
-                      "props": {
-                        "formItem": {
-                          "label": "交易单元",
-                          "name": "searchParams.unitNameList"
-                        },
-                        "formWrap": {
-                          "multiple": true,
-                          "clearable": true,
-                          "filterable": true,
-                          "placeholder": "请选择交易单元"
-                        }
-                      },
                       "api": {
-                        "apiId": "api_trading_unit",
+                        "apiId": null,
                         "sourceField": "",
-                        "dictType": "",
-                        "transforms": [
-                          {
-                            "type": "mapTo",
-                            "mapping": {
-                              "value": "unitName",
-                              "label": "unitName"
-                            }
-                          }
-                        ]
+                        "dictType": ""
                       },
                       "style": {
                         "width": "250px"
@@ -1618,18 +1474,23 @@
                 ]
               },
               {
-                "id": "el_grid",
+                "id": "Grid_rank01",
                 "type": "Grid",
-                "parentId": "el_page",
+                "parentId": "PageContainer_rank01",
                 "config": {
                   "props": {
                     "columns": "repeat(2,1fr)",
-                    "gap": 12,
+                    "gap": 16,
                     "rows": "auto",
                     "justifyItems": "stretch",
                     "alignItems": "stretch",
                     "justifyContent": "start",
                     "alignContent": "start"
+                  },
+                  "api": {
+                    "apiId": null,
+                    "sourceField": "",
+                    "dictType": ""
                   },
                   "style": {
                     "padding": "0px",
@@ -1639,9 +1500,9 @@
                 },
                 "elements": [
                   {
-                    "id": "el_card_fee",
+                    "id": "CardPro_feerank",
                     "type": "CardPro",
-                    "parentId": "el_grid",
+                    "parentId": "Grid_rank01",
                     "config": {
                       "props": {
                         "title": "交易单元电费排行",
@@ -1652,6 +1513,11 @@
                         "showSlotHeader": false,
                         "showSlotFooter": false
                       },
+                      "api": {
+                        "apiId": null,
+                        "sourceField": "",
+                        "dictType": ""
+                      },
                       "style": {
                         "padding": "10px 20px 20px 20px",
                         "borderRadius": "10px",
@@ -1664,54 +1530,32 @@
                     },
                     "elements": [
                       {
-                        "id": "el_chart_fee",
-                        "type": "ChartPro",
-                        "parentId": "el_card_fee",
+                        "id": "BarChart_feerank",
+                        "type": "BarChart",
+                        "parentId": "CardPro_feerank",
                         "config": {
                           "props": {
-                            "xField": "timeAxis",
-                            "dataField": "",
-                            "grids": [
+                            "dataField": "records",
+                            "yField": "unitName",
+                            "series": [
                               {
-                                "title": "交易单元电费排行",
-                                "unit": [
-                                  "电费(元)",
-                                  ""
-                                ],
-                                "series": [
-                                  {
-                                    "name": "持仓电费",
-                                    "type": "bar",
-                                    "yAxis": "left",
-                                    "stack": "",
-                                    "field": "cc",
-                                    "data": [
-                                      0
-                                    ]
-                                  },
-                                  {
-                                    "name": "持仓加权均价",
-                                    "type": "line",
-                                    "data": [
-                                      0
-                                    ],
-                                    "yAxis": "right",
-                                    "stack": "",
-                                    "field": "cap"
-                                  }
-                                ]
+                                "name": "持仓电费（元）",
+                                "type": "bar",
+                                "stack": "",
+                                "field": "cc"
                               }
-                            ]
+                            ],
+                            "showEmpty": true,
+                            "showTooltip": true,
+                            "legendPosition": "top"
                           },
                           "api": {
-                            "apiId": "api_rank",
+                            "apiId": null,
                             "sourceField": "",
                             "dictType": ""
                           },
                           "style": {
-                            "height": "400px",
-                            "padding": "20px",
-                            "borderRadius": "4px",
+                            "height": "300px",
                             "backgroundColor": "var(--background-color)"
                           }
                         },
@@ -1720,9 +1564,9 @@
                     ]
                   },
                   {
-                    "id": "el_card_qty",
+                    "id": "CardPro_qtyrank",
                     "type": "CardPro",
-                    "parentId": "el_grid",
+                    "parentId": "Grid_rank01",
                     "config": {
                       "props": {
                         "title": "交易单元电量排行",
@@ -1733,6 +1577,11 @@
                         "showSlotHeader": false,
                         "showSlotFooter": false
                       },
+                      "api": {
+                        "apiId": null,
+                        "sourceField": "",
+                        "dictType": ""
+                      },
                       "style": {
                         "padding": "10px 20px 20px 20px",
                         "borderRadius": "10px",
@@ -1745,54 +1594,32 @@
                     },
                     "elements": [
                       {
-                        "id": "el_chart_qty",
-                        "type": "ChartPro",
-                        "parentId": "el_card_qty",
+                        "id": "BarChart_qtyrank",
+                        "type": "BarChart",
+                        "parentId": "CardPro_qtyrank",
                         "config": {
                           "props": {
-                            "xField": "timeAxis",
-                            "dataField": "",
-                            "grids": [
+                            "dataField": "records",
+                            "yField": "unitName",
+                            "series": [
                               {
-                                "title": "交易单元电量排行",
-                                "unit": [
-                                  "电量(MWh)",
-                                  ""
-                                ],
-                                "series": [
-                                  {
-                                    "name": "持仓电量",
-                                    "type": "bar",
-                                    "yAxis": "left",
-                                    "stack": "",
-                                    "field": "ce",
-                                    "data": [
-                                      0
-                                    ]
-                                  },
-                                  {
-                                    "name": "持仓加权均价",
-                                    "type": "line",
-                                    "data": [
-                                      0
-                                    ],
-                                    "yAxis": "right",
-                                    "stack": "",
-                                    "field": "cap"
-                                  }
-                                ]
+                                "name": "持仓电量（MWh）",
+                                "type": "bar",
+                                "stack": "",
+                                "field": "ce"
                               }
-                            ]
+                            ],
+                            "showEmpty": true,
+                            "showTooltip": true,
+                            "legendPosition": "top"
                           },
                           "api": {
-                            "apiId": "api_rank",
+                            "apiId": null,
                             "sourceField": "",
                             "dictType": ""
                           },
                           "style": {
-                            "height": "400px",
-                            "padding": "20px",
-                            "borderRadius": "4px",
+                            "height": "300px",
                             "backgroundColor": "var(--background-color)"
                           }
                         },
@@ -1804,17 +1631,22 @@
               }
             ]
           },
-          "el_search": {
-            "id": "el_search",
+          "SearchForm_rank01": {
+            "id": "SearchForm_rank01",
             "type": "SearchForm",
-            "parentId": "el_page",
+            "parentId": "PageContainer_rank01",
             "config": {
               "props": {
-                "inline": true,
-                "labelWidth": 90,
                 "searchText": "查询",
                 "resetText": "重置",
+                "labelWidth": "90px",
+                "inline": true,
                 "labelPosition": "right"
+              },
+              "api": {
+                "apiId": null,
+                "sourceField": "",
+                "dictType": ""
               },
               "style": {
                 "padding": "20px",
@@ -1825,9 +1657,9 @@
             },
             "elements": [
               {
-                "id": "el_date",
+                "id": "DatePickerRange_rank01",
                 "type": "DatePickerRange",
-                "parentId": "el_search",
+                "parentId": "SearchForm_rank01",
                 "config": {
                   "props": {
                     "formItem": {
@@ -1835,48 +1667,16 @@
                       "name": "searchParams.targetDate"
                     },
                     "formWrap": {
-                      "valueFormat": "YYYY-MM-DD",
                       "clearable": true,
+                      "valueFormat": "YYYY-MM-DD",
                       "startPlaceholder": "开始日期",
                       "endPlaceholder": "结束日期"
                     }
                   },
-                  "style": {
-                    "width": "250px"
-                  }
-                },
-                "elements": []
-              },
-              {
-                "id": "el_unit",
-                "type": "Select",
-                "parentId": "el_search",
-                "config": {
-                  "props": {
-                    "formItem": {
-                      "label": "交易单元",
-                      "name": "searchParams.unitNameList"
-                    },
-                    "formWrap": {
-                      "multiple": true,
-                      "clearable": true,
-                      "filterable": true,
-                      "placeholder": "请选择交易单元"
-                    }
-                  },
                   "api": {
-                    "apiId": "api_trading_unit",
+                    "apiId": null,
                     "sourceField": "",
-                    "dictType": "",
-                    "transforms": [
-                      {
-                        "type": "mapTo",
-                        "mapping": {
-                          "value": "unitName",
-                          "label": "unitName"
-                        }
-                      }
-                    ]
+                    "dictType": ""
                   },
                   "style": {
                     "width": "250px"
@@ -1886,10 +1686,10 @@
               }
             ]
           },
-          "el_date": {
-            "id": "el_date",
+          "DatePickerRange_rank01": {
+            "id": "DatePickerRange_rank01",
             "type": "DatePickerRange",
-            "parentId": "el_search",
+            "parentId": "SearchForm_rank01",
             "config": {
               "props": {
                 "formItem": {
@@ -1897,48 +1697,16 @@
                   "name": "searchParams.targetDate"
                 },
                 "formWrap": {
-                  "valueFormat": "YYYY-MM-DD",
                   "clearable": true,
+                  "valueFormat": "YYYY-MM-DD",
                   "startPlaceholder": "开始日期",
                   "endPlaceholder": "结束日期"
                 }
               },
-              "style": {
-                "width": "250px"
-              }
-            },
-            "elements": []
-          },
-          "el_unit": {
-            "id": "el_unit",
-            "type": "Select",
-            "parentId": "el_search",
-            "config": {
-              "props": {
-                "formItem": {
-                  "label": "交易单元",
-                  "name": "searchParams.unitNameList"
-                },
-                "formWrap": {
-                  "multiple": true,
-                  "clearable": true,
-                  "filterable": true,
-                  "placeholder": "请选择交易单元"
-                }
-              },
               "api": {
-                "apiId": "api_trading_unit",
+                "apiId": null,
                 "sourceField": "",
-                "dictType": "",
-                "transforms": [
-                  {
-                    "type": "mapTo",
-                    "mapping": {
-                      "value": "unitName",
-                      "label": "unitName"
-                    }
-                  }
-                ]
+                "dictType": ""
               },
               "style": {
                 "width": "250px"
@@ -1946,19 +1714,24 @@
             },
             "elements": []
           },
-          "el_grid": {
-            "id": "el_grid",
+          "Grid_rank01": {
+            "id": "Grid_rank01",
             "type": "Grid",
-            "parentId": "el_page",
+            "parentId": "PageContainer_rank01",
             "config": {
               "props": {
                 "columns": "repeat(2,1fr)",
-                "gap": 12,
+                "gap": 16,
                 "rows": "auto",
                 "justifyItems": "stretch",
                 "alignItems": "stretch",
                 "justifyContent": "start",
                 "alignContent": "start"
+              },
+              "api": {
+                "apiId": null,
+                "sourceField": "",
+                "dictType": ""
               },
               "style": {
                 "padding": "0px",
@@ -1968,9 +1741,9 @@
             },
             "elements": [
               {
-                "id": "el_card_fee",
+                "id": "CardPro_feerank",
                 "type": "CardPro",
-                "parentId": "el_grid",
+                "parentId": "Grid_rank01",
                 "config": {
                   "props": {
                     "title": "交易单元电费排行",
@@ -1981,86 +1754,10 @@
                     "showSlotHeader": false,
                     "showSlotFooter": false
                   },
-                  "style": {
-                    "padding": "10px 20px 20px 20px",
-                    "borderRadius": "10px",
-                    "borderWidth": "1px",
-                    "borderStyle": "solid",
-                    "borderColor": "var(--el-border-color-light)",
-                    "backgroundColor": "var(--background-color)",
-                    "margin": "0px 0px 16px 0px"
-                  }
-                },
-                "elements": [
-                  {
-                    "id": "el_chart_fee",
-                    "type": "ChartPro",
-                    "parentId": "el_card_fee",
-                    "config": {
-                      "props": {
-                        "xField": "timeAxis",
-                        "dataField": "",
-                        "grids": [
-                          {
-                            "title": "交易单元电费排行",
-                            "unit": [
-                              "电费(元)",
-                              ""
-                            ],
-                            "series": [
-                              {
-                                "name": "持仓电费",
-                                "type": "bar",
-                                "yAxis": "left",
-                                "stack": "",
-                                "field": "cc",
-                                "data": [
-                                  0
-                                ]
-                              },
-                              {
-                                "name": "持仓加权均价",
-                                "type": "line",
-                                "data": [
-                                  0
-                                ],
-                                "yAxis": "right",
-                                "stack": "",
-                                "field": "cap"
-                              }
-                            ]
-                          }
-                        ]
-                      },
-                      "api": {
-                        "apiId": "api_rank",
-                        "sourceField": "",
-                        "dictType": ""
-                      },
-                      "style": {
-                        "height": "400px",
-                        "padding": "20px",
-                        "borderRadius": "4px",
-                        "backgroundColor": "var(--background-color)"
-                      }
-                    },
-                    "elements": []
-                  }
-                ]
-              },
-              {
-                "id": "el_card_qty",
-                "type": "CardPro",
-                "parentId": "el_grid",
-                "config": {
-                  "props": {
-                    "title": "交易单元电量排行",
-                    "showHeader": true,
-                    "showHeaderSplitLine": true,
-                    "allowCollapse": true,
-                    "maxContentHeight": "1000px",
-                    "showSlotHeader": false,
-                    "showSlotFooter": false
+                  "api": {
+                    "apiId": null,
+                    "sourceField": "",
+                    "dictType": ""
                   },
                   "style": {
                     "padding": "10px 20px 20px 20px",
@@ -2074,54 +1771,96 @@
                 },
                 "elements": [
                   {
-                    "id": "el_chart_qty",
-                    "type": "ChartPro",
-                    "parentId": "el_card_qty",
+                    "id": "BarChart_feerank",
+                    "type": "BarChart",
+                    "parentId": "CardPro_feerank",
                     "config": {
                       "props": {
-                        "xField": "timeAxis",
-                        "dataField": "",
-                        "grids": [
+                        "dataField": "records",
+                        "yField": "unitName",
+                        "series": [
                           {
-                            "title": "交易单元电量排行",
-                            "unit": [
-                              "电量(MWh)",
-                              ""
-                            ],
-                            "series": [
-                              {
-                                "name": "持仓电量",
-                                "type": "bar",
-                                "yAxis": "left",
-                                "stack": "",
-                                "field": "ce",
-                                "data": [
-                                  0
-                                ]
-                              },
-                              {
-                                "name": "持仓加权均价",
-                                "type": "line",
-                                "data": [
-                                  0
-                                ],
-                                "yAxis": "right",
-                                "stack": "",
-                                "field": "cap"
-                              }
-                            ]
+                            "name": "持仓电费（元）",
+                            "type": "bar",
+                            "stack": "",
+                            "field": "cc"
                           }
-                        ]
+                        ],
+                        "showEmpty": true,
+                        "showTooltip": true,
+                        "legendPosition": "top"
                       },
                       "api": {
-                        "apiId": "api_rank",
+                        "apiId": null,
                         "sourceField": "",
                         "dictType": ""
                       },
                       "style": {
-                        "height": "400px",
-                        "padding": "20px",
-                        "borderRadius": "4px",
+                        "height": "300px",
+                        "backgroundColor": "var(--background-color)"
+                      }
+                    },
+                    "elements": []
+                  }
+                ]
+              },
+              {
+                "id": "CardPro_qtyrank",
+                "type": "CardPro",
+                "parentId": "Grid_rank01",
+                "config": {
+                  "props": {
+                    "title": "交易单元电量排行",
+                    "showHeader": true,
+                    "showHeaderSplitLine": true,
+                    "allowCollapse": true,
+                    "maxContentHeight": "1000px",
+                    "showSlotHeader": false,
+                    "showSlotFooter": false
+                  },
+                  "api": {
+                    "apiId": null,
+                    "sourceField": "",
+                    "dictType": ""
+                  },
+                  "style": {
+                    "padding": "10px 20px 20px 20px",
+                    "borderRadius": "10px",
+                    "borderWidth": "1px",
+                    "borderStyle": "solid",
+                    "borderColor": "var(--el-border-color-light)",
+                    "backgroundColor": "var(--background-color)",
+                    "margin": "0px 0px 16px 0px"
+                  }
+                },
+                "elements": [
+                  {
+                    "id": "BarChart_qtyrank",
+                    "type": "BarChart",
+                    "parentId": "CardPro_qtyrank",
+                    "config": {
+                      "props": {
+                        "dataField": "records",
+                        "yField": "unitName",
+                        "series": [
+                          {
+                            "name": "持仓电量（MWh）",
+                            "type": "bar",
+                            "stack": "",
+                            "field": "ce"
+                          }
+                        ],
+                        "showEmpty": true,
+                        "showTooltip": true,
+                        "legendPosition": "top"
+                      },
+                      "api": {
+                        "apiId": null,
+                        "sourceField": "",
+                        "dictType": ""
+                      },
+                      "style": {
+                        "height": "300px",
                         "backgroundColor": "var(--background-color)"
                       }
                     },
@@ -2131,10 +1870,10 @@
               }
             ]
           },
-          "el_card_fee": {
-            "id": "el_card_fee",
+          "CardPro_feerank": {
+            "id": "CardPro_feerank",
             "type": "CardPro",
-            "parentId": "el_grid",
+            "parentId": "Grid_rank01",
             "config": {
               "props": {
                 "title": "交易单元电费排行",
@@ -2145,6 +1884,11 @@
                 "showSlotHeader": false,
                 "showSlotFooter": false
               },
+              "api": {
+                "apiId": null,
+                "sourceField": "",
+                "dictType": ""
+              },
               "style": {
                 "padding": "10px 20px 20px 20px",
                 "borderRadius": "10px",
@@ -2157,54 +1901,32 @@
             },
             "elements": [
               {
-                "id": "el_chart_fee",
-                "type": "ChartPro",
-                "parentId": "el_card_fee",
+                "id": "BarChart_feerank",
+                "type": "BarChart",
+                "parentId": "CardPro_feerank",
                 "config": {
                   "props": {
-                    "xField": "timeAxis",
-                    "dataField": "",
-                    "grids": [
+                    "dataField": "records",
+                    "yField": "unitName",
+                    "series": [
                       {
-                        "title": "交易单元电费排行",
-                        "unit": [
-                          "电费(元)",
-                          ""
-                        ],
-                        "series": [
-                          {
-                            "name": "持仓电费",
-                            "type": "bar",
-                            "yAxis": "left",
-                            "stack": "",
-                            "field": "cc",
-                            "data": [
-                              0
-                            ]
-                          },
-                          {
-                            "name": "持仓加权均价",
-                            "type": "line",
-                            "data": [
-                              0
-                            ],
-                            "yAxis": "right",
-                            "stack": "",
-                            "field": "cap"
-                          }
-                        ]
+                        "name": "持仓电费（元）",
+                        "type": "bar",
+                        "stack": "",
+                        "field": "cc"
                       }
-                    ]
+                    ],
+                    "showEmpty": true,
+                    "showTooltip": true,
+                    "legendPosition": "top"
                   },
                   "api": {
-                    "apiId": "api_rank",
+                    "apiId": null,
                     "sourceField": "",
                     "dictType": ""
                   },
                   "style": {
-                    "height": "400px",
-                    "padding": "20px",
-                    "borderRadius": "4px",
+                    "height": "300px",
                     "backgroundColor": "var(--background-color)"
                   }
                 },
@@ -2212,64 +1934,42 @@
               }
             ]
           },
-          "el_chart_fee": {
-            "id": "el_chart_fee",
-            "type": "ChartPro",
-            "parentId": "el_card_fee",
+          "BarChart_feerank": {
+            "id": "BarChart_feerank",
+            "type": "BarChart",
+            "parentId": "CardPro_feerank",
             "config": {
               "props": {
-                "xField": "timeAxis",
-                "dataField": "",
-                "grids": [
+                "dataField": "records",
+                "yField": "unitName",
+                "series": [
                   {
-                    "title": "交易单元电费排行",
-                    "unit": [
-                      "电费(元)",
-                      ""
-                    ],
-                    "series": [
-                      {
-                        "name": "持仓电费",
-                        "type": "bar",
-                        "yAxis": "left",
-                        "stack": "",
-                        "field": "cc",
-                        "data": [
-                          0
-                        ]
-                      },
-                      {
-                        "name": "持仓加权均价",
-                        "type": "line",
-                        "data": [
-                          0
-                        ],
-                        "yAxis": "right",
-                        "stack": "",
-                        "field": "cap"
-                      }
-                    ]
+                    "name": "持仓电费（元）",
+                    "type": "bar",
+                    "stack": "",
+                    "field": "cc"
                   }
-                ]
+                ],
+                "showEmpty": true,
+                "showTooltip": true,
+                "legendPosition": "top"
               },
               "api": {
-                "apiId": "api_rank",
+                "apiId": null,
                 "sourceField": "",
                 "dictType": ""
               },
               "style": {
-                "height": "400px",
-                "padding": "20px",
-                "borderRadius": "4px",
+                "height": "300px",
                 "backgroundColor": "var(--background-color)"
               }
             },
             "elements": []
           },
-          "el_card_qty": {
-            "id": "el_card_qty",
+          "CardPro_qtyrank": {
+            "id": "CardPro_qtyrank",
             "type": "CardPro",
-            "parentId": "el_grid",
+            "parentId": "Grid_rank01",
             "config": {
               "props": {
                 "title": "交易单元电量排行",
@@ -2280,6 +1980,11 @@
                 "showSlotHeader": false,
                 "showSlotFooter": false
               },
+              "api": {
+                "apiId": null,
+                "sourceField": "",
+                "dictType": ""
+              },
               "style": {
                 "padding": "10px 20px 20px 20px",
                 "borderRadius": "10px",
@@ -2292,54 +1997,32 @@
             },
             "elements": [
               {
-                "id": "el_chart_qty",
-                "type": "ChartPro",
-                "parentId": "el_card_qty",
+                "id": "BarChart_qtyrank",
+                "type": "BarChart",
+                "parentId": "CardPro_qtyrank",
                 "config": {
                   "props": {
-                    "xField": "timeAxis",
-                    "dataField": "",
-                    "grids": [
+                    "dataField": "records",
+                    "yField": "unitName",
+                    "series": [
                       {
-                        "title": "交易单元电量排行",
-                        "unit": [
-                          "电量(MWh)",
-                          ""
-                        ],
-                        "series": [
-                          {
-                            "name": "持仓电量",
-                            "type": "bar",
-                            "yAxis": "left",
-                            "stack": "",
-                            "field": "ce",
-                            "data": [
-                              0
-                            ]
-                          },
-                          {
-                            "name": "持仓加权均价",
-                            "type": "line",
-                            "data": [
-                              0
-                            ],
-                            "yAxis": "right",
-                            "stack": "",
-                            "field": "cap"
-                          }
-                        ]
+                        "name": "持仓电量（MWh）",
+                        "type": "bar",
+                        "stack": "",
+                        "field": "ce"
                       }
-                    ]
+                    ],
+                    "showEmpty": true,
+                    "showTooltip": true,
+                    "legendPosition": "top"
                   },
                   "api": {
-                    "apiId": "api_rank",
+                    "apiId": null,
                     "sourceField": "",
                     "dictType": ""
                   },
                   "style": {
-                    "height": "400px",
-                    "padding": "20px",
-                    "borderRadius": "4px",
+                    "height": "300px",
                     "backgroundColor": "var(--background-color)"
                   }
                 },
@@ -2347,61 +2030,40 @@
               }
             ]
           },
-          "el_chart_qty": {
-            "id": "el_chart_qty",
-            "type": "ChartPro",
-            "parentId": "el_card_qty",
+          "BarChart_qtyrank": {
+            "id": "BarChart_qtyrank",
+            "type": "BarChart",
+            "parentId": "CardPro_qtyrank",
             "config": {
               "props": {
-                "xField": "timeAxis",
-                "dataField": "",
-                "grids": [
+                "dataField": "records",
+                "yField": "unitName",
+                "series": [
                   {
-                    "title": "交易单元电量排行",
-                    "unit": [
-                      "电量(MWh)",
-                      ""
-                    ],
-                    "series": [
-                      {
-                        "name": "持仓电量",
-                        "type": "bar",
-                        "yAxis": "left",
-                        "stack": "",
-                        "field": "ce",
-                        "data": [
-                          0
-                        ]
-                      },
-                      {
-                        "name": "持仓加权均价",
-                        "type": "line",
-                        "data": [
-                          0
-                        ],
-                        "yAxis": "right",
-                        "stack": "",
-                        "field": "cap"
-                      }
-                    ]
+                    "name": "持仓电量（MWh）",
+                    "type": "bar",
+                    "stack": "",
+                    "field": "ce"
                   }
-                ]
+                ],
+                "showEmpty": true,
+                "showTooltip": true,
+                "legendPosition": "top"
               },
               "api": {
-                "apiId": "api_rank",
+                "apiId": null,
                 "sourceField": "",
                 "dictType": ""
               },
               "style": {
-                "height": "400px",
-                "padding": "20px",
-                "borderRadius": "4px",
+                "height": "300px",
                 "backgroundColor": "var(--background-color)"
               }
             },
             "elements": []
           }
         },
+        "dicts": [],
         "version": 1
       }
     },
@@ -2511,11 +2173,11 @@
       ],
       "usage": {
         "promptTokens": 12897,
-        "completionTokens": 4213,
-        "totalTokens": 17110,
+        "completionTokens": 3805,
+        "totalTokens": 16702,
         "estimated": false
       },
-      "latencyMs": 31670,
+      "latencyMs": 30047,
       "parseRepairRounds": 0,
       "validation": {
         "validated": true,
@@ -2523,8 +2185,8 @@
         "warnings": [
           {
             "code": "PROP_TYPE",
-            "path": "/elementsMap/SearchForm_yqcx0002/config/props/labelWidth",
-            "elementId": "SearchForm_yqcx0002",
+            "path": "/elementsMap/SearchForm_rvq5d6e7f8/config/props/labelWidth",
+            "elementId": "SearchForm_rvq5d6e7f8",
             "message": "props.labelWidth 期望 string，实际为 number"
           }
         ],
@@ -2532,7 +2194,7 @@
       },
       "finishReason": "stop",
       "truncated": false,
-      "schemaPath": "D:\\work\\fx-project\\service\\free-code\\docs\\eval\\live\\2026-11-11\\schemas\\P2-G09.json",
+      "schemaPath": "D:\\work\\fx-project\\service\\free-code\\docs\\eval\\live\\2026-11-11-run2\\schemas\\P2-G09.json",
       "error": null
     },
     {
@@ -2591,11 +2253,11 @@
       ],
       "usage": {
         "promptTokens": 12883,
-        "completionTokens": 7849,
-        "totalTokens": 20732,
+        "completionTokens": 6221,
+        "totalTokens": 19104,
         "estimated": false
       },
-      "latencyMs": 35934,
+      "latencyMs": 35265,
       "parseRepairRounds": 0,
       "validation": {
         "validated": true,
@@ -2603,8 +2265,8 @@
         "warnings": [
           {
             "code": "PROP_TYPE",
-            "path": "/elementsMap/SearchForm_rv5e6f7g8h/config/props/labelWidth",
-            "elementId": "SearchForm_rv5e6f7g8h",
+            "path": "/elementsMap/SearchForm_rev01/config/props/labelWidth",
+            "elementId": "SearchForm_rev01",
             "message": "props.labelWidth 期望 string，实际为 number"
           }
         ],
@@ -2612,7 +2274,7 @@
       },
       "finishReason": "stop",
       "truncated": false,
-      "schemaPath": "D:\\work\\fx-project\\service\\free-code\\docs\\eval\\live\\2026-11-11\\schemas\\P2-G10.json",
+      "schemaPath": "D:\\work\\fx-project\\service\\free-code\\docs\\eval\\live\\2026-11-11-run2\\schemas\\P2-G10.json",
       "error": null
     },
     {
@@ -2686,11 +2348,11 @@
       ],
       "usage": {
         "promptTokens": 26486,
-        "completionTokens": 15347,
-        "totalTokens": 41833,
+        "completionTokens": 13560,
+        "totalTokens": 40046,
         "estimated": false
       },
-      "latencyMs": 49078,
+      "latencyMs": 44855,
       "parseRepairRounds": 0,
       "validation": {
         "validated": true,
@@ -2785,7 +2447,7 @@
       },
       "finishReason": "stop",
       "truncated": false,
-      "schemaPath": "D:\\work\\fx-project\\service\\free-code\\docs\\eval\\live\\2026-11-11\\schemas\\P2-G11.json",
+      "schemaPath": "D:\\work\\fx-project\\service\\free-code\\docs\\eval\\live\\2026-11-11-run2\\schemas\\P2-G11.json",
       "error": null
     }
   ]
