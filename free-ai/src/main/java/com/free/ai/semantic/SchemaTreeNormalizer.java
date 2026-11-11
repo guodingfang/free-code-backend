@@ -33,6 +33,9 @@ public class SchemaTreeNormalizer {
         }
         moveTopLevelFields((ObjectNode) schema, (ObjectNode) elementsMap, warnings);
         normalizeCollections((ObjectNode) schema, warnings);
+        pruneElementsMap((ObjectNode) schema, (ObjectNode) elementsMap, warnings);
+        syncTreeElements(schema, (ObjectNode) elementsMap, warnings);
+        normalizeDictRefs((ObjectNode) elementsMap, (ObjectNode) schema, warnings);
         if (elementsMap.isEmpty()) {
             return warnings;
         }
@@ -244,6 +247,109 @@ public class SchemaTreeNormalizer {
             }
         }
         return true;
+    }
+
+    private void pruneElementsMap(ObjectNode schema, ObjectNode elementsMap,
+                                  List<String> warnings) {
+        List<String> remove = new ArrayList<>();
+        var fields = elementsMap.fields();
+        while (fields.hasNext()) {
+            var entry = fields.next();
+            String key = entry.getKey();
+            JsonNode value = entry.getValue();
+            if ("explanation".equals(key) || "warnings".equals(key)) {
+                if (!schema.has(key)) {
+                    schema.set(key, value.deepCopy());
+                }
+                remove.add(key);
+                continue;
+            }
+            if (!(value instanceof ObjectNode node)) {
+                remove.add(key);
+                continue;
+            }
+            if (!StringUtils.hasText(text(node, "id"))) {
+                node.put("id", key);
+            }
+            if (!StringUtils.hasText(text(node, "type"))) {
+                remove.add(key);
+            }
+        }
+        for (String key : remove) {
+            elementsMap.remove(key);
+        }
+        if (!remove.isEmpty()) {
+            warnings.add("已从 elementsMap 清理 " + remove.size() + " 个非元素字段");
+        }
+    }
+
+    private void syncTreeElements(JsonNode schema, ObjectNode elementsMap, List<String> warnings) {
+        JsonNode tree = schema.get("elements");
+        if (tree == null || !tree.isArray()) {
+            return;
+        }
+        int[] added = {0};
+        for (JsonNode node : tree) {
+            syncTreeNode(node, elementsMap, added);
+        }
+        if (added[0] > 0) {
+            warnings.add("已将 " + added[0] + " 个 elements 树节点补进 elementsMap");
+        }
+    }
+
+    private void syncTreeNode(JsonNode node, ObjectNode elementsMap, int[] added) {
+        if (node == null || !node.isObject()) {
+            return;
+        }
+        String id = text(node, "id");
+        if (StringUtils.hasText(id) && StringUtils.hasText(text(node, "type"))
+                && !elementsMap.has(id)) {
+            elementsMap.set(id, node.deepCopy());
+            added[0]++;
+        }
+        JsonNode children = node.get("elements");
+        if (children == null || !children.isArray()) {
+            children = node.get("children");
+        }
+        if (children != null && children.isArray()) {
+            for (JsonNode child : children) {
+                syncTreeNode(child, elementsMap, added);
+            }
+        }
+    }
+
+    private void normalizeDictRefs(ObjectNode elementsMap, ObjectNode schema, List<String> warnings) {
+        Set<String> known = new HashSet<>();
+        JsonNode dicts = schema.get("dicts");
+        if (dicts != null && dicts.isArray()) {
+            for (JsonNode dict : dicts) {
+                String type = text(dict, "dictType");
+                if (!StringUtils.hasText(type)) {
+                    type = text(dict, "code");
+                }
+                if (StringUtils.hasText(type)) {
+                    known.add(type);
+                }
+            }
+        }
+        int removed = 0;
+        var fields = elementsMap.fields();
+        while (fields.hasNext()) {
+            JsonNode value = fields.next().getValue();
+            if (!(value instanceof ObjectNode element)
+                    || !(element.get("config") instanceof ObjectNode config)
+                    || !(config.get("api") instanceof ObjectNode api)) {
+                continue;
+            }
+            String dictType = text(api, "dictType");
+            if (StringUtils.hasText(dictType) && !known.contains(dictType)) {
+                api.remove("dictType");
+                removed++;
+            }
+        }
+        if (removed > 0) {
+            warnings.add("已移除 " + removed + " 个未定义字典引用，避免编辑器加载失败");
+        }
     }
 
     private void moveTopLevelFields(ObjectNode schema, ObjectNode elementsMap,

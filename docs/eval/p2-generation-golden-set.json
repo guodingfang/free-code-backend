@@ -20,6 +20,7 @@
     "P2-G06 移动端：Schema 通过，但移动端断点/密度尚无真实渲染验证",
     "P2-G10 极简描述：允许 warnings，但要求不编造接口/字段",
     "P2-G11 页面修改：JSON 修复 + 重新生成兜底已加，最近 3/3 通过，仍需多次回归",
+    "P2-G03/G07 图表抖动：G03 有时用 ColumnChart/LineChart 并多出 DataCard；G07 有时只有柱状缺折线",
     "应用烟测：11 条全部 PASS（含 G11 page_modify）",
     "class 透传：前端编辑器 Fragment 根节点问题，需前端修复"
   ],

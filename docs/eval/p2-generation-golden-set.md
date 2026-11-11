@@ -59,25 +59,25 @@ node docs/eval/run-p2-generation-eval.mjs --only=P2-G01,P2-G02
 - 输出 `p2-generation-baseline-results.json`，含每条 `checks / failed / usage / latency`；
 - 失败用例会把 `schema` 一并写进结果，便于定位。
 
-## 4. 当前基线（2026-11-10）
+## 4. 当前基线（2026-11-11）
 
-首轮全量：**10/11 通过**。
+最新全量：**9/11 通过**。
 
 | 用例 | 结果 |
 | --- | --- |
 | P2-G01 营收分析页 | PASS |
 | P2-G02 持仓明细表 | PASS |
-| P2-G03 持仓量价趋势 | PASS |
+| P2-G03 持仓量价趋势 | FAIL：本次生成 `ColumnChart/LineChart` + 多出 DataCard |
 | P2-G04 营收指标卡 | PASS |
 | P2-G05 营收对比标签页 | PASS |
 | P2-G06 移动端营收看板 | PASS |
-| P2-G07 月度营收对比 | PASS |
+| P2-G07 月度营收对比 | FAIL：本次图表只有柱状，缺折线 |
 | P2-G08 交易单元营收排行 | PASS |
 | P2-G09 营收查询页 | PASS |
 | P2-G10 极简描述不编造 | PASS |
-| P2-G11 页面修改 | FLAKY：首次 `parseOk=false`，单独重跑 PASS |
+| P2-G11 页面修改 | PASS |
 
-> `P2-G11` 的失败是模型偶发返回不可解析 JSON，属于生成抖动，不是校验规则问题；下一步需要“解析失败自动重试/修复”。
+> G03/G07 属于模型选型抖动：单独重跑时两者都通过过（G03 会生成 ChartPro，G07 会生成柱+线）。不是结构/校验错误。
 
 ## 5. 应用烟测（11 条）
 
