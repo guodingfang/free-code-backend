@@ -427,6 +427,9 @@ async function main() {
       latencyMs: run.totalMs,
       parseRepairRounds: run.done && run.done.result ? (run.done.result.parseRepairRounds ?? 0) : 0,
       validation: run.done && run.done.result ? (run.done.result.validation || null) : null,
+      finishReason: run.done ? run.done.finishReason : null,
+      truncated: run.done ? run.done.truncated : null,
+      content: evaluation.passed ? undefined : (run.done && run.done.result ? run.done.result.content : null),
       error: run.error || null,
       schema: evaluation.passed ? undefined : (run.done && run.done.result ? run.done.result.schema : null)
     });

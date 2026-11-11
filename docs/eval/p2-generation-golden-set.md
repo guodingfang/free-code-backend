@@ -82,7 +82,7 @@ node docs/eval/run-p2-generation-eval.mjs --only=P2-G01,P2-G02
 ## 5. 已知缺口
 
 - `P2-G06`：Schema 通过，但移动端视觉/断点没有真正验证；
-- `P2-G11`：JSON 修复已加；多次回归 1 次通过、1 次 `validated/errors`，结构校验仍有偶发问题，需看 `validation` 明细；
+- `P2-G11`：已加“JSON 修复 + 重新生成”兜底；最近 3/3 通过，仍需多次回归确认；
 - `P2-G09`：表格列数已由补齐器压到 8 列，但列选择还是启发式；
 - `P2-G10`：允许 warnings，但要求不编造接口/字段；
 - **应用烟测未执行**：所有 `mustApply` 目前只记为 `not-run`，下一步接 console / ECharts / 截图。

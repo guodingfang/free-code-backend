@@ -244,6 +244,7 @@ public class AiChatService {
         state.platformResources = platformResources;
         state.referencePages = referencePages;
         state.componentCatalog = dto.getContext() == null ? null : dto.getContext().getComponentCatalog();
+        state.requestMessages = messages;
         AiProperties.Stream streamOptions = properties.getStream();
         state.deltaPacer = streamOptions.isThrottleEnabled()
                 ? new DeltaPacer(streamOptions.getChunkChars(), streamOptions.getInterval(),
@@ -394,7 +395,7 @@ public class AiChatService {
         if (!parsed.isParseOk() && !truncated && state.scene != null
                 && state.scene.producesPageSchema() && parseRepairBudgetLeft(state)) {
             PageParseRepairService.RepairOutcome parseOutcome =
-                    pageParseRepairService.repair(content, parsed.getWarnings());
+                    pageParseRepairService.repair(content, parsed.getWarnings(), state.requestMessages);
             if (parseOutcome != null) {
                 parsed = parseOutcome.parsed();
                 content = parsed.getRawContent() != null ? parsed.getRawContent() : content;
@@ -1017,6 +1018,7 @@ public class AiChatService {
         private JsonNode platformResources;
         private JsonNode referencePages;
         private JsonNode componentCatalog;
+        private List<com.free.ai.client.chat.ChatMessage> requestMessages;
 
         private final AtomicBoolean finalized = new AtomicBoolean(false);
         private final AtomicBoolean released = new AtomicBoolean(false);
