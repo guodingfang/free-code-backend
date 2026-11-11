@@ -17,7 +17,7 @@
     "stability": "同一 prompt 连续 3 次生成，requiredTypes 与 requiredFields 的命中率不低于 2/3；该项在 P2-0 后启用"
   },
   "knownGaps": [
-    "P2-G06 移动端：Schema 通过，但移动端断点/密度尚无真实渲染验证",
+    "P2-G06 移动端：本轮只验证 Schema/应用烟测，移动端断点/密度暂不纳入范围",
     "P2-G10 极简描述：允许 warnings，但要求不编造接口/字段",
     "P2-G08 排行页：模型有时只出 ChartPro，不出 TablePro",
     "P2-G11 页面修改：JSON 修复 + 重新生成兜底已加，仍有偶发 parse/校验失败",
