@@ -121,10 +121,45 @@ G11 截图：[`p2-apply-smoke-p2-g11.png`](./p2-apply-smoke-p2-g11.png)
 - 应用烟测已覆盖 11 条；
 - `class` 透传是前端编辑器问题，需要前端修 Fragment 根节点。
 
-## 7. 下一步
+## 7. CI 门禁与漂移
 
-1. 把应用烟测扩到 P2-G02/G04/G06/G11；
-2. 前端修 `class` 透传；
-3. 组件契约与 childTypes 中间层继续补；
-4. 用真实需求替换/新增用例。
+### CI 门禁
+
+```bash
+node docs/eval/ci-gate.mjs
+```
+
+读取：
+
+- `p2-generation-baseline-results.json`
+- `p2-apply-smoke-summary.json`
+- `p2-gate-policy.json`
+
+当前策略：Schema ≥8/11、parseOk ≥90%、validation errors = 0、应用烟测 ≥10/11、P95 ≤180s、平均 token ≤60k。不通过时非 0 退出。
+
+CI workflow：[`../../.github/workflows/p2-eval.yml`](../../.github/workflows/p2-eval.yml)
+
+### 漂移检测
+
+```bash
+node docs/eval/drift.mjs \
+  --baseline=docs/eval/drift-fixtures/base.json \
+  --current=docs/eval/drift-fixtures/current.json
+```
+
+输出：
+
+- `breaking`：接口/数据源被移除、sourceType 变化；
+- `warning`：组件/字段/childTypes/series/表格列变化；
+- `info`：元素数量、样式 key 数量变化；
+- `driftScore`：0–1，越高变化越大。
+
+`--fail-on=breaking` 时只有 breaking 会非 0 退出。
+
+## 8. 下一步
+
+1. 前端修 `class` / `dicts` / ECharts / DataEngine；
+2. 把 live 全量跑接进 nightly；
+3. 用真实需求替换/新增用例；
+4. 进入 P2-1 漂移看板/告警。
 
