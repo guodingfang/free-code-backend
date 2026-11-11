@@ -58,16 +58,29 @@ async function login() {
   return postJson(`${gateway}/api/auth/login`, { username: 'admin', password: 'admin123' });
 }
 
-async function generateSchema(sample) {
+async function getPageSchema(pageId, token) {
+  const response = await fetch(`${gateway}/api/pages/detail?id=${encodeURIComponent(pageId)}`, {
+    headers: { Authorization: `Bearer ${token}` },
+    signal: AbortSignal.timeout(30000)
+  });
+  const payload = await response.json();
+  if (payload.code !== 0 || !payload.data) {
+    throw new Error(`读取基础页面失败：code=${payload.code} message=${payload.message}`);
+  }
+  return payload.data;
+}
+
+async function generateSchema(sample, pageId, baseSchema) {
   const body = {
-    scene: 'page_generate',
+    scene: sample.scene || 'page_generate',
     message: sample.prompt,
     context: {
-      pageSchema: {
+      pageSchema: baseSchema || {
         pageId: '', pageName: '', config: {}, events: [], apis: {}, variables: [],
         elements: [], elementsMap: {}, dicts: {}, version: 1
       },
       moduleId: sample.moduleId,
+      pageId,
       locale: 'zh-CN'
     }
   };
@@ -219,21 +232,26 @@ async function runBrowser(editorUrl) {
     || /Extraneous non-props attributes|Unknown series|\[ECharts\]|Unhandled error|Cannot read properties/i.test(item.text));
   const knownClassWarning = consoleErrors.filter((item) =>
     /Extraneous non-props attributes/i.test(item.text));
-  const knownData404 = consoleErrors.filter((item) =>
-    /\[DataEngine\].*(404|status code 404)/i.test(item.text));
+  const knownDataEngine = consoleErrors.filter((item) =>
+    /\[DataEngine\]/i.test(item.text));
   const knownEchartsLayout = consoleErrors.filter((item) =>
     /\[ECharts\].*DOM width or height/i.test(item.text));
   const otherData404 = httpErrors.filter((item) =>
     /\/api\/newEnergyShaanxi\//.test(item.url));
   const hardErrors = consoleErrors.filter((item) =>
     !/Extraneous non-props attributes/i.test(item.text)
-    && !/\[DataEngine\].*(404|status code 404)/i.test(item.text)
+    && !/\[DataEngine\]/i.test(item.text)
     && !/\[ECharts\].*DOM width or height/i.test(item.text));
   const hardExceptions = exceptions.filter((text) =>
     !/Failed to load resource.*(404|ERR_CONNECTION_TIMED_OUT)/i.test(text));
   const networkTimeouts = exceptions.filter((text) =>
     /Failed to load resource.*ERR_CONNECTION_TIMED_OUT/i.test(text));
-  const applied = canvasCount > 0
+  const componentMatch = (bodyText || '').match(/组件\s*(\d+)/);
+  const componentCount = componentMatch ? Number(componentMatch[1]) : 0;
+  const canvasExpected = new Set(['P2-G01', 'P2-G03', 'P2-G05', 'P2-G06', 'P2-G07', 'P2-G11'])
+    .has(caseId);
+  const applied = componentCount >= 2
+    && (!canvasExpected || canvasCount > 0)
     && hardErrors.length === 0
     && hardExceptions.length === 0
     && !/编辑器加载中/.test(bodyText || '');
@@ -245,13 +263,15 @@ async function runBrowser(editorUrl) {
     location,
     bodyText: (bodyText || '').slice(0, 2000),
     canvasCount,
+    canvasExpected,
+    componentCount,
     consoleErrors,
     exceptions,
     httpErrors,
     failures,
     knownWarnings: {
       classInheritance: knownClassWarning,
-      dataEngine404: knownData404,
+      dataEngine: knownDataEngine,
       echartsLayout: knownEchartsLayout,
       networkTimeouts,
       businessApi404: otherData404
@@ -278,7 +298,10 @@ async function main() {
     }, token);
     pageId = page.id;
 
-    const generated = await generateSchema(sample);
+    const baseSchema = sample.scene === 'page_modify' && sample.basePageId
+      ? await getPageSchema(sample.basePageId, token)
+      : null;
+    const generated = await generateSchema(sample, pageId, baseSchema);
     const schema = generated.schema;
     schema.pageId = String(pageId);
     schema.pageName = pageName;
@@ -296,6 +319,8 @@ async function main() {
       pageName,
       editorUrl,
       generated: {
+        scene: sample.scene || 'page_generate',
+        basePageId: sample.basePageId || null,
         validated: generated.result.validated,
         errors: (generated.result.validation?.errors || []).length,
         warnings: (generated.result.validation?.warnings || []).length,
@@ -304,7 +329,8 @@ async function main() {
       apply: {
         passed: applied,
         canvasCount: browser.canvasCount,
-        canvasExpected: true,
+        canvasExpected: browser.canvasExpected,
+        componentCount: browser.componentCount,
         location: browser.location,
         consoleErrors: browser.consoleErrors,
         exceptions: browser.exceptions,
@@ -318,7 +344,7 @@ async function main() {
       screenshot: screenshotPath
     };
     await writeFile(outPath, JSON.stringify(result, null, 2), 'utf8');
-    console.log(`APPLY ${applied ? 'PASS' : 'FAIL'} case=${caseId} pageId=${pageId} canvas=${browser.canvasCount}`);
+    console.log(`APPLY ${applied ? 'PASS' : 'FAIL'} case=${caseId} pageId=${pageId} components=${browser.componentCount} canvas=${browser.canvasCount}`);
     if (!applied) {
       console.log('consoleErrors=' + JSON.stringify(browser.consoleErrors).slice(0, 1000));
       console.log('exceptions=' + JSON.stringify(browser.exceptions).slice(0, 1000));

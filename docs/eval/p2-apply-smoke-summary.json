@@ -1,0 +1,74 @@
+{
+    "generatedAt":  "2026-11-11 10:07:50",
+    "total":  5,
+    "passed":  5,
+    "cases":  [
+                  {
+                      "caseId":  "P2-G01",
+                      "pageId":  "2120337337752420354",
+                      "scene":  "page_generate",
+                      "validated":  true,
+                      "errors":  0,
+                      "components":  14,
+                      "canvas":  1,
+                      "canvasExpected":  true,
+                      "passed":  true,
+                      "hardErrors":  0,
+                      "hardExceptions":  0,
+                      "screenshot":  "p2-apply-smoke.png"
+                  },
+                  {
+                      "caseId":  "P2-G02",
+                      "pageId":  "2120335885407551489",
+                      "scene":  "page_generate",
+                      "validated":  true,
+                      "errors":  0,
+                      "components":  8,
+                      "canvas":  0,
+                      "canvasExpected":  false,
+                      "passed":  true,
+                      "hardErrors":  0,
+                      "hardExceptions":  0
+                  },
+                  {
+                      "caseId":  "P2-G04",
+                      "pageId":  "2120336213985132546",
+                      "scene":  "page_generate",
+                      "validated":  true,
+                      "errors":  0,
+                      "components":  7,
+                      "canvas":  0,
+                      "canvasExpected":  false,
+                      "passed":  true,
+                      "hardErrors":  0,
+                      "hardExceptions":  0
+                  },
+                  {
+                      "caseId":  "P2-G06",
+                      "pageId":  "2120336641179189250",
+                      "scene":  "page_generate",
+                      "validated":  true,
+                      "errors":  0,
+                      "components":  10,
+                      "canvas":  1,
+                      "canvasExpected":  true,
+                      "passed":  true,
+                      "hardErrors":  0,
+                      "hardExceptions":  0
+                  },
+                  {
+                      "caseId":  "P2-G11",
+                      "pageId":  "2120336925968236545",
+                      "scene":  "page_modify",
+                      "validated":  true,
+                      "errors":  0,
+                      "components":  25,
+                      "canvas":  1,
+                      "canvasExpected":  true,
+                      "passed":  true,
+                      "hardErrors":  0,
+                      "hardExceptions":  0,
+                      "screenshot":  "p2-apply-smoke-p2-g11.png"
+                  }
+              ]
+}
