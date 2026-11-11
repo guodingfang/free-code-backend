@@ -139,7 +139,7 @@ public class BindingNormalizer {
                 continue;
             }
             if ("dataSource".equals(text(api, "sourceType"))) {
-                continue;
+                api.put("sourceType", "api");
             }
             String url = text(api, "url");
             if (!StringUtils.hasText(url)) {
@@ -153,8 +153,14 @@ public class BindingNormalizer {
             if (!StringUtils.hasText(code)) {
                 continue;
             }
-            api.put("sourceType", "dataSource");
+            api.put("sourceType", "api");
             api.put("dataSourceCode", code);
+            ObjectNode source = object(api, "source");
+            source.put("mode", "reference");
+            String moduleId = text(schema, "moduleId");
+            if (StringUtils.hasText(moduleId)) {
+                source.put("moduleId", moduleId);
+            }
             normalized++;
         }
         if (normalized > 0) {

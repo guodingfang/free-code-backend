@@ -79,18 +79,43 @@ node docs/eval/run-p2-generation-eval.mjs --only=P2-G01,P2-G02
 
 > `P2-G11` 的失败是模型偶发返回不可解析 JSON，属于生成抖动，不是校验规则问题；下一步需要“解析失败自动重试/修复”。
 
-## 5. 已知缺口
+## 5. 应用烟测（P2-G01）
+
+脚本：[`run-p2-apply-smoke.mjs`](./run-p2-apply-smoke.mjs)
+
+流程：生成 → 创建临时页面 → 写入 Schema → 签发票据 → 打开编辑器 → 收集 console / ECharts / 异常 → 截图 → 删除临时页面。
+
+当前结果：
+
+```text
+APPLY PASS
+canvas = 1
+编辑器组件数 = 14
+```
+
+已知 warning（不影响 PASS）：
+
+- `Extraneous non-props attributes (class)`：编辑器壳层 Fragment 根节点，前端问题；
+- `[DataEngine] ... 404`：当前环境没有 `newEnergyShaanxi` 业务服务；
+- `[ECharts] Can't get DOM width or height`：首次挂载时容器宽度为 0，resize 后恢复；
+- 网络超时：同上，业务接口不可达。
+
+截图：[`p2-apply-smoke.png`](./p2-apply-smoke.png)  
+结果：[`p2-apply-smoke-results.json`](./p2-apply-smoke-results.json)
+
+## 6. 已知缺口
 
 - `P2-G06`：Schema 通过，但移动端视觉/断点没有真正验证；
-- `P2-G11`：已加“JSON 修复 + 重新生成”兜底；最近 3/3 通过，仍需多次回归确认；
+- `P2-G11`：JSON 修复 + 重新生成兜底已加，最近 3/3 通过，仍需多次回归；
 - `P2-G09`：表格列数已由补齐器压到 8 列，但列选择还是启发式；
 - `P2-G10`：允许 warnings，但要求不编造接口/字段；
-- **应用烟测未执行**：所有 `mustApply` 目前只记为 `not-run`，下一步接 console / ECharts / 截图。
+- 应用烟测目前只覆盖 P2-G01，其余 10 条待接；
+- `class` 透传是前端编辑器问题，需要前端修 Fragment 根节点。
 
-## 6. 下一步
+## 7. 下一步
 
-1. 应用烟测：生成 → 应用 → console / ECharts / 截图；
-2. 组件契约与 childTypes 中间层继续补；
-3. 多次回归 G11，确认 JSON 修复是否把偶发失败压下去；
+1. 把应用烟测扩到 P2-G02/G04/G06/G11；
+2. 前端修 `class` 透传；
+3. 组件契约与 childTypes 中间层继续补；
 4. 用真实需求替换/新增用例。
 

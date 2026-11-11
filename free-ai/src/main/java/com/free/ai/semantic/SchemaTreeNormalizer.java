@@ -32,6 +32,7 @@ public class SchemaTreeNormalizer {
             return warnings;
         }
         moveTopLevelFields((ObjectNode) schema, (ObjectNode) elementsMap, warnings);
+        normalizeCollections((ObjectNode) schema, warnings);
         if (elementsMap.isEmpty()) {
             return warnings;
         }
@@ -96,7 +97,8 @@ public class SchemaTreeNormalizer {
         for (ObjectNode node : nodes.values()) {
             String id = text(node, "id");
             String parentId = text(node, "parentId");
-            node.putArray("children");
+            node.remove("children");
+            node.putArray("elements");
             if (StringUtils.hasText(parentId) && !parentId.equals(id) && nodes.containsKey(parentId)) {
                 children.computeIfAbsent(parentId, k -> new ArrayList<>()).add(node);
             } else {
@@ -109,15 +111,15 @@ public class SchemaTreeNormalizer {
             if (list == null || list.isEmpty()) {
                 continue;
             }
-            ArrayNode array = node.putArray("children");
+            ArrayNode array = node.putArray("elements");
             for (ObjectNode child : list) {
                 array.add(child);
             }
         }
         if (roots.isEmpty()) {
-            // 兜底：所有 parentId 都成环时，全部作为根节点，避免 children 循环序列化
+            // 兜底：所有 parentId 都成环时，全部作为根节点，避免循环序列化
             for (ObjectNode node : nodes.values()) {
-                node.putArray("children");
+                node.putArray("elements");
             }
             roots.addAll(nodes.values());
         }
@@ -213,6 +215,35 @@ public class SchemaTreeNormalizer {
             result.put(type, allowed);
         }
         return result;
+    }
+
+    private void normalizeCollections(ObjectNode schema, List<String> warnings) {
+        boolean changed = false;
+        changed |= objectToArray(schema, "dicts");
+        changed |= objectToArray(schema, "variables");
+        JsonNode events = schema.get("events");
+        if (events == null || events.isNull() || !events.isArray()) {
+            schema.putArray("events");
+            changed = true;
+        }
+        if (changed) {
+            warnings.add("已将页面 dicts/variables/events 统一为数组，避免编辑器按数组读取失败");
+        }
+    }
+
+    private boolean objectToArray(ObjectNode schema, String key) {
+        JsonNode value = schema.get(key);
+        if (value != null && value.isArray()) {
+            return false;
+        }
+        ArrayNode array = schema.putArray(key);
+        if (value != null && value.isObject()) {
+            var fields = value.fields();
+            while (fields.hasNext()) {
+                array.add(fields.next().getValue().deepCopy());
+            }
+        }
+        return true;
     }
 
     private void moveTopLevelFields(ObjectNode schema, ObjectNode elementsMap,

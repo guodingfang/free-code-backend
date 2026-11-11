@@ -336,7 +336,10 @@ public class PageSchemaValidator {
             byId.put(id, node);
             pathById.put(id, path);
         }
-        JsonNode children = node.get("children");
+        JsonNode children = node.get("elements");
+        if (children == null || children.isNull()) {
+            children = node.get("children");
+        }
         if (children == null || children.isNull()) {
             return;
         }
@@ -440,7 +443,10 @@ public class PageSchemaValidator {
             if (allowed == null || allowed.isEmpty()) {
                 continue;
             }
-            JsonNode children = parent.get("children");
+            JsonNode children = parent.get("elements");
+            if (children == null || children.isNull()) {
+                children = parent.get("children");
+            }
             if (children != null && children.isArray()) {
                 for (JsonNode child : children) {
                     checkChildType(parentId, allowed, text(child, "id"), text(child, "type"),
