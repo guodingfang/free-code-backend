@@ -80,15 +80,18 @@ public class ComponentContractProvider {
             JsonNode data = root.path("data");
             JsonNode props = data.path("propsSchema");
             JsonNode childTypes = data.path("childTypes");
+            JsonNode styleDefaults = data.path("styleDefaults");
             String schemaSource = data.path("schemaSource").asText(null);
             boolean hasProps = props.isObject() && !props.isEmpty();
             boolean hasChildTypes = childTypes.isArray() && !childTypes.isEmpty();
-            if (!hasProps && !hasChildTypes && !StringUtils.hasText(schemaSource)) {
+            boolean hasStyleDefaults = styleDefaults.isObject() && !styleDefaults.isEmpty();
+            if (!hasProps && !hasChildTypes && !hasStyleDefaults && !StringUtils.hasText(schemaSource)) {
                 return ComponentContract.missing();
             }
             return new ComponentContract(
                     hasProps ? props : null,
                     hasChildTypes ? childTypes : null,
+                    hasStyleDefaults ? styleDefaults : null,
                     schemaSource,
                     true);
         } catch (Exception e) {
@@ -99,11 +102,12 @@ public class ComponentContractProvider {
 
     public record ComponentContract(JsonNode propsSchema,
                                     JsonNode childTypes,
+                                    JsonNode styleDefaults,
                                     String schemaSource,
                                     boolean available) {
 
         public static ComponentContract missing() {
-            return new ComponentContract(null, null, null, false);
+            return new ComponentContract(null, null, null, null, false);
         }
 
         public boolean hasProps() {

@@ -169,7 +169,7 @@ class PageSchemaValidatorTest {
 
     private ComponentContractProvider.ComponentContract contract(String propsJson) {
         JsonNode props = aiJson.tryRead(propsJson);
-        return new ComponentContractProvider.ComponentContract(props, null, "derived", true);
+        return new ComponentContractProvider.ComponentContract(props, null, null, "derived", true);
     }
 
     private PageResourceClient.ResourceSnapshot snapshot(Set<String> dataSources, Set<String> dicts,

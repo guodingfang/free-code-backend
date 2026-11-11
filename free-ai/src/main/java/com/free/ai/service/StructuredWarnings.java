@@ -56,6 +56,9 @@ public final class StructuredWarnings {
         if (message.contains("内联接口归一")) {
             return new Warning("API_REFERENCE_NORMALIZED", "info", "apis", "none");
         }
+        if (message.contains("样式默认值")) {
+            return new Warning("CONTRACT_STYLE_DEFAULTED", "info", "style", "none");
+        }
         if (message.contains("已从参考页面补齐数据映射")) {
             return new Warning("BINDING_AUTO_FILLED", "warning", "elements", "review");
         }
