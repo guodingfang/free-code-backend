@@ -1,0 +1,1829 @@
+{
+  "pageId": "",
+  "pageName": "营收分析",
+  "moduleId": "2112373170365976578",
+  "config": {
+    "style": {
+      "backgroundColor": "var(--background-color-emphasis)",
+      "padding": "16px"
+    }
+  },
+  "events": [
+    {
+      "nickName": "查询",
+      "eventName": "onSearch",
+      "actions": [
+        {
+          "type": "callApi",
+          "params": {
+            "apiId": "api_sum",
+            "args": {
+              "searchParams": "{{ vars.searchParams }}"
+            }
+          }
+        },
+        {
+          "type": "callApi",
+          "params": {
+            "apiId": "api_analysis",
+            "args": {
+              "searchParams": "{{ vars.searchParams }}"
+            }
+          }
+        },
+        {
+          "type": "callApi",
+          "params": {
+            "apiId": "api_details",
+            "args": {
+              "searchParams": "{{ vars.searchParams }}"
+            }
+          }
+        }
+      ]
+    }
+  ],
+  "apis": {
+    "api_unit_list": {
+      "id": "api_unit_list",
+      "name": "交易单元列表",
+      "sourceType": "api",
+      "dataSourceCode": "trading_unit_list",
+      "autoLoad": true,
+      "result": {
+        "code": "status",
+        "codeValue": 200,
+        "data": "data",
+        "msg": "message"
+      }
+    },
+    "api_trade_type": {
+      "id": "api_trade_type",
+      "name": "交易类型树",
+      "sourceType": "api",
+      "dataSourceCode": "schedule_select_tree",
+      "autoLoad": false,
+      "requestFields": [
+        "dateDay",
+        "selectTreeType"
+      ],
+      "result": {
+        "code": "status",
+        "codeValue": 200,
+        "data": "data",
+        "msg": "message"
+      }
+    },
+    "api_sum": {
+      "id": "api_sum",
+      "name": "营收总览数据",
+      "sourceType": "api",
+      "autoLoad": true,
+      "url": "/api/newEnergyShaanxi/neMediumLongPositionOverview/sum",
+      "method": "POST",
+      "requestArgs": {
+        "args": {},
+        "argModes": {},
+        "spreadArgs": [
+          {
+            "value": "{{ vars.searchParams }}",
+            "mode": "body"
+          }
+        ]
+      },
+      "variableWrites": [
+        {
+          "variable": "overviewData"
+        }
+      ],
+      "result": {
+        "code": "status",
+        "codeValue": 200,
+        "data": "data",
+        "msg": "message"
+      }
+    },
+    "api_analysis": {
+      "id": "api_analysis",
+      "name": "营收量价趋势",
+      "sourceType": "api",
+      "autoLoad": true,
+      "url": "/api/newEnergyShaanxi/neMediumLongPositionOverview/analysis",
+      "method": "POST",
+      "requestArgs": {
+        "args": {},
+        "argModes": {},
+        "spreadArgs": [
+          {
+            "value": "{{ vars.searchParams }}",
+            "mode": "body"
+          }
+        ]
+      },
+      "result": {
+        "code": "status",
+        "codeValue": 200,
+        "data": "data",
+        "msg": "message"
+      }
+    },
+    "api_details": {
+      "id": "api_details",
+      "name": "营收明细数据",
+      "sourceType": "api",
+      "autoLoad": true,
+      "url": "/api/newEnergyShaanxi/neMediumLongPositionOverview/details",
+      "method": "POST",
+      "requestArgs": {
+        "args": {},
+        "argModes": {},
+        "spreadArgs": [
+          {
+            "value": "{{ vars.searchParams }}",
+            "mode": "body"
+          }
+        ]
+      },
+      "result": {
+        "code": "status",
+        "codeValue": 200,
+        "data": "data",
+        "msg": "message"
+      }
+    }
+  },
+  "variables": [
+    {
+      "name": "searchParams",
+      "type": "object",
+      "description": "查询条件",
+      "defaultValue": {
+        "targetDate": [],
+        "unitNameList": [],
+        "searchModes": [],
+        "page": 1,
+        "pageSize": 20
+      }
+    },
+    {
+      "name": "overviewData",
+      "type": "object",
+      "description": "营收总览指标",
+      "defaultValue": {
+        "allElectricityCharge": null,
+        "allContractElectricity": null,
+        "allContractAvgPrice": null,
+        "allElectricityChargeSub": null,
+        "allContractAvgPriceSub": null
+      }
+    }
+  ],
+  "elements": [
+    {
+      "id": "el_page_container",
+      "type": "PageContainer",
+      "parentId": null,
+      "config": {
+        "props": {
+          "title": "营收分析",
+          "showHeader": true,
+          "autoContentHeight": true,
+          "showSlotHeader": true
+        },
+        "style": {
+          "height": "100%",
+          "backgroundColor": "var(--background-color-emphasis)",
+          "margin": "0px",
+          "padding": "0px"
+        }
+      },
+      "elements": [
+        {
+          "id": "el_search_form",
+          "type": "SearchForm",
+          "parentId": "el_page_container",
+          "config": {
+            "props": {
+              "size": "default",
+              "inline": true,
+              "labelWidth": 110,
+              "searchText": "查询",
+              "resetText": "重置",
+              "labelPosition": "right"
+            },
+            "style": {
+              "padding": "20px",
+              "backgroundColor": "var(--background-color)",
+              "borderRadius": "4px",
+              "margin": "0px 0px 16px 0px"
+            }
+          },
+          "elements": [
+            {
+              "id": "el_unit_select",
+              "type": "Select",
+              "parentId": "el_search_form",
+              "config": {
+                "props": {
+                  "formItem": {
+                    "label": "交易单元",
+                    "name": "searchParams.unitNameList"
+                  },
+                  "formWrap": {
+                    "multiple": true,
+                    "clearable": true,
+                    "filterable": true,
+                    "placeholder": "请选择交易单元"
+                  }
+                },
+                "api": {
+                  "apiId": "api_unit_list",
+                  "sourceField": "",
+                  "dictType": "",
+                  "transforms": [
+                    {
+                      "type": "mapTo",
+                      "mapping": {
+                        "value": "unitName",
+                        "label": "unitName"
+                      }
+                    }
+                  ]
+                },
+                "style": {
+                  "width": "250px"
+                }
+              },
+              "elements": []
+            },
+            {
+              "id": "el_date_range",
+              "type": "DatePickerRange",
+              "parentId": "el_search_form",
+              "config": {
+                "props": {
+                  "formItem": {
+                    "label": "标的日期",
+                    "name": "searchParams.targetDate"
+                  },
+                  "formWrap": {
+                    "clearable": true,
+                    "valueFormat": "YYYY-MM-DD",
+                    "startPlaceholder": "开始日期",
+                    "endPlaceholder": "结束日期"
+                  }
+                },
+                "api": {
+                  "apiId": null,
+                  "sourceField": "",
+                  "dictType": ""
+                },
+                "style": {
+                  "width": "250px"
+                }
+              },
+              "elements": []
+            },
+            {
+              "id": "el_trade_type_cascader",
+              "type": "Cascader",
+              "parentId": "el_search_form",
+              "config": {
+                "props": {
+                  "formItem": {
+                    "label": "交易类型",
+                    "name": "searchParams.searchModes"
+                  },
+                  "multiple": true,
+                  "clearable": true,
+                  "filterable": true,
+                  "placeholder": "请选择交易类型"
+                },
+                "api": {
+                  "apiId": "api_trade_type",
+                  "sourceField": "",
+                  "dictType": "",
+                  "transforms": [
+                    {
+                      "type": "mapTo",
+                      "mapping": {
+                        "value": "name",
+                        "label": "name",
+                        "children": "children"
+                      }
+                    }
+                  ]
+                },
+                "style": {
+                  "width": "250px"
+                }
+              },
+              "elements": []
+            }
+          ]
+        },
+        {
+          "id": "el_metric_grid",
+          "type": "Grid",
+          "parentId": "el_page_container",
+          "config": {
+            "props": {
+              "columns": "repeat(3,1fr)",
+              "gap": 12,
+              "rows": "auto",
+              "justifyItems": "stretch",
+              "alignItems": "stretch",
+              "justifyContent": "start",
+              "alignContent": "start"
+            },
+            "style": {
+              "padding": "0px",
+              "margin": "0px 0px 16px 0px",
+              "backgroundColor": "var(--background-color)"
+            }
+          },
+          "elements": [
+            {
+              "id": "el_card_fee",
+              "type": "DataCard",
+              "parentId": "el_metric_grid",
+              "config": {
+                "props": {
+                  "dataList": [
+                    {
+                      "label": "持仓总电费（元）",
+                      "value": "{{ vars.overviewData.allElectricityCharge }}"
+                    }
+                  ],
+                  "dataField": "",
+                  "labelField": "label",
+                  "valueField": "value",
+                  "showIcon": false,
+                  "emptyText": "暂无数据"
+                },
+                "api": {
+                  "apiId": "api_sum",
+                  "sourceField": "",
+                  "dictType": ""
+                },
+                "style": {
+                  "border": "1px solid var(--el-border-color)",
+                  "borderRadius": "8px",
+                  "padding": "20px",
+                  "margin": "0px",
+                  "backgroundColor": "var(--background-color)"
+                }
+              },
+              "elements": []
+            },
+            {
+              "id": "el_card_price",
+              "type": "DataCard",
+              "parentId": "el_metric_grid",
+              "config": {
+                "props": {
+                  "dataList": [
+                    {
+                      "label": "持仓加权均价（元/MWh）",
+                      "value": "{{ vars.overviewData.allContractAvgPrice }}"
+                    }
+                  ],
+                  "dataField": "",
+                  "labelField": "label",
+                  "valueField": "value",
+                  "showIcon": false,
+                  "emptyText": "暂无数据"
+                },
+                "api": {
+                  "apiId": "api_sum",
+                  "sourceField": "",
+                  "dictType": ""
+                },
+                "style": {
+                  "border": "1px solid var(--el-border-color)",
+                  "borderRadius": "8px",
+                  "padding": "20px",
+                  "margin": "0px",
+                  "backgroundColor": "var(--background-color)"
+                }
+              },
+              "elements": []
+            },
+            {
+              "id": "el_card_qty",
+              "type": "DataCard",
+              "parentId": "el_metric_grid",
+              "config": {
+                "props": {
+                  "dataList": [
+                    {
+                      "label": "持仓总电量（MWh）",
+                      "value": "{{ vars.overviewData.allContractElectricity }}"
+                    }
+                  ],
+                  "dataField": "",
+                  "labelField": "label",
+                  "valueField": "value",
+                  "showIcon": false,
+                  "emptyText": "暂无数据"
+                },
+                "api": {
+                  "apiId": "api_sum",
+                  "sourceField": "",
+                  "dictType": ""
+                },
+                "style": {
+                  "border": "1px solid var(--el-border-color)",
+                  "borderRadius": "8px",
+                  "padding": "20px",
+                  "margin": "0px",
+                  "backgroundColor": "var(--background-color)"
+                }
+              },
+              "elements": []
+            }
+          ]
+        },
+        {
+          "id": "el_trend_card",
+          "type": "CardPro",
+          "parentId": "el_page_container",
+          "config": {
+            "props": {
+              "title": "量价趋势",
+              "showHeader": true,
+              "showHeaderSplitLine": true,
+              "allowCollapse": true,
+              "maxContentHeight": "1000px",
+              "showSlotHeader": false,
+              "showSlotFooter": false
+            },
+            "style": {
+              "padding": "10px 20px 20px 20px",
+              "borderRadius": "10px",
+              "borderWidth": "1px",
+              "borderStyle": "solid",
+              "borderColor": "var(--el-border-color-light)",
+              "backgroundColor": "var(--background-color)",
+              "margin": "0px 0px 16px 0px"
+            }
+          },
+          "elements": [
+            {
+              "id": "el_trend_chart",
+              "type": "ChartPro",
+              "parentId": "el_trend_card",
+              "config": {
+                "props": {
+                  "dataField": "",
+                  "xField": "timeAxis",
+                  "showTooltip": true,
+                  "animation": true,
+                  "grids": [
+                    {
+                      "title": "持仓量价趋势",
+                      "unit": [
+                        "电量(MWh)",
+                        "价格(元/MWh)"
+                      ],
+                      "series": [
+                        {
+                          "name": "持仓电量",
+                          "type": "bar",
+                          "yAxis": "left",
+                          "stack": "",
+                          "field": "ce"
+                        },
+                        {
+                          "name": "持仓加权均价",
+                          "type": "line",
+                          "yAxis": "right",
+                          "stack": "",
+                          "field": "cap"
+                        }
+                      ]
+                    }
+                  ]
+                },
+                "api": {
+                  "apiId": "api_analysis",
+                  "sourceField": "",
+                  "dictType": ""
+                },
+                "style": {
+                  "height": "400px",
+                  "padding": "20px",
+                  "borderRadius": "4px",
+                  "backgroundColor": "var(--background-color)"
+                }
+              },
+              "elements": []
+            }
+          ]
+        },
+        {
+          "id": "el_detail_card",
+          "type": "CardPro",
+          "parentId": "el_page_container",
+          "config": {
+            "props": {
+              "title": "营收明细",
+              "showHeader": true,
+              "showHeaderSplitLine": true,
+              "allowCollapse": true,
+              "maxContentHeight": "1000px",
+              "showSlotHeader": false,
+              "showSlotFooter": false
+            },
+            "style": {
+              "padding": "10px 20px 20px 20px",
+              "borderRadius": "10px",
+              "borderWidth": "1px",
+              "borderStyle": "solid",
+              "borderColor": "var(--el-border-color-light)",
+              "backgroundColor": "var(--background-color)",
+              "margin": "0px 0px 16px 0px"
+            }
+          },
+          "elements": [
+            {
+              "id": "el_detail_table",
+              "type": "TablePro",
+              "parentId": "el_detail_card",
+              "config": {
+                "props": {
+                  "dataField": "records",
+                  "rowKey": "id",
+                  "border": true,
+                  "stripe": true,
+                  "size": "default",
+                  "emptyText": "暂无数据",
+                  "columns": [
+                    {
+                      "field": "timeAxis",
+                      "title": "日期",
+                      "align": "center",
+                      "width": 140,
+                      "visible": true,
+                      "sortable": false
+                    },
+                    {
+                      "field": "cc",
+                      "title": "持仓电费（元）",
+                      "align": "right",
+                      "minWidth": 140,
+                      "visible": true,
+                      "sortable": false
+                    },
+                    {
+                      "field": "ce",
+                      "title": "持仓电量（MWh）",
+                      "align": "right",
+                      "minWidth": 150,
+                      "visible": true,
+                      "sortable": false
+                    },
+                    {
+                      "field": "cap",
+                      "title": "持仓加权均价（元/MWh）",
+                      "align": "right",
+                      "minWidth": 190,
+                      "visible": true,
+                      "sortable": false
+                    },
+                    {
+                      "field": "ccsdn",
+                      "title": "日前电费差（元）",
+                      "align": "right",
+                      "minWidth": 150,
+                      "visible": true,
+                      "sortable": false
+                    },
+                    {
+                      "field": "csdnap",
+                      "title": "持仓-日前节点价格差（元/MWh）",
+                      "align": "right",
+                      "minWidth": 230,
+                      "visible": true,
+                      "sortable": false
+                    }
+                  ],
+                  "showHeader": true
+                },
+                "api": {
+                  "apiId": "api_details",
+                  "sourceField": "",
+                  "dictType": ""
+                },
+                "style": {
+                  "borderRadius": "8px"
+                }
+              },
+              "elements": []
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  "elementsMap": {
+    "el_page_container": {
+      "id": "el_page_container",
+      "type": "PageContainer",
+      "parentId": null,
+      "config": {
+        "props": {
+          "title": "营收分析",
+          "showHeader": true,
+          "autoContentHeight": true,
+          "showSlotHeader": true
+        },
+        "style": {
+          "height": "100%",
+          "backgroundColor": "var(--background-color-emphasis)",
+          "margin": "0px",
+          "padding": "0px"
+        }
+      },
+      "elements": [
+        {
+          "id": "el_search_form",
+          "type": "SearchForm",
+          "parentId": "el_page_container",
+          "config": {
+            "props": {
+              "size": "default",
+              "inline": true,
+              "labelWidth": 110,
+              "searchText": "查询",
+              "resetText": "重置",
+              "labelPosition": "right"
+            },
+            "style": {
+              "padding": "20px",
+              "backgroundColor": "var(--background-color)",
+              "borderRadius": "4px",
+              "margin": "0px 0px 16px 0px"
+            }
+          },
+          "elements": [
+            {
+              "id": "el_unit_select",
+              "type": "Select",
+              "parentId": "el_search_form",
+              "config": {
+                "props": {
+                  "formItem": {
+                    "label": "交易单元",
+                    "name": "searchParams.unitNameList"
+                  },
+                  "formWrap": {
+                    "multiple": true,
+                    "clearable": true,
+                    "filterable": true,
+                    "placeholder": "请选择交易单元"
+                  }
+                },
+                "api": {
+                  "apiId": "api_unit_list",
+                  "sourceField": "",
+                  "dictType": "",
+                  "transforms": [
+                    {
+                      "type": "mapTo",
+                      "mapping": {
+                        "value": "unitName",
+                        "label": "unitName"
+                      }
+                    }
+                  ]
+                },
+                "style": {
+                  "width": "250px"
+                }
+              },
+              "elements": []
+            },
+            {
+              "id": "el_date_range",
+              "type": "DatePickerRange",
+              "parentId": "el_search_form",
+              "config": {
+                "props": {
+                  "formItem": {
+                    "label": "标的日期",
+                    "name": "searchParams.targetDate"
+                  },
+                  "formWrap": {
+                    "clearable": true,
+                    "valueFormat": "YYYY-MM-DD",
+                    "startPlaceholder": "开始日期",
+                    "endPlaceholder": "结束日期"
+                  }
+                },
+                "api": {
+                  "apiId": null,
+                  "sourceField": "",
+                  "dictType": ""
+                },
+                "style": {
+                  "width": "250px"
+                }
+              },
+              "elements": []
+            },
+            {
+              "id": "el_trade_type_cascader",
+              "type": "Cascader",
+              "parentId": "el_search_form",
+              "config": {
+                "props": {
+                  "formItem": {
+                    "label": "交易类型",
+                    "name": "searchParams.searchModes"
+                  },
+                  "multiple": true,
+                  "clearable": true,
+                  "filterable": true,
+                  "placeholder": "请选择交易类型"
+                },
+                "api": {
+                  "apiId": "api_trade_type",
+                  "sourceField": "",
+                  "dictType": "",
+                  "transforms": [
+                    {
+                      "type": "mapTo",
+                      "mapping": {
+                        "value": "name",
+                        "label": "name",
+                        "children": "children"
+                      }
+                    }
+                  ]
+                },
+                "style": {
+                  "width": "250px"
+                }
+              },
+              "elements": []
+            }
+          ]
+        },
+        {
+          "id": "el_metric_grid",
+          "type": "Grid",
+          "parentId": "el_page_container",
+          "config": {
+            "props": {
+              "columns": "repeat(3,1fr)",
+              "gap": 12,
+              "rows": "auto",
+              "justifyItems": "stretch",
+              "alignItems": "stretch",
+              "justifyContent": "start",
+              "alignContent": "start"
+            },
+            "style": {
+              "padding": "0px",
+              "margin": "0px 0px 16px 0px",
+              "backgroundColor": "var(--background-color)"
+            }
+          },
+          "elements": [
+            {
+              "id": "el_card_fee",
+              "type": "DataCard",
+              "parentId": "el_metric_grid",
+              "config": {
+                "props": {
+                  "dataList": [
+                    {
+                      "label": "持仓总电费（元）",
+                      "value": "{{ vars.overviewData.allElectricityCharge }}"
+                    }
+                  ],
+                  "dataField": "",
+                  "labelField": "label",
+                  "valueField": "value",
+                  "showIcon": false,
+                  "emptyText": "暂无数据"
+                },
+                "api": {
+                  "apiId": "api_sum",
+                  "sourceField": "",
+                  "dictType": ""
+                },
+                "style": {
+                  "border": "1px solid var(--el-border-color)",
+                  "borderRadius": "8px",
+                  "padding": "20px",
+                  "margin": "0px",
+                  "backgroundColor": "var(--background-color)"
+                }
+              },
+              "elements": []
+            },
+            {
+              "id": "el_card_price",
+              "type": "DataCard",
+              "parentId": "el_metric_grid",
+              "config": {
+                "props": {
+                  "dataList": [
+                    {
+                      "label": "持仓加权均价（元/MWh）",
+                      "value": "{{ vars.overviewData.allContractAvgPrice }}"
+                    }
+                  ],
+                  "dataField": "",
+                  "labelField": "label",
+                  "valueField": "value",
+                  "showIcon": false,
+                  "emptyText": "暂无数据"
+                },
+                "api": {
+                  "apiId": "api_sum",
+                  "sourceField": "",
+                  "dictType": ""
+                },
+                "style": {
+                  "border": "1px solid var(--el-border-color)",
+                  "borderRadius": "8px",
+                  "padding": "20px",
+                  "margin": "0px",
+                  "backgroundColor": "var(--background-color)"
+                }
+              },
+              "elements": []
+            },
+            {
+              "id": "el_card_qty",
+              "type": "DataCard",
+              "parentId": "el_metric_grid",
+              "config": {
+                "props": {
+                  "dataList": [
+                    {
+                      "label": "持仓总电量（MWh）",
+                      "value": "{{ vars.overviewData.allContractElectricity }}"
+                    }
+                  ],
+                  "dataField": "",
+                  "labelField": "label",
+                  "valueField": "value",
+                  "showIcon": false,
+                  "emptyText": "暂无数据"
+                },
+                "api": {
+                  "apiId": "api_sum",
+                  "sourceField": "",
+                  "dictType": ""
+                },
+                "style": {
+                  "border": "1px solid var(--el-border-color)",
+                  "borderRadius": "8px",
+                  "padding": "20px",
+                  "margin": "0px",
+                  "backgroundColor": "var(--background-color)"
+                }
+              },
+              "elements": []
+            }
+          ]
+        },
+        {
+          "id": "el_trend_card",
+          "type": "CardPro",
+          "parentId": "el_page_container",
+          "config": {
+            "props": {
+              "title": "量价趋势",
+              "showHeader": true,
+              "showHeaderSplitLine": true,
+              "allowCollapse": true,
+              "maxContentHeight": "1000px",
+              "showSlotHeader": false,
+              "showSlotFooter": false
+            },
+            "style": {
+              "padding": "10px 20px 20px 20px",
+              "borderRadius": "10px",
+              "borderWidth": "1px",
+              "borderStyle": "solid",
+              "borderColor": "var(--el-border-color-light)",
+              "backgroundColor": "var(--background-color)",
+              "margin": "0px 0px 16px 0px"
+            }
+          },
+          "elements": [
+            {
+              "id": "el_trend_chart",
+              "type": "ChartPro",
+              "parentId": "el_trend_card",
+              "config": {
+                "props": {
+                  "dataField": "",
+                  "xField": "timeAxis",
+                  "showTooltip": true,
+                  "animation": true,
+                  "grids": [
+                    {
+                      "title": "持仓量价趋势",
+                      "unit": [
+                        "电量(MWh)",
+                        "价格(元/MWh)"
+                      ],
+                      "series": [
+                        {
+                          "name": "持仓电量",
+                          "type": "bar",
+                          "yAxis": "left",
+                          "stack": "",
+                          "field": "ce"
+                        },
+                        {
+                          "name": "持仓加权均价",
+                          "type": "line",
+                          "yAxis": "right",
+                          "stack": "",
+                          "field": "cap"
+                        }
+                      ]
+                    }
+                  ]
+                },
+                "api": {
+                  "apiId": "api_analysis",
+                  "sourceField": "",
+                  "dictType": ""
+                },
+                "style": {
+                  "height": "400px",
+                  "padding": "20px",
+                  "borderRadius": "4px",
+                  "backgroundColor": "var(--background-color)"
+                }
+              },
+              "elements": []
+            }
+          ]
+        },
+        {
+          "id": "el_detail_card",
+          "type": "CardPro",
+          "parentId": "el_page_container",
+          "config": {
+            "props": {
+              "title": "营收明细",
+              "showHeader": true,
+              "showHeaderSplitLine": true,
+              "allowCollapse": true,
+              "maxContentHeight": "1000px",
+              "showSlotHeader": false,
+              "showSlotFooter": false
+            },
+            "style": {
+              "padding": "10px 20px 20px 20px",
+              "borderRadius": "10px",
+              "borderWidth": "1px",
+              "borderStyle": "solid",
+              "borderColor": "var(--el-border-color-light)",
+              "backgroundColor": "var(--background-color)",
+              "margin": "0px 0px 16px 0px"
+            }
+          },
+          "elements": [
+            {
+              "id": "el_detail_table",
+              "type": "TablePro",
+              "parentId": "el_detail_card",
+              "config": {
+                "props": {
+                  "dataField": "records",
+                  "rowKey": "id",
+                  "border": true,
+                  "stripe": true,
+                  "size": "default",
+                  "emptyText": "暂无数据",
+                  "columns": [
+                    {
+                      "field": "timeAxis",
+                      "title": "日期",
+                      "align": "center",
+                      "width": 140,
+                      "visible": true,
+                      "sortable": false
+                    },
+                    {
+                      "field": "cc",
+                      "title": "持仓电费（元）",
+                      "align": "right",
+                      "minWidth": 140,
+                      "visible": true,
+                      "sortable": false
+                    },
+                    {
+                      "field": "ce",
+                      "title": "持仓电量（MWh）",
+                      "align": "right",
+                      "minWidth": 150,
+                      "visible": true,
+                      "sortable": false
+                    },
+                    {
+                      "field": "cap",
+                      "title": "持仓加权均价（元/MWh）",
+                      "align": "right",
+                      "minWidth": 190,
+                      "visible": true,
+                      "sortable": false
+                    },
+                    {
+                      "field": "ccsdn",
+                      "title": "日前电费差（元）",
+                      "align": "right",
+                      "minWidth": 150,
+                      "visible": true,
+                      "sortable": false
+                    },
+                    {
+                      "field": "csdnap",
+                      "title": "持仓-日前节点价格差（元/MWh）",
+                      "align": "right",
+                      "minWidth": 230,
+                      "visible": true,
+                      "sortable": false
+                    }
+                  ],
+                  "showHeader": true
+                },
+                "api": {
+                  "apiId": "api_details",
+                  "sourceField": "",
+                  "dictType": ""
+                },
+                "style": {
+                  "borderRadius": "8px"
+                }
+              },
+              "elements": []
+            }
+          ]
+        }
+      ]
+    },
+    "el_search_form": {
+      "id": "el_search_form",
+      "type": "SearchForm",
+      "parentId": "el_page_container",
+      "config": {
+        "props": {
+          "size": "default",
+          "inline": true,
+          "labelWidth": 110,
+          "searchText": "查询",
+          "resetText": "重置",
+          "labelPosition": "right"
+        },
+        "style": {
+          "padding": "20px",
+          "backgroundColor": "var(--background-color)",
+          "borderRadius": "4px",
+          "margin": "0px 0px 16px 0px"
+        }
+      },
+      "elements": [
+        {
+          "id": "el_unit_select",
+          "type": "Select",
+          "parentId": "el_search_form",
+          "config": {
+            "props": {
+              "formItem": {
+                "label": "交易单元",
+                "name": "searchParams.unitNameList"
+              },
+              "formWrap": {
+                "multiple": true,
+                "clearable": true,
+                "filterable": true,
+                "placeholder": "请选择交易单元"
+              }
+            },
+            "api": {
+              "apiId": "api_unit_list",
+              "sourceField": "",
+              "dictType": "",
+              "transforms": [
+                {
+                  "type": "mapTo",
+                  "mapping": {
+                    "value": "unitName",
+                    "label": "unitName"
+                  }
+                }
+              ]
+            },
+            "style": {
+              "width": "250px"
+            }
+          },
+          "elements": []
+        },
+        {
+          "id": "el_date_range",
+          "type": "DatePickerRange",
+          "parentId": "el_search_form",
+          "config": {
+            "props": {
+              "formItem": {
+                "label": "标的日期",
+                "name": "searchParams.targetDate"
+              },
+              "formWrap": {
+                "clearable": true,
+                "valueFormat": "YYYY-MM-DD",
+                "startPlaceholder": "开始日期",
+                "endPlaceholder": "结束日期"
+              }
+            },
+            "api": {
+              "apiId": null,
+              "sourceField": "",
+              "dictType": ""
+            },
+            "style": {
+              "width": "250px"
+            }
+          },
+          "elements": []
+        },
+        {
+          "id": "el_trade_type_cascader",
+          "type": "Cascader",
+          "parentId": "el_search_form",
+          "config": {
+            "props": {
+              "formItem": {
+                "label": "交易类型",
+                "name": "searchParams.searchModes"
+              },
+              "multiple": true,
+              "clearable": true,
+              "filterable": true,
+              "placeholder": "请选择交易类型"
+            },
+            "api": {
+              "apiId": "api_trade_type",
+              "sourceField": "",
+              "dictType": "",
+              "transforms": [
+                {
+                  "type": "mapTo",
+                  "mapping": {
+                    "value": "name",
+                    "label": "name",
+                    "children": "children"
+                  }
+                }
+              ]
+            },
+            "style": {
+              "width": "250px"
+            }
+          },
+          "elements": []
+        }
+      ]
+    },
+    "el_unit_select": {
+      "id": "el_unit_select",
+      "type": "Select",
+      "parentId": "el_search_form",
+      "config": {
+        "props": {
+          "formItem": {
+            "label": "交易单元",
+            "name": "searchParams.unitNameList"
+          },
+          "formWrap": {
+            "multiple": true,
+            "clearable": true,
+            "filterable": true,
+            "placeholder": "请选择交易单元"
+          }
+        },
+        "api": {
+          "apiId": "api_unit_list",
+          "sourceField": "",
+          "dictType": "",
+          "transforms": [
+            {
+              "type": "mapTo",
+              "mapping": {
+                "value": "unitName",
+                "label": "unitName"
+              }
+            }
+          ]
+        },
+        "style": {
+          "width": "250px"
+        }
+      },
+      "elements": []
+    },
+    "el_date_range": {
+      "id": "el_date_range",
+      "type": "DatePickerRange",
+      "parentId": "el_search_form",
+      "config": {
+        "props": {
+          "formItem": {
+            "label": "标的日期",
+            "name": "searchParams.targetDate"
+          },
+          "formWrap": {
+            "clearable": true,
+            "valueFormat": "YYYY-MM-DD",
+            "startPlaceholder": "开始日期",
+            "endPlaceholder": "结束日期"
+          }
+        },
+        "api": {
+          "apiId": null,
+          "sourceField": "",
+          "dictType": ""
+        },
+        "style": {
+          "width": "250px"
+        }
+      },
+      "elements": []
+    },
+    "el_trade_type_cascader": {
+      "id": "el_trade_type_cascader",
+      "type": "Cascader",
+      "parentId": "el_search_form",
+      "config": {
+        "props": {
+          "formItem": {
+            "label": "交易类型",
+            "name": "searchParams.searchModes"
+          },
+          "multiple": true,
+          "clearable": true,
+          "filterable": true,
+          "placeholder": "请选择交易类型"
+        },
+        "api": {
+          "apiId": "api_trade_type",
+          "sourceField": "",
+          "dictType": "",
+          "transforms": [
+            {
+              "type": "mapTo",
+              "mapping": {
+                "value": "name",
+                "label": "name",
+                "children": "children"
+              }
+            }
+          ]
+        },
+        "style": {
+          "width": "250px"
+        }
+      },
+      "elements": []
+    },
+    "el_metric_grid": {
+      "id": "el_metric_grid",
+      "type": "Grid",
+      "parentId": "el_page_container",
+      "config": {
+        "props": {
+          "columns": "repeat(3,1fr)",
+          "gap": 12,
+          "rows": "auto",
+          "justifyItems": "stretch",
+          "alignItems": "stretch",
+          "justifyContent": "start",
+          "alignContent": "start"
+        },
+        "style": {
+          "padding": "0px",
+          "margin": "0px 0px 16px 0px",
+          "backgroundColor": "var(--background-color)"
+        }
+      },
+      "elements": [
+        {
+          "id": "el_card_fee",
+          "type": "DataCard",
+          "parentId": "el_metric_grid",
+          "config": {
+            "props": {
+              "dataList": [
+                {
+                  "label": "持仓总电费（元）",
+                  "value": "{{ vars.overviewData.allElectricityCharge }}"
+                }
+              ],
+              "dataField": "",
+              "labelField": "label",
+              "valueField": "value",
+              "showIcon": false,
+              "emptyText": "暂无数据"
+            },
+            "api": {
+              "apiId": "api_sum",
+              "sourceField": "",
+              "dictType": ""
+            },
+            "style": {
+              "border": "1px solid var(--el-border-color)",
+              "borderRadius": "8px",
+              "padding": "20px",
+              "margin": "0px",
+              "backgroundColor": "var(--background-color)"
+            }
+          },
+          "elements": []
+        },
+        {
+          "id": "el_card_price",
+          "type": "DataCard",
+          "parentId": "el_metric_grid",
+          "config": {
+            "props": {
+              "dataList": [
+                {
+                  "label": "持仓加权均价（元/MWh）",
+                  "value": "{{ vars.overviewData.allContractAvgPrice }}"
+                }
+              ],
+              "dataField": "",
+              "labelField": "label",
+              "valueField": "value",
+              "showIcon": false,
+              "emptyText": "暂无数据"
+            },
+            "api": {
+              "apiId": "api_sum",
+              "sourceField": "",
+              "dictType": ""
+            },
+            "style": {
+              "border": "1px solid var(--el-border-color)",
+              "borderRadius": "8px",
+              "padding": "20px",
+              "margin": "0px",
+              "backgroundColor": "var(--background-color)"
+            }
+          },
+          "elements": []
+        },
+        {
+          "id": "el_card_qty",
+          "type": "DataCard",
+          "parentId": "el_metric_grid",
+          "config": {
+            "props": {
+              "dataList": [
+                {
+                  "label": "持仓总电量（MWh）",
+                  "value": "{{ vars.overviewData.allContractElectricity }}"
+                }
+              ],
+              "dataField": "",
+              "labelField": "label",
+              "valueField": "value",
+              "showIcon": false,
+              "emptyText": "暂无数据"
+            },
+            "api": {
+              "apiId": "api_sum",
+              "sourceField": "",
+              "dictType": ""
+            },
+            "style": {
+              "border": "1px solid var(--el-border-color)",
+              "borderRadius": "8px",
+              "padding": "20px",
+              "margin": "0px",
+              "backgroundColor": "var(--background-color)"
+            }
+          },
+          "elements": []
+        }
+      ]
+    },
+    "el_card_fee": {
+      "id": "el_card_fee",
+      "type": "DataCard",
+      "parentId": "el_metric_grid",
+      "config": {
+        "props": {
+          "dataList": [
+            {
+              "label": "持仓总电费（元）",
+              "value": "{{ vars.overviewData.allElectricityCharge }}"
+            }
+          ],
+          "dataField": "",
+          "labelField": "label",
+          "valueField": "value",
+          "showIcon": false,
+          "emptyText": "暂无数据"
+        },
+        "api": {
+          "apiId": "api_sum",
+          "sourceField": "",
+          "dictType": ""
+        },
+        "style": {
+          "border": "1px solid var(--el-border-color)",
+          "borderRadius": "8px",
+          "padding": "20px",
+          "margin": "0px",
+          "backgroundColor": "var(--background-color)"
+        }
+      },
+      "elements": []
+    },
+    "el_card_price": {
+      "id": "el_card_price",
+      "type": "DataCard",
+      "parentId": "el_metric_grid",
+      "config": {
+        "props": {
+          "dataList": [
+            {
+              "label": "持仓加权均价（元/MWh）",
+              "value": "{{ vars.overviewData.allContractAvgPrice }}"
+            }
+          ],
+          "dataField": "",
+          "labelField": "label",
+          "valueField": "value",
+          "showIcon": false,
+          "emptyText": "暂无数据"
+        },
+        "api": {
+          "apiId": "api_sum",
+          "sourceField": "",
+          "dictType": ""
+        },
+        "style": {
+          "border": "1px solid var(--el-border-color)",
+          "borderRadius": "8px",
+          "padding": "20px",
+          "margin": "0px",
+          "backgroundColor": "var(--background-color)"
+        }
+      },
+      "elements": []
+    },
+    "el_card_qty": {
+      "id": "el_card_qty",
+      "type": "DataCard",
+      "parentId": "el_metric_grid",
+      "config": {
+        "props": {
+          "dataList": [
+            {
+              "label": "持仓总电量（MWh）",
+              "value": "{{ vars.overviewData.allContractElectricity }}"
+            }
+          ],
+          "dataField": "",
+          "labelField": "label",
+          "valueField": "value",
+          "showIcon": false,
+          "emptyText": "暂无数据"
+        },
+        "api": {
+          "apiId": "api_sum",
+          "sourceField": "",
+          "dictType": ""
+        },
+        "style": {
+          "border": "1px solid var(--el-border-color)",
+          "borderRadius": "8px",
+          "padding": "20px",
+          "margin": "0px",
+          "backgroundColor": "var(--background-color)"
+        }
+      },
+      "elements": []
+    },
+    "el_trend_card": {
+      "id": "el_trend_card",
+      "type": "CardPro",
+      "parentId": "el_page_container",
+      "config": {
+        "props": {
+          "title": "量价趋势",
+          "showHeader": true,
+          "showHeaderSplitLine": true,
+          "allowCollapse": true,
+          "maxContentHeight": "1000px",
+          "showSlotHeader": false,
+          "showSlotFooter": false
+        },
+        "style": {
+          "padding": "10px 20px 20px 20px",
+          "borderRadius": "10px",
+          "borderWidth": "1px",
+          "borderStyle": "solid",
+          "borderColor": "var(--el-border-color-light)",
+          "backgroundColor": "var(--background-color)",
+          "margin": "0px 0px 16px 0px"
+        }
+      },
+      "elements": [
+        {
+          "id": "el_trend_chart",
+          "type": "ChartPro",
+          "parentId": "el_trend_card",
+          "config": {
+            "props": {
+              "dataField": "",
+              "xField": "timeAxis",
+              "showTooltip": true,
+              "animation": true,
+              "grids": [
+                {
+                  "title": "持仓量价趋势",
+                  "unit": [
+                    "电量(MWh)",
+                    "价格(元/MWh)"
+                  ],
+                  "series": [
+                    {
+                      "name": "持仓电量",
+                      "type": "bar",
+                      "yAxis": "left",
+                      "stack": "",
+                      "field": "ce"
+                    },
+                    {
+                      "name": "持仓加权均价",
+                      "type": "line",
+                      "yAxis": "right",
+                      "stack": "",
+                      "field": "cap"
+                    }
+                  ]
+                }
+              ]
+            },
+            "api": {
+              "apiId": "api_analysis",
+              "sourceField": "",
+              "dictType": ""
+            },
+            "style": {
+              "height": "400px",
+              "padding": "20px",
+              "borderRadius": "4px",
+              "backgroundColor": "var(--background-color)"
+            }
+          },
+          "elements": []
+        }
+      ]
+    },
+    "el_trend_chart": {
+      "id": "el_trend_chart",
+      "type": "ChartPro",
+      "parentId": "el_trend_card",
+      "config": {
+        "props": {
+          "dataField": "",
+          "xField": "timeAxis",
+          "showTooltip": true,
+          "animation": true,
+          "grids": [
+            {
+              "title": "持仓量价趋势",
+              "unit": [
+                "电量(MWh)",
+                "价格(元/MWh)"
+              ],
+              "series": [
+                {
+                  "name": "持仓电量",
+                  "type": "bar",
+                  "yAxis": "left",
+                  "stack": "",
+                  "field": "ce"
+                },
+                {
+                  "name": "持仓加权均价",
+                  "type": "line",
+                  "yAxis": "right",
+                  "stack": "",
+                  "field": "cap"
+                }
+              ]
+            }
+          ]
+        },
+        "api": {
+          "apiId": "api_analysis",
+          "sourceField": "",
+          "dictType": ""
+        },
+        "style": {
+          "height": "400px",
+          "padding": "20px",
+          "borderRadius": "4px",
+          "backgroundColor": "var(--background-color)"
+        }
+      },
+      "elements": []
+    },
+    "el_detail_card": {
+      "id": "el_detail_card",
+      "type": "CardPro",
+      "parentId": "el_page_container",
+      "config": {
+        "props": {
+          "title": "营收明细",
+          "showHeader": true,
+          "showHeaderSplitLine": true,
+          "allowCollapse": true,
+          "maxContentHeight": "1000px",
+          "showSlotHeader": false,
+          "showSlotFooter": false
+        },
+        "style": {
+          "padding": "10px 20px 20px 20px",
+          "borderRadius": "10px",
+          "borderWidth": "1px",
+          "borderStyle": "solid",
+          "borderColor": "var(--el-border-color-light)",
+          "backgroundColor": "var(--background-color)",
+          "margin": "0px 0px 16px 0px"
+        }
+      },
+      "elements": [
+        {
+          "id": "el_detail_table",
+          "type": "TablePro",
+          "parentId": "el_detail_card",
+          "config": {
+            "props": {
+              "dataField": "records",
+              "rowKey": "id",
+              "border": true,
+              "stripe": true,
+              "size": "default",
+              "emptyText": "暂无数据",
+              "columns": [
+                {
+                  "field": "timeAxis",
+                  "title": "日期",
+                  "align": "center",
+                  "width": 140,
+                  "visible": true,
+                  "sortable": false
+                },
+                {
+                  "field": "cc",
+                  "title": "持仓电费（元）",
+                  "align": "right",
+                  "minWidth": 140,
+                  "visible": true,
+                  "sortable": false
+                },
+                {
+                  "field": "ce",
+                  "title": "持仓电量（MWh）",
+                  "align": "right",
+                  "minWidth": 150,
+                  "visible": true,
+                  "sortable": false
+                },
+                {
+                  "field": "cap",
+                  "title": "持仓加权均价（元/MWh）",
+                  "align": "right",
+                  "minWidth": 190,
+                  "visible": true,
+                  "sortable": false
+                },
+                {
+                  "field": "ccsdn",
+                  "title": "日前电费差（元）",
+                  "align": "right",
+                  "minWidth": 150,
+                  "visible": true,
+                  "sortable": false
+                },
+                {
+                  "field": "csdnap",
+                  "title": "持仓-日前节点价格差（元/MWh）",
+                  "align": "right",
+                  "minWidth": 230,
+                  "visible": true,
+                  "sortable": false
+                }
+              ],
+              "showHeader": true
+            },
+            "api": {
+              "apiId": "api_details",
+              "sourceField": "",
+              "dictType": ""
+            },
+            "style": {
+              "borderRadius": "8px"
+            }
+          },
+          "elements": []
+        }
+      ]
+    },
+    "el_detail_table": {
+      "id": "el_detail_table",
+      "type": "TablePro",
+      "parentId": "el_detail_card",
+      "config": {
+        "props": {
+          "dataField": "records",
+          "rowKey": "id",
+          "border": true,
+          "stripe": true,
+          "size": "default",
+          "emptyText": "暂无数据",
+          "columns": [
+            {
+              "field": "timeAxis",
+              "title": "日期",
+              "align": "center",
+              "width": 140,
+              "visible": true,
+              "sortable": false
+            },
+            {
+              "field": "cc",
+              "title": "持仓电费（元）",
+              "align": "right",
+              "minWidth": 140,
+              "visible": true,
+              "sortable": false
+            },
+            {
+              "field": "ce",
+              "title": "持仓电量（MWh）",
+              "align": "right",
+              "minWidth": 150,
+              "visible": true,
+              "sortable": false
+            },
+            {
+              "field": "cap",
+              "title": "持仓加权均价（元/MWh）",
+              "align": "right",
+              "minWidth": 190,
+              "visible": true,
+              "sortable": false
+            },
+            {
+              "field": "ccsdn",
+              "title": "日前电费差（元）",
+              "align": "right",
+              "minWidth": 150,
+              "visible": true,
+              "sortable": false
+            },
+            {
+              "field": "csdnap",
+              "title": "持仓-日前节点价格差（元/MWh）",
+              "align": "right",
+              "minWidth": 230,
+              "visible": true,
+              "sortable": false
+            }
+          ],
+          "showHeader": true
+        },
+        "api": {
+          "apiId": "api_details",
+          "sourceField": "",
+          "dictType": ""
+        },
+        "style": {
+          "borderRadius": "8px"
+        }
+      },
+      "elements": []
+    }
+  },
+  "dicts": [],
+  "version": 1
+}

@@ -12,7 +12,7 @@
  *
  * 注意：真实调用上游模型，会消耗 token；11 条约 10–20 分钟。
  */
-import { readFile, writeFile } from 'node:fs/promises';
+import { readFile, writeFile, mkdir } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import path from 'node:path';
 
@@ -32,6 +32,7 @@ const username = args.get('username') || 'admin';
 const only = (args.get('only') || '').split(',').filter(Boolean);
 const limit = Number(args.get('limit') || 0);
 const outFile = path.resolve(here, args.get('out') || 'p2-generation-baseline-results.json');
+const dumpDir = args.get('dump-dir') ? path.resolve(args.get('dump-dir')) : null;
 const timeoutMs = Number(args.get('timeout') || 300000);
 
 function headers() {
@@ -422,6 +423,12 @@ async function main() {
     }
     const failed = evaluation.checks.filter((check) => !check.ok);
     console.log(evaluation.passed ? 'PASS' : `FAIL (${failed.map((item) => item.name).join(', ')})`);
+    let schemaPath = null;
+    if (dumpDir && run.done && run.done.result && run.done.result.schema) {
+      await mkdir(dumpDir, { recursive: true });
+      schemaPath = path.join(dumpDir, sample.id + '.json');
+      await writeFile(schemaPath, JSON.stringify(run.done.result.schema, null, 2), 'utf8');
+    }
     results.push({
       id: sample.id,
       name: sample.name,
@@ -437,6 +444,7 @@ async function main() {
       finishReason: run.done ? run.done.finishReason : null,
       truncated: run.done ? run.done.truncated : null,
       content: evaluation.passed ? undefined : (run.done && run.done.result ? run.done.result.content : null),
+      schemaPath,
       error: run.error || null,
       schema: evaluation.passed ? undefined : (run.done && run.done.result ? run.done.result.schema : null)
     });

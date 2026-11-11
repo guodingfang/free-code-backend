@@ -124,10 +124,15 @@ async function main() {
 
   const schemaResults = path.join(outDir, 'schema-results.json');
   const schemaExit = await run('schema', 'run-p2-generation-eval.mjs',
-    ['--only=' + cases.join(','), '--timeout=' + timeout, '--out=' + schemaResults]);
-  if (schemaExit !== 0) {
-    console.error('Schema runner 失败，终止');
+    ['--only=' + cases.join(','), '--timeout=' + timeout,
+      '--out=' + schemaResults, '--dump-dir=' + path.join(outDir, 'schemas')]);
+  // runner 退出码 2 = 有用例失败，但结果文件仍完整；交给 gate 判定
+  if (schemaExit !== 0 && schemaExit !== 2) {
+    console.error('Schema runner 执行失败，终止');
     process.exit(schemaExit);
+  }
+  if (schemaExit === 2) {
+    console.warn('Schema runner 有用例失败，继续跑应用烟测并由 gate 判定');
   }
 
   let applySummary = path.join(here, 'p2-apply-smoke-summary.json');
