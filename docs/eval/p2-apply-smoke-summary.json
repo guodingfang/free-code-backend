@@ -1,7 +1,7 @@
 {
-    "generatedAt":  "2026-11-11 10:07:50",
-    "total":  5,
-    "passed":  5,
+    "generatedAt":  "2026-11-11 10:36:06",
+    "total":  11,
+    "passed":  11,
     "cases":  [
                   {
                       "caseId":  "P2-G01",
@@ -31,6 +31,19 @@
                       "hardExceptions":  0
                   },
                   {
+                      "caseId":  "P2-G03",
+                      "pageId":  "2120342669270646785",
+                      "scene":  "page_generate",
+                      "validated":  true,
+                      "errors":  0,
+                      "components":  13,
+                      "canvas":  1,
+                      "canvasExpected":  true,
+                      "passed":  true,
+                      "hardErrors":  0,
+                      "hardExceptions":  0
+                  },
+                  {
                       "caseId":  "P2-G04",
                       "pageId":  "2120336213985132546",
                       "scene":  "page_generate",
@@ -44,6 +57,19 @@
                       "hardExceptions":  0
                   },
                   {
+                      "caseId":  "P2-G05",
+                      "pageId":  "2120342962695766017",
+                      "scene":  "page_generate",
+                      "validated":  true,
+                      "errors":  0,
+                      "components":  19,
+                      "canvas":  2,
+                      "canvasExpected":  true,
+                      "passed":  true,
+                      "hardErrors":  0,
+                      "hardExceptions":  0
+                  },
+                  {
                       "caseId":  "P2-G06",
                       "pageId":  "2120336641179189250",
                       "scene":  "page_generate",
@@ -52,6 +78,58 @@
                       "components":  10,
                       "canvas":  1,
                       "canvasExpected":  true,
+                      "passed":  true,
+                      "hardErrors":  0,
+                      "hardExceptions":  0
+                  },
+                  {
+                      "caseId":  "P2-G07",
+                      "pageId":  "2120343414598467585",
+                      "scene":  "page_generate",
+                      "validated":  true,
+                      "errors":  0,
+                      "components":  11,
+                      "canvas":  1,
+                      "canvasExpected":  true,
+                      "passed":  true,
+                      "hardErrors":  0,
+                      "hardExceptions":  0
+                  },
+                  {
+                      "caseId":  "P2-G08",
+                      "pageId":  "2120343800994529282",
+                      "scene":  "page_generate",
+                      "validated":  true,
+                      "errors":  0,
+                      "components":  14,
+                      "canvas":  1,
+                      "canvasExpected":  false,
+                      "passed":  true,
+                      "hardErrors":  0,
+                      "hardExceptions":  0
+                  },
+                  {
+                      "caseId":  "P2-G09",
+                      "pageId":  "2120344106914480130",
+                      "scene":  "page_generate",
+                      "validated":  true,
+                      "errors":  0,
+                      "components":  9,
+                      "canvas":  0,
+                      "canvasExpected":  false,
+                      "passed":  true,
+                      "hardErrors":  0,
+                      "hardExceptions":  0
+                  },
+                  {
+                      "caseId":  "P2-G10",
+                      "pageId":  "2120344387161096194",
+                      "scene":  "page_generate",
+                      "validated":  true,
+                      "errors":  0,
+                      "components":  20,
+                      "canvas":  1,
+                      "canvasExpected":  false,
                       "passed":  true,
                       "hardErrors":  0,
                       "hardExceptions":  0

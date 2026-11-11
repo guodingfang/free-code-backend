@@ -79,20 +79,26 @@ node docs/eval/run-p2-generation-eval.mjs --only=P2-G01,P2-G02
 
 > `P2-G11` 的失败是模型偶发返回不可解析 JSON，属于生成抖动，不是校验规则问题；下一步需要“解析失败自动重试/修复”。
 
-## 5. 应用烟测（5 条）
+## 5. 应用烟测（11 条）
 
 脚本：[`run-p2-apply-smoke.mjs`](./run-p2-apply-smoke.mjs)
 
 流程：生成 → 创建临时页面 → 写入 Schema → 签发票据 → 打开编辑器 → 收集 console / ECharts / 异常 → 截图 → 删除临时页面。
 
-当前结果：**5/5 PASS**。
+当前结果：**11/11 PASS**。
 
 | 用例 | 场景 | 组件数 | canvas | 结果 |
 | --- | --- | --- | --- | --- |
 | P2-G01 营收分析页 | page_generate | 14 | 1 | PASS |
 | P2-G02 持仓明细表 | page_generate | 8 | 0 | PASS |
+| P2-G03 持仓量价趋势 | page_generate | 13 | 1 | PASS |
 | P2-G04 营收指标卡 | page_generate | 7 | 0 | PASS |
+| P2-G05 营收对比标签页 | page_generate | 19 | 2 | PASS |
 | P2-G06 移动端看板 | page_generate | 10 | 1 | PASS |
+| P2-G07 月度营收对比 | page_generate | 11 | 1 | PASS |
+| P2-G08 交易单元排行 | page_generate | 14 | 1 | PASS |
+| P2-G09 营收查询页 | page_generate | 9 | 0 | PASS |
+| P2-G10 极简描述 | page_generate | 20 | 1 | PASS |
 | P2-G11 页面修改 | page_modify | 25 | 1 | PASS |
 
 汇总：[`p2-apply-smoke-summary.json`](./p2-apply-smoke-summary.json)  
@@ -112,7 +118,7 @@ G11 截图：[`p2-apply-smoke-p2-g11.png`](./p2-apply-smoke-p2-g11.png)
 - `P2-G11`：JSON 修复 + 重新生成兜底已加，最近 3/3 通过，仍需多次回归；
 - `P2-G09`：表格列数已由补齐器压到 8 列，但列选择还是启发式；
 - `P2-G10`：允许 warnings，但要求不编造接口/字段；
-- 应用烟测已覆盖 P2-G01/G02/G04/G06/G11，其余 6 条待接；
+- 应用烟测已覆盖 11 条；
 - `class` 透传是前端编辑器问题，需要前端修 Fragment 根节点。
 
 ## 7. 下一步
