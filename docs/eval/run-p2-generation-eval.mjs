@@ -247,10 +247,13 @@ function schemaIndex(schema) {
     if (config.api && config.api.dictType) {
       dicts.add(config.api.dictType);
     }
-    const chartProps = element.type === 'ChartPro' ? props : null;
+    const chartProps = ['ChartPro', 'BarChart', 'ColumnChart', 'LineChart'].includes(element.type)
+      ? props : null;
     if (chartProps) {
       const grids = Array.isArray(chartProps.grids) ? chartProps.grids : [];
-      chartGrids += grids.length;
+      if (element.type === 'ChartPro') {
+        chartGrids += grids.length;
+      }
       for (const grid of grids) {
         for (const series of grid.series || []) {
           if (series && series.type) {
@@ -310,6 +313,10 @@ function evaluate(sample, run) {
   const index = schemaIndex(schema);
   for (const type of expect.requiredTypes || []) {
     add(`type:${type}`, index.types.has(type), index.types.has(type) ? '存在' : '缺失');
+  }
+  for (const group of expect.requiredAnyTypes || []) {
+    add(`anyType:${group.join('|')}`, group.some((type) => index.types.has(type)),
+      group.filter((type) => index.types.has(type)).join(','));
   }
   for (const type of expect.forbiddenTypes || []) {
     add(`forbidden:${type}`, !index.types.has(type), index.types.has(type) ? '出现了' : '未出现');

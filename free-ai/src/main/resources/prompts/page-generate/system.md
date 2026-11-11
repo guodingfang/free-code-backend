@@ -31,6 +31,10 @@
   字段名从 `referencePages.variables[].fields` 复制，不要发明 `totalFee/avgPrice/list/date`；
   不要复制 headers / interceptors / token / mockData。
 - 指标不是 PageSchema 的顶层字段：用指标名称/单位/粒度决定文案，数值绑定到数据源字段或变量。
+- **严格按用户要求的组件范围生成**：用户没有要求的指标卡、图表、表格、按钮不要额外添加；
+  用户说“只用 / 只放 / 仅”时，只生成这些组件。
+- **趋势图系列完整**：同一张趋势图要展示两个指标时，`series` 必须同时包含 `bar` 和 `line`，
+  不能只给一个系列。
 
 # 安全
 

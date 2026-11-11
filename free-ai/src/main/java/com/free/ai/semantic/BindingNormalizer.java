@@ -65,6 +65,9 @@ public class BindingNormalizer {
                     changed = ref != null && normalizeTable(props, ref);
                     tables += changed ? 1 : 0;
                 }
+                if ("TablePro".equals(type) || "Table".equals(type)) {
+                    changed |= capTableColumns(props);
+                }
                 // 图表/表格必须有 API 才可能取数；模型漏写时按接口 URL/名称推断
                 if (!StringUtils.hasText(apiId)
                         && ("ChartPro".equals(type) || "Chart".equals(type)
@@ -413,7 +416,67 @@ public class BindingNormalizer {
             }
         }
         changed |= trimChartSeries(props);
+        changed |= ensureReferenceSeries(props, ref);
         return changed;
+    }
+
+    /**
+     * 参考图有柱+线、生成图只有一个系列时，从参考图补缺失的那一条。
+     * 只处理单系列图，避免给用户明确只要柱状图的页面额外加线。
+     */
+    private boolean ensureReferenceSeries(ObjectNode props, ObjectNode ref) {
+        JsonNode refSeries = firstSeries(ref);
+        if (refSeries == null || !refSeries.isArray()) {
+            return false;
+        }
+        JsonNode refBar = null;
+        JsonNode refLine = null;
+        for (JsonNode item : refSeries) {
+            String type = text(item, "type");
+            if (refBar == null && ("bar".equals(type) || "column".equals(type))) {
+                refBar = item;
+            } else if (refLine == null && "line".equals(type)) {
+                refLine = item;
+            }
+        }
+        if (refBar == null || refLine == null) {
+            return false;
+        }
+        ArrayNode target = targetSeries(props);
+        if (target == null || target.isEmpty() || target.size() > 1) {
+            return false;
+        }
+        String type = text(target.get(0), "type");
+        if ("bar".equals(type) || "column".equals(type)) {
+            target.add(refLine.deepCopy());
+            return true;
+        }
+        if ("line".equals(type)) {
+            target.add(refBar.deepCopy());
+            return true;
+        }
+        return false;
+    }
+
+    private JsonNode firstSeries(ObjectNode props) {
+        JsonNode grids = props.get("grids");
+        if (grids != null && grids.isArray() && !grids.isEmpty()
+                && grids.get(0).isObject() && grids.get(0).get("series") != null) {
+            return grids.get(0).get("series");
+        }
+        JsonNode series = props.get("series");
+        return series != null && series.isArray() ? series : null;
+    }
+
+    private ArrayNode targetSeries(ObjectNode props) {
+        JsonNode grids = props.get("grids");
+        if (grids != null && grids.isArray() && !grids.isEmpty()
+                && grids.get(0) instanceof ObjectNode grid
+                && grid.get("series") instanceof ArrayNode series) {
+            return series;
+        }
+        JsonNode series = props.get("series");
+        return series instanceof ArrayNode array ? array : null;
     }
 
     /**
@@ -556,15 +619,20 @@ public class BindingNormalizer {
             copyIfMissing(props, ref, "dataField");
             changed = true;
         }
-        JsonNode columns = props.get("columns");
-        if (columns != null && columns.isArray() && columns.size() > 8) {
-            ArrayNode kept = props.putArray("columns");
-            for (int i = 0; i < 8; i++) {
-                kept.add(columns.get(i).deepCopy());
-            }
-            changed = true;
-        }
+        changed |= capTableColumns(props);
         return changed;
+    }
+
+    private boolean capTableColumns(ObjectNode props) {
+        JsonNode columns = props.get("columns");
+        if (columns == null || !columns.isArray() || columns.size() <= 8) {
+            return false;
+        }
+        ArrayNode kept = props.putArray("columns");
+        for (int i = 0; i < 8; i++) {
+            kept.add(columns.get(i).deepCopy());
+        }
+        return true;
     }
 
     // ---------------------------------------------------------------- 工具
