@@ -1,0 +1,20 @@
+name: P2 Live Eval
+
+on:
+  workflow_dispatch:
+  schedule:
+    # 每天 02:00 北京时间（18:00 UTC）；没有在线的 self-hosted runner 时会被跳过
+    - cron: '0 18 * * *'
+
+jobs:
+  live:
+    name: live schema + apply smoke
+    runs-on: [self-hosted, p2-eval]
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+      - name: Run live gate
+        run: node docs/eval/live-gate.mjs

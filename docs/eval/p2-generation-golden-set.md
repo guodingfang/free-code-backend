@@ -156,6 +156,23 @@ node docs/eval/drift.mjs \
 
 `--fail-on=breaking` 时只有 breaking 会非 0 退出。
 
+### live 全量门禁
+
+```bash
+node docs/eval/live-gate.mjs
+```
+
+依次执行：
+
+1. 健康检查：free-page / free-ai / free-knowledge / 编辑器；
+2. 11 条 Schema 生成；
+3. 11 条应用烟测；
+4. 汇总后跑 `ci-gate.mjs`。
+
+CI workflow：[`../../.github/workflows/p2-live-eval.yml`](../../.github/workflows/p2-live-eval.yml)
+
+需要 self-hosted runner 上已有服务与编辑器；`schedule` 每天 02:00 北京时间。
+
 ## 8. 下一步
 
 1. 前端修 `class` / `dicts` / ECharts / DataEngine；
