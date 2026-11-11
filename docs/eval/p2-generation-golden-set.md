@@ -107,10 +107,10 @@ G11 截图：[`p2-apply-smoke-p2-g11.png`](./p2-apply-smoke-p2-g11.png)
 
 已知 warning（不影响 PASS）：
 
-- `Extraneous non-props attributes (class)`：编辑器壳层 Fragment 根节点，前端问题；
 - `[DataEngine] ...`：当前环境没有 `newEnergyShaanxi` 业务服务，登录态/404 都可能出现；
-- `[ECharts] Can't get DOM width or height`：首次挂载时容器宽度为 0，resize 后恢复；
 - 网络超时：同上，业务接口不可达。
+
+前端修复已验证：本轮 11 条应用烟测中 `class`、ECharts 尺寸、DataEngine 控制台错误均为 **0**。
 
 ## 6. 已知缺口
 
@@ -118,8 +118,8 @@ G11 截图：[`p2-apply-smoke-p2-g11.png`](./p2-apply-smoke-p2-g11.png)
 - `P2-G11`：JSON 修复 + 重新生成兜底已加，最近 3/3 通过，仍需多次回归；
 - `P2-G09`：表格列数已由补齐器压到 8 列，但列选择还是启发式；
 - `P2-G10`：允许 warnings，但要求不编造接口/字段；
-- 应用烟测已覆盖 11 条；
-- `class` 透传是前端编辑器问题，需要前端修 Fragment 根节点。
+- 应用烟测已覆盖 11 条，前端 `class/ECharts/DataEngine` warning 已清零；
+- G07 应用烟测有偶发“只出表格、图表未渲染”，重跑可通过。
 
 ## 7. CI 门禁与漂移
 

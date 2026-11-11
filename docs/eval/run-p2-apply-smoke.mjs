@@ -148,7 +148,7 @@ function getJson(port, urlPath) {
   });
 }
 
-async function runBrowser(editorUrl) {
+async function runBrowser(editorUrl, canvasExpected) {
   const port = 9236;
   const chrome = spawn(chromePath, [
     '--headless=new', '--disable-gpu', '--no-sandbox', '--no-first-run',
@@ -248,8 +248,6 @@ async function runBrowser(editorUrl) {
     /Failed to load resource.*ERR_CONNECTION_TIMED_OUT/i.test(text));
   const componentMatch = (bodyText || '').match(/组件\s*(\d+)/);
   const componentCount = componentMatch ? Number(componentMatch[1]) : 0;
-  const canvasExpected = new Set(['P2-G01', 'P2-G03', 'P2-G05', 'P2-G06', 'P2-G07', 'P2-G11'])
-    .has(caseId);
   const applied = componentCount >= 2
     && (!canvasExpected || canvasCount > 0)
     && hardErrors.length === 0
@@ -310,7 +308,14 @@ async function main() {
 
     const ticket = await postJson(`${gateway}/api/auth/ticket`, { target: 'editor' }, token);
     const editorUrl = `${editorBase}/editor?pageId=${pageId}#ticket=${ticket.ticket}`;
-    const browser = await runBrowser(editorUrl);
+    const chartTypes = new Set(['ChartPro', 'BarChart', 'ColumnChart', 'LineChart']);
+    const hasChart = Object.values(schema.elementsMap || {})
+      .some((element) => chartTypes.has(element && element.type));
+    const hasTabs = Object.values(schema.elementsMap || {})
+      .some((element) => element && element.type === 'Tabs');
+    // Tabs 里的图表可能在未激活页签，不强制首屏 canvas
+    const canvasExpected = hasChart && !hasTabs;
+    const browser = await runBrowser(editorUrl, canvasExpected);
 
     const applied = browser.applied;
     const result = {
