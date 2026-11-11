@@ -2,6 +2,7 @@ package com.free.ai.semantic;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.node.ArrayNode;
+import com.fasterxml.jackson.databind.node.JsonNodeFactory;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import org.springframework.stereotype.Component;
 import org.springframework.util.StringUtils;
@@ -94,6 +95,13 @@ public class SchemaTreeNormalizer {
         if (!allowedByType.isEmpty()) {
             fixChildTypes(nodes, allowedByType, warnings);
         }
+        // fixChildTypes 可能插入新的 Tab 节点；必须同步写回 elementsMap
+        for (ObjectNode node : nodes.values()) {
+            String id = text(node, "id");
+            if (StringUtils.hasText(id) && !elementsMap.has(id)) {
+                ((ObjectNode) elementsMap).set(id, node);
+            }
+        }
 
         Map<String, List<ObjectNode>> children = new LinkedHashMap<>();
         List<ObjectNode> roots = new ArrayList<>();
@@ -143,7 +151,7 @@ public class SchemaTreeNormalizer {
                 break;
             }
         }
-        for (ObjectNode node : nodes.values()) {
+        for (ObjectNode node : new ArrayList<>(nodes.values())) {
             String id = text(node, "id");
             String type = text(node, "type");
             String parentId = text(node, "parentId");
@@ -156,7 +164,18 @@ public class SchemaTreeNormalizer {
                 warnings.add("元素 " + id + " 的父级不存在，已提升为根节点");
                 continue;
             }
-            Set<String> allowed = allowedByType.get(text(parent, "type"));
+            String parentType = text(parent, "type");
+            if ("Tabs".equals(parentType) && "TabPanelPage".equals(type)) {
+                String tabId = findChildTab(nodes, parentId);
+                if (tabId == null) {
+                    tabId = createTab(nodes, parentId, node);
+                }
+                node.put("parentId", tabId);
+                warnings.add("元素 " + id + " 直接挂在 Tabs 下，已自动补中间层 Tab（"
+                        + tabId + "）");
+                continue;
+            }
+            Set<String> allowed = allowedByType.get(parentType);
             if (allowed == null || allowed.contains(type)) {
                 continue;
             }
@@ -218,6 +237,40 @@ public class SchemaTreeNormalizer {
             result.put(type, allowed);
         }
         return result;
+    }
+
+    private String findChildTab(Map<String, ObjectNode> nodes, String tabsId) {
+        for (ObjectNode node : nodes.values()) {
+            if ("Tab".equals(text(node, "type")) && tabsId.equals(text(node, "parentId"))) {
+                return text(node, "id");
+            }
+        }
+        return null;
+    }
+
+    private String createTab(Map<String, ObjectNode> nodes, String tabsId, ObjectNode panel) {
+        String title = text(panel.path("config").path("props"), "title");
+        if (!StringUtils.hasText(title)) {
+            title = text(panel, "name");
+        }
+        if (!StringUtils.hasText(title)) {
+            title = "标签页";
+        }
+        String id = "Tab_auto_" + nodes.size();
+        int guard = 0;
+        while (nodes.containsKey(id) && guard++ < 100) {
+            id = "Tab_auto_" + nodes.size() + "_" + guard;
+        }
+        ObjectNode tab = JsonNodeFactory.instance.objectNode();
+        nodes.put(id, tab);
+        tab.put("id", id);
+        tab.put("type", "Tab");
+        tab.put("name", title);
+        tab.put("parentId", tabsId);
+        ObjectNode config = tab.putObject("config");
+        config.putObject("props").put("title", title);
+        config.putObject("style");
+        return id;
     }
 
     private void normalizeCollections(ObjectNode schema, List<String> warnings) {

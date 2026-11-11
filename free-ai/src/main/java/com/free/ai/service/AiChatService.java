@@ -724,6 +724,8 @@ public class AiChatService {
         ObjectNode result = parsed.toJson(aiJson);
         result.put("repairRounds", state.repairRounds);
         result.put("parseRepairRounds", state.parseRepairRounds);
+        result.set("structuredWarnings",
+                StructuredWarnings.build(aiJson.mapper().getNodeFactory(), parsed.getWarnings()));
         done.put("result", result);
         done.put("usage", usagePayload(usage));
         done.put("durationMs", durationMs);
