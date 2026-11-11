@@ -61,7 +61,7 @@ node docs/eval/run-p2-generation-eval.mjs --only=P2-G01,P2-G02
 
 ## 4. 当前基线（2026-11-11）
 
-模型选型有抖动，基线不是稳定定值：最近一次 **live 全量 10/11**；单条回归中 11 条都至少通过过一次。
+模型选型有抖动，基线不是稳定定值：最近一次 **live 全量 11/11**；G08 仍有较高漂移，但本次结构/绑定通过。
 
 | 用例 | 最近一次 | 说明 |
 | --- | --- | --- |
@@ -72,14 +72,15 @@ node docs/eval/run-p2-generation-eval.mjs --only=P2-G01,P2-G02
 | P2-G05 营收对比标签页 | PASS | |
 | P2-G06 移动端营收看板 | PASS | |
 | P2-G07 月度营收对比 | PASS | 缺 line 时已从参考图补齐 |
-| P2-G08 交易单元营收排行 | FAIL | 本次只出 ChartPro，没出 TablePro |
+| P2-G08 交易单元营收排行 | PASS | 本次出了 TablePro，但漂移分较高 |
 | P2-G09 营收查询页 | PASS | 表格列数已压到 8 列 |
 | P2-G10 极简描述不编造 | PASS | |
 | P2-G11 页面修改 | PASS | JSON 修复 + 重新生成兜底生效 |
 
-> G08 属于模型选型抖动：排行页有时只出图表，不出表格。G03/G07/G09 已修复。
+> G08 属于模型选型抖动：排行页有时只出图表、有时出表格；G03/G07/G09 已修复。
 
-> live 产物：[`live/2026-11-11/`](./live/2026-11-11/)
+> 最新 live 产物：[`live/2026-11-11-run3/`](./live/2026-11-11-run3/)  
+> 历史基线：[`live/2026-11-11/`](./live/2026-11-11/)、[`live/2026-11-11-run2/`](./live/2026-11-11-run2/)
 
 ## 5. 应用烟测（11 条）
 
@@ -91,16 +92,16 @@ node docs/eval/run-p2-generation-eval.mjs --only=P2-G01,P2-G02
 
 | 用例 | 场景 | 组件数 | canvas | 结果 |
 | --- | --- | --- | --- | --- |
-| P2-G01 营收分析页 | page_generate | 14 | 1 | PASS |
-| P2-G02 持仓明细表 | page_generate | 8 | 0 | PASS |
-| P2-G03 持仓量价趋势 | page_generate | 13 | 1 | PASS |
-| P2-G04 营收指标卡 | page_generate | 7 | 0 | PASS |
-| P2-G05 营收对比标签页 | page_generate | 19 | 2 | PASS |
-| P2-G06 移动端看板 | page_generate | 10 | 1 | PASS |
-| P2-G07 月度营收对比 | page_generate | 11 | 1 | PASS |
-| P2-G08 交易单元排行 | page_generate | 14 | 1 | PASS |
+| P2-G01 营收分析页 | page_generate | 13 | 1 | PASS |
+| P2-G02 持仓明细表 | page_generate | 7 | 0 | PASS |
+| P2-G03 持仓量价趋势 | page_generate | 6 | 1 | PASS |
+| P2-G04 营收指标卡 | page_generate | 5 | 0 | PASS |
+| P2-G05 营收对比标签页 | page_generate | 14 | 0 | PASS |
+| P2-G06 移动端看板 | page_generate | 7 | 1 | PASS |
+| P2-G07 月度营收对比 | page_generate | 5 | 1 | PASS |
+| P2-G08 交易单元排行 | page_generate | 6 | 2 | PASS |
 | P2-G09 营收查询页 | page_generate | 9 | 0 | PASS |
-| P2-G10 极简描述 | page_generate | 20 | 1 | PASS |
+| P2-G10 极简描述 | page_generate | 20 | 0 | PASS |
 | P2-G11 页面修改 | page_modify | 25 | 1 | PASS |
 
 汇总：[`p2-apply-smoke-summary.json`](./p2-apply-smoke-summary.json)  
@@ -164,6 +165,10 @@ node docs/eval/drift.mjs \
 - G08 breaking 2：接口/ChartPro 变化；
 - G10 breaking 1：`schedule_select_tree` 移除；
 - 其余 warning 多为表格列/组件选型变化。
+
+已知不稳定用例：`P2-G08`、`P2-G10`。它们在 `p2-drift-policy.json` 的 `allowBreakingCases` 中，默认只记为 `knownBreaking`，不阻断；严格模式 `--drift-fail-on=breaking` 会忽略白名单。
+
+第二次对比（`run2` → `run3`）：stable 10/11、breaking 0；G08 driftScore 0.667，仍是高漂移但不阻断。
 
 ### live 全量门禁
 

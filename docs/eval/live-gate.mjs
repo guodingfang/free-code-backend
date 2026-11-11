@@ -36,6 +36,15 @@ const baselineDir = args.get('baseline-dir')
   ? path.resolve(args.get('baseline-dir'))
   : null;
 const driftFailOn = args.get('drift-fail-on') || 'none';
+const driftPolicyPath = args.get('drift-policy')
+  ? path.resolve(args.get('drift-policy'))
+  : path.join(here, 'p2-drift-policy.json');
+let driftPolicy = { threshold: 0.35, allowBreakingCases: [], maxWarningCases: 9 };
+try {
+  driftPolicy = { ...driftPolicy, ...JSON.parse(await readFile(driftPolicyPath, 'utf8')) };
+} catch {
+  // 没有策略文件时用默认值
+}
 
 const golden = JSON.parse(await readFile(path.join(here, 'p2-generation-golden-set.json'), 'utf8'));
 const allCases = (golden.samples || []).map((item) => item.id);
@@ -152,10 +161,12 @@ async function main() {
   }
 
   let driftBreaking = 0;
+  let knownBreaking = 0;
   if (baselineDir) {
     const driftDir = path.join(outDir, 'drift');
     await mkdir(driftDir, { recursive: true });
     const driftCases = [];
+    const allow = new Set(driftPolicy.allowBreakingCases || []);
     for (const id of cases) {
       const baseline = path.join(baselineDir, id + '.json');
       const current = path.join(outDir, 'schemas', id + '.json');
@@ -171,16 +182,24 @@ async function main() {
         '--baseline=' + baseline,
         '--current=' + current,
         '--out=' + report,
-        '--fail-on=' + driftFailOn
+        '--fail-on=' + driftFailOn,
+        '--threshold=' + driftPolicy.threshold
       ]);
       try {
         const data = JSON.parse(await readFile(report, 'utf8'));
         const breaking = (data.breaking || []).length;
-        driftBreaking += breaking;
+        const allowed = driftFailOn === 'none' && allow.has(id);
+        if (allowed) {
+          knownBreaking += breaking;
+        } else {
+          driftBreaking += breaking;
+        }
         driftCases.push({
           caseId: id,
           driftScore: data.driftScore,
           breaking,
+          effectiveBreaking: allowed ? 0 : breaking,
+          allowedBreaking: allowed,
           warnings: (data.warnings || []).length,
           stable: data.stable,
           passed: exit === 0
@@ -192,14 +211,16 @@ async function main() {
     const driftSummary = {
       generatedAt: new Date().toISOString(),
       baselineDir,
+      threshold: driftPolicy.threshold,
       total: driftCases.length,
       stable: driftCases.filter((item) => item.stable).length,
-      breaking: driftCases.reduce((sum, item) => sum + (item.breaking || 0), 0),
+      breaking: driftBreaking,
+      knownBreaking,
       warningCases: driftCases.filter((item) => (item.warnings || 0) > 0).length,
       cases: driftCases
     };
     await writeFile(path.join(outDir, 'drift-summary.json'), JSON.stringify(driftSummary, null, 2), 'utf8');
-    console.log(`\n[drift] stable=${driftSummary.stable}/${driftSummary.total} breaking=${driftSummary.breaking} warningCases=${driftSummary.warningCases}`);
+    console.log(`\n[drift] stable=${driftSummary.stable}/${driftSummary.total} breaking=${driftSummary.breaking} knownBreaking=${driftSummary.knownBreaking} warningCases=${driftSummary.warningCases}`);
   }
 
   if (gate) {

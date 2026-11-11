@@ -1,0 +1,21 @@
+{
+  "checkedAt": "2026-11-11T06:03:07.955Z",
+  "baseline": "D:\\work\\fx-project\\service\\free-code\\docs\\eval\\live\\2026-11-11-run2\\schemas\\P2-G05.json",
+  "current": "D:\\work\\fx-project\\service\\free-code\\docs\\eval\\live\\2026-11-11-run3\\schemas\\P2-G05.json",
+  "driftScore": 0.148,
+  "breaking": [],
+  "warnings": [
+    {
+      "kind": "VARIABLE_REMOVED",
+      "detail": "变量被移除：chartData",
+      "severity": "warning"
+    },
+    {
+      "kind": "VARIABLE_REMOVED",
+      "detail": "变量被移除：detailData",
+      "severity": "warning"
+    }
+  ],
+  "info": [],
+  "stable": true
+}

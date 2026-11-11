@@ -1,0 +1,2187 @@
+{
+  "pageId": "",
+  "pageName": "营收对比",
+  "config": {
+    "style": {
+      "backgroundColor": "var(--background-color-emphasis)",
+      "padding": "16px"
+    }
+  },
+  "events": [],
+  "apis": {
+    "api_be2u94": {
+      "id": "api_be2u94",
+      "name": "持仓分析-分析图表",
+      "sourceType": "api",
+      "autoLoad": true,
+      "url": "/api/newEnergyShaanxi/neMediumLongPositionOverview/analysis",
+      "method": "POST",
+      "requestArgs": {
+        "args": {},
+        "argModes": {},
+        "spreadArgs": [
+          {
+            "value": "{{ vars.searchParams }}",
+            "mode": "body"
+          }
+        ]
+      },
+      "result": {
+        "code": "status",
+        "codeValue": 200,
+        "data": "data",
+        "msg": "message"
+      }
+    },
+    "api_cd8asb": {
+      "id": "api_cd8asb",
+      "name": "持仓分析-表格数据",
+      "sourceType": "api",
+      "autoLoad": true,
+      "url": "/api/newEnergyShaanxi/neMediumLongPositionOverview/details",
+      "method": "POST",
+      "requestArgs": {
+        "args": {},
+        "argModes": {},
+        "spreadArgs": [
+          {
+            "value": "{{ vars.searchParams }}",
+            "mode": "body"
+          }
+        ]
+      },
+      "variableWrites": [
+        {
+          "variable": "searchParams"
+        }
+      ],
+      "result": {
+        "code": "status",
+        "codeValue": 200,
+        "data": "data",
+        "msg": "message"
+      }
+    }
+  },
+  "variables": [
+    {
+      "name": "searchParams",
+      "type": "object",
+      "defaultValue": {
+        "targetDate": [],
+        "unitNameList": [],
+        "page": 1,
+        "pageSize": 24
+      },
+      "description": "查询参数"
+    }
+  ],
+  "elements": [
+    {
+      "id": "PageContainer_revcmp01",
+      "type": "PageContainer",
+      "config": {
+        "props": {
+          "title": "营收对比",
+          "showHeader": true,
+          "autoContentHeight": true,
+          "showSlotHeader": true
+        },
+        "style": {
+          "height": "100%",
+          "backgroundColor": "var(--background-color-emphasis)",
+          "margin": "0px",
+          "padding": "0px"
+        }
+      },
+      "elements": [
+        {
+          "id": "Tabs_revcmp02",
+          "type": "Tabs",
+          "parentId": "PageContainer_revcmp01",
+          "config": {
+            "props": {},
+            "style": {}
+          },
+          "elements": [
+            {
+              "id": "Tab_revcmp03",
+              "type": "Tab",
+              "parentId": "Tabs_revcmp02",
+              "config": {
+                "props": {
+                  "title": "持仓分析"
+                },
+                "style": {}
+              },
+              "elements": [
+                {
+                  "id": "TabPanelPage_revcmp04",
+                  "type": "TabPanelPage",
+                  "parentId": "Tab_revcmp03",
+                  "config": {
+                    "props": {
+                      "title": "持仓分析"
+                    },
+                    "style": {
+                      "backgroundColor": "var(--background-color)"
+                    }
+                  },
+                  "elements": [
+                    {
+                      "id": "ChartPro_revcmp05",
+                      "type": "ChartPro",
+                      "parentId": "TabPanelPage_revcmp04",
+                      "config": {
+                        "props": {
+                          "dataField": "",
+                          "xField": "timeAxis",
+                          "grids": [
+                            {
+                              "title": "持仓量价分析",
+                              "unit": [
+                                "电量",
+                                "价格(元/MWh)"
+                              ],
+                              "series": [
+                                {
+                                  "name": "持仓电量",
+                                  "type": "bar",
+                                  "yAxis": "left",
+                                  "stack": "",
+                                  "field": "ce"
+                                },
+                                {
+                                  "name": "持仓加权均价",
+                                  "type": "line",
+                                  "data": [
+                                    0
+                                  ],
+                                  "yAxis": "right",
+                                  "stack": "",
+                                  "field": "cap"
+                                }
+                              ]
+                            }
+                          ]
+                        },
+                        "api": {
+                          "apiId": "api_be2u94",
+                          "sourceField": "",
+                          "dictType": ""
+                        },
+                        "style": {
+                          "height": "400px",
+                          "padding": "20px",
+                          "borderRadius": "4px",
+                          "backgroundColor": "var(--background-color)"
+                        }
+                      },
+                      "elements": []
+                    },
+                    {
+                      "id": "TablePro_revcmp06",
+                      "type": "TablePro",
+                      "parentId": "TabPanelPage_revcmp04",
+                      "config": {
+                        "props": {
+                          "dataField": "records",
+                          "rowKey": "id",
+                          "columns": [
+                            {
+                              "field": "timeAxis",
+                              "title": "日期",
+                              "width": 160,
+                              "align": "center",
+                              "visible": true,
+                              "sortable": false
+                            },
+                            {
+                              "field": "cc",
+                              "title": "持仓电费（元）",
+                              "align": "left",
+                              "sortable": false,
+                              "visible": true,
+                              "fixed": "",
+                              "type": "",
+                              "minWidth": 130
+                            },
+                            {
+                              "field": "ccsdn",
+                              "title": "日前电费差（元）",
+                              "align": "left",
+                              "sortable": false,
+                              "visible": true,
+                              "fixed": "",
+                              "type": "",
+                              "minWidth": 140
+                            },
+                            {
+                              "field": "ce",
+                              "title": "持仓电量（MWh）",
+                              "align": "left",
+                              "sortable": false,
+                              "visible": true,
+                              "fixed": "",
+                              "type": "",
+                              "minWidth": 140
+                            },
+                            {
+                              "field": "re",
+                              "title": "实际发电量（MWh）",
+                              "align": "left",
+                              "sortable": false,
+                              "visible": true,
+                              "fixed": "",
+                              "type": "",
+                              "minWidth": 160
+                            },
+                            {
+                              "field": "fe",
+                              "title": "原始发电量预测（MWh）",
+                              "align": "left",
+                              "sortable": false,
+                              "visible": true,
+                              "fixed": "",
+                              "type": "",
+                              "minWidth": 200
+                            },
+                            {
+                              "field": "cap",
+                              "title": "持仓加权均价（元/MWh）",
+                              "align": "left",
+                              "sortable": false,
+                              "visible": true,
+                              "fixed": "",
+                              "type": "",
+                              "minWidth": 200
+                            },
+                            {
+                              "field": "dnap",
+                              "title": "日前节点均价（元/MWh）",
+                              "align": "left",
+                              "sortable": false,
+                              "visible": true,
+                              "fixed": "",
+                              "type": "",
+                              "minWidth": 200
+                            }
+                          ],
+                          "border": true,
+                          "stripe": true,
+                          "showHeader": true,
+                          "size": "medium",
+                          "emptyText": "暂无数据"
+                        },
+                        "api": {
+                          "apiId": "api_cd8asb",
+                          "sourceField": "",
+                          "dictType": ""
+                        },
+                        "style": {
+                          "borderRadius": "8px"
+                        }
+                      },
+                      "elements": []
+                    }
+                  ]
+                }
+              ]
+            },
+            {
+              "id": "Tab_revcmp07",
+              "type": "Tab",
+              "parentId": "Tabs_revcmp02",
+              "config": {
+                "props": {
+                  "title": "持仓对比"
+                },
+                "style": {}
+              },
+              "elements": [
+                {
+                  "id": "TabPanelPage_revcmp08",
+                  "type": "TabPanelPage",
+                  "parentId": "Tab_revcmp07",
+                  "config": {
+                    "props": {
+                      "title": "持仓对比"
+                    },
+                    "style": {
+                      "backgroundColor": "var(--background-color)"
+                    }
+                  },
+                  "elements": [
+                    {
+                      "id": "ChartPro_revcmp09",
+                      "type": "ChartPro",
+                      "parentId": "TabPanelPage_revcmp08",
+                      "config": {
+                        "props": {
+                          "dataField": "",
+                          "xField": "timeAxis",
+                          "grids": [
+                            {
+                              "title": "持仓电费与价格对比",
+                              "unit": [
+                                "电费(元)",
+                                "价格(元/MWh)"
+                              ],
+                              "series": [
+                                {
+                                  "name": "持仓电费",
+                                  "type": "bar",
+                                  "yAxis": "left",
+                                  "stack": "",
+                                  "field": "cc",
+                                  "data": [
+                                    0
+                                  ]
+                                },
+                                {
+                                  "name": "持仓加权均价",
+                                  "type": "line",
+                                  "yAxis": "right",
+                                  "stack": "",
+                                  "field": "cap",
+                                  "data": [
+                                    0
+                                  ]
+                                }
+                              ]
+                            }
+                          ]
+                        },
+                        "api": {
+                          "apiId": "api_be2u94",
+                          "sourceField": "",
+                          "dictType": ""
+                        },
+                        "style": {
+                          "height": "400px",
+                          "padding": "20px",
+                          "borderRadius": "4px",
+                          "backgroundColor": "var(--background-color)"
+                        }
+                      },
+                      "elements": []
+                    },
+                    {
+                      "id": "TablePro_revcmp0a",
+                      "type": "TablePro",
+                      "parentId": "TabPanelPage_revcmp08",
+                      "config": {
+                        "props": {
+                          "dataField": "records",
+                          "rowKey": "id",
+                          "columns": [
+                            {
+                              "field": "timeAxis",
+                              "title": "日期",
+                              "width": 160,
+                              "align": "center",
+                              "visible": true,
+                              "sortable": false
+                            },
+                            {
+                              "field": "cc",
+                              "title": "持仓电费（元）",
+                              "align": "left",
+                              "sortable": false,
+                              "visible": true,
+                              "fixed": "",
+                              "type": "",
+                              "minWidth": 130
+                            },
+                            {
+                              "field": "ccsdn",
+                              "title": "日前电费差（元）",
+                              "align": "left",
+                              "sortable": false,
+                              "visible": true,
+                              "fixed": "",
+                              "type": "",
+                              "minWidth": 140
+                            },
+                            {
+                              "field": "cap",
+                              "title": "持仓加权均价（元/MWh）",
+                              "align": "left",
+                              "sortable": false,
+                              "visible": true,
+                              "fixed": "",
+                              "type": "",
+                              "minWidth": 200
+                            },
+                            {
+                              "field": "dnap",
+                              "title": "日前节点均价（元/MWh）",
+                              "align": "left",
+                              "sortable": false,
+                              "visible": true,
+                              "fixed": "",
+                              "type": "",
+                              "minWidth": 200
+                            },
+                            {
+                              "field": "csdnap",
+                              "title": "持仓-日前节点价格差（元）",
+                              "align": "left",
+                              "sortable": false,
+                              "visible": true,
+                              "fixed": "",
+                              "type": "",
+                              "minWidth": 200
+                            }
+                          ],
+                          "border": true,
+                          "stripe": true,
+                          "showHeader": true,
+                          "size": "medium",
+                          "emptyText": "暂无数据"
+                        },
+                        "api": {
+                          "apiId": "api_cd8asb",
+                          "sourceField": "",
+                          "dictType": ""
+                        },
+                        "style": {
+                          "borderRadius": "8px"
+                        }
+                      },
+                      "elements": []
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  "elementsMap": {
+    "PageContainer_revcmp01": {
+      "id": "PageContainer_revcmp01",
+      "type": "PageContainer",
+      "config": {
+        "props": {
+          "title": "营收对比",
+          "showHeader": true,
+          "autoContentHeight": true,
+          "showSlotHeader": true
+        },
+        "style": {
+          "height": "100%",
+          "backgroundColor": "var(--background-color-emphasis)",
+          "margin": "0px",
+          "padding": "0px"
+        }
+      },
+      "elements": [
+        {
+          "id": "Tabs_revcmp02",
+          "type": "Tabs",
+          "parentId": "PageContainer_revcmp01",
+          "config": {
+            "props": {},
+            "style": {}
+          },
+          "elements": [
+            {
+              "id": "Tab_revcmp03",
+              "type": "Tab",
+              "parentId": "Tabs_revcmp02",
+              "config": {
+                "props": {
+                  "title": "持仓分析"
+                },
+                "style": {}
+              },
+              "elements": [
+                {
+                  "id": "TabPanelPage_revcmp04",
+                  "type": "TabPanelPage",
+                  "parentId": "Tab_revcmp03",
+                  "config": {
+                    "props": {
+                      "title": "持仓分析"
+                    },
+                    "style": {
+                      "backgroundColor": "var(--background-color)"
+                    }
+                  },
+                  "elements": [
+                    {
+                      "id": "ChartPro_revcmp05",
+                      "type": "ChartPro",
+                      "parentId": "TabPanelPage_revcmp04",
+                      "config": {
+                        "props": {
+                          "dataField": "",
+                          "xField": "timeAxis",
+                          "grids": [
+                            {
+                              "title": "持仓量价分析",
+                              "unit": [
+                                "电量",
+                                "价格(元/MWh)"
+                              ],
+                              "series": [
+                                {
+                                  "name": "持仓电量",
+                                  "type": "bar",
+                                  "yAxis": "left",
+                                  "stack": "",
+                                  "field": "ce"
+                                },
+                                {
+                                  "name": "持仓加权均价",
+                                  "type": "line",
+                                  "data": [
+                                    0
+                                  ],
+                                  "yAxis": "right",
+                                  "stack": "",
+                                  "field": "cap"
+                                }
+                              ]
+                            }
+                          ]
+                        },
+                        "api": {
+                          "apiId": "api_be2u94",
+                          "sourceField": "",
+                          "dictType": ""
+                        },
+                        "style": {
+                          "height": "400px",
+                          "padding": "20px",
+                          "borderRadius": "4px",
+                          "backgroundColor": "var(--background-color)"
+                        }
+                      },
+                      "elements": []
+                    },
+                    {
+                      "id": "TablePro_revcmp06",
+                      "type": "TablePro",
+                      "parentId": "TabPanelPage_revcmp04",
+                      "config": {
+                        "props": {
+                          "dataField": "records",
+                          "rowKey": "id",
+                          "columns": [
+                            {
+                              "field": "timeAxis",
+                              "title": "日期",
+                              "width": 160,
+                              "align": "center",
+                              "visible": true,
+                              "sortable": false
+                            },
+                            {
+                              "field": "cc",
+                              "title": "持仓电费（元）",
+                              "align": "left",
+                              "sortable": false,
+                              "visible": true,
+                              "fixed": "",
+                              "type": "",
+                              "minWidth": 130
+                            },
+                            {
+                              "field": "ccsdn",
+                              "title": "日前电费差（元）",
+                              "align": "left",
+                              "sortable": false,
+                              "visible": true,
+                              "fixed": "",
+                              "type": "",
+                              "minWidth": 140
+                            },
+                            {
+                              "field": "ce",
+                              "title": "持仓电量（MWh）",
+                              "align": "left",
+                              "sortable": false,
+                              "visible": true,
+                              "fixed": "",
+                              "type": "",
+                              "minWidth": 140
+                            },
+                            {
+                              "field": "re",
+                              "title": "实际发电量（MWh）",
+                              "align": "left",
+                              "sortable": false,
+                              "visible": true,
+                              "fixed": "",
+                              "type": "",
+                              "minWidth": 160
+                            },
+                            {
+                              "field": "fe",
+                              "title": "原始发电量预测（MWh）",
+                              "align": "left",
+                              "sortable": false,
+                              "visible": true,
+                              "fixed": "",
+                              "type": "",
+                              "minWidth": 200
+                            },
+                            {
+                              "field": "cap",
+                              "title": "持仓加权均价（元/MWh）",
+                              "align": "left",
+                              "sortable": false,
+                              "visible": true,
+                              "fixed": "",
+                              "type": "",
+                              "minWidth": 200
+                            },
+                            {
+                              "field": "dnap",
+                              "title": "日前节点均价（元/MWh）",
+                              "align": "left",
+                              "sortable": false,
+                              "visible": true,
+                              "fixed": "",
+                              "type": "",
+                              "minWidth": 200
+                            }
+                          ],
+                          "border": true,
+                          "stripe": true,
+                          "showHeader": true,
+                          "size": "medium",
+                          "emptyText": "暂无数据"
+                        },
+                        "api": {
+                          "apiId": "api_cd8asb",
+                          "sourceField": "",
+                          "dictType": ""
+                        },
+                        "style": {
+                          "borderRadius": "8px"
+                        }
+                      },
+                      "elements": []
+                    }
+                  ]
+                }
+              ]
+            },
+            {
+              "id": "Tab_revcmp07",
+              "type": "Tab",
+              "parentId": "Tabs_revcmp02",
+              "config": {
+                "props": {
+                  "title": "持仓对比"
+                },
+                "style": {}
+              },
+              "elements": [
+                {
+                  "id": "TabPanelPage_revcmp08",
+                  "type": "TabPanelPage",
+                  "parentId": "Tab_revcmp07",
+                  "config": {
+                    "props": {
+                      "title": "持仓对比"
+                    },
+                    "style": {
+                      "backgroundColor": "var(--background-color)"
+                    }
+                  },
+                  "elements": [
+                    {
+                      "id": "ChartPro_revcmp09",
+                      "type": "ChartPro",
+                      "parentId": "TabPanelPage_revcmp08",
+                      "config": {
+                        "props": {
+                          "dataField": "",
+                          "xField": "timeAxis",
+                          "grids": [
+                            {
+                              "title": "持仓电费与价格对比",
+                              "unit": [
+                                "电费(元)",
+                                "价格(元/MWh)"
+                              ],
+                              "series": [
+                                {
+                                  "name": "持仓电费",
+                                  "type": "bar",
+                                  "yAxis": "left",
+                                  "stack": "",
+                                  "field": "cc",
+                                  "data": [
+                                    0
+                                  ]
+                                },
+                                {
+                                  "name": "持仓加权均价",
+                                  "type": "line",
+                                  "yAxis": "right",
+                                  "stack": "",
+                                  "field": "cap",
+                                  "data": [
+                                    0
+                                  ]
+                                }
+                              ]
+                            }
+                          ]
+                        },
+                        "api": {
+                          "apiId": "api_be2u94",
+                          "sourceField": "",
+                          "dictType": ""
+                        },
+                        "style": {
+                          "height": "400px",
+                          "padding": "20px",
+                          "borderRadius": "4px",
+                          "backgroundColor": "var(--background-color)"
+                        }
+                      },
+                      "elements": []
+                    },
+                    {
+                      "id": "TablePro_revcmp0a",
+                      "type": "TablePro",
+                      "parentId": "TabPanelPage_revcmp08",
+                      "config": {
+                        "props": {
+                          "dataField": "records",
+                          "rowKey": "id",
+                          "columns": [
+                            {
+                              "field": "timeAxis",
+                              "title": "日期",
+                              "width": 160,
+                              "align": "center",
+                              "visible": true,
+                              "sortable": false
+                            },
+                            {
+                              "field": "cc",
+                              "title": "持仓电费（元）",
+                              "align": "left",
+                              "sortable": false,
+                              "visible": true,
+                              "fixed": "",
+                              "type": "",
+                              "minWidth": 130
+                            },
+                            {
+                              "field": "ccsdn",
+                              "title": "日前电费差（元）",
+                              "align": "left",
+                              "sortable": false,
+                              "visible": true,
+                              "fixed": "",
+                              "type": "",
+                              "minWidth": 140
+                            },
+                            {
+                              "field": "cap",
+                              "title": "持仓加权均价（元/MWh）",
+                              "align": "left",
+                              "sortable": false,
+                              "visible": true,
+                              "fixed": "",
+                              "type": "",
+                              "minWidth": 200
+                            },
+                            {
+                              "field": "dnap",
+                              "title": "日前节点均价（元/MWh）",
+                              "align": "left",
+                              "sortable": false,
+                              "visible": true,
+                              "fixed": "",
+                              "type": "",
+                              "minWidth": 200
+                            },
+                            {
+                              "field": "csdnap",
+                              "title": "持仓-日前节点价格差（元）",
+                              "align": "left",
+                              "sortable": false,
+                              "visible": true,
+                              "fixed": "",
+                              "type": "",
+                              "minWidth": 200
+                            }
+                          ],
+                          "border": true,
+                          "stripe": true,
+                          "showHeader": true,
+                          "size": "medium",
+                          "emptyText": "暂无数据"
+                        },
+                        "api": {
+                          "apiId": "api_cd8asb",
+                          "sourceField": "",
+                          "dictType": ""
+                        },
+                        "style": {
+                          "borderRadius": "8px"
+                        }
+                      },
+                      "elements": []
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    "Tabs_revcmp02": {
+      "id": "Tabs_revcmp02",
+      "type": "Tabs",
+      "parentId": "PageContainer_revcmp01",
+      "config": {
+        "props": {},
+        "style": {}
+      },
+      "elements": [
+        {
+          "id": "Tab_revcmp03",
+          "type": "Tab",
+          "parentId": "Tabs_revcmp02",
+          "config": {
+            "props": {
+              "title": "持仓分析"
+            },
+            "style": {}
+          },
+          "elements": [
+            {
+              "id": "TabPanelPage_revcmp04",
+              "type": "TabPanelPage",
+              "parentId": "Tab_revcmp03",
+              "config": {
+                "props": {
+                  "title": "持仓分析"
+                },
+                "style": {
+                  "backgroundColor": "var(--background-color)"
+                }
+              },
+              "elements": [
+                {
+                  "id": "ChartPro_revcmp05",
+                  "type": "ChartPro",
+                  "parentId": "TabPanelPage_revcmp04",
+                  "config": {
+                    "props": {
+                      "dataField": "",
+                      "xField": "timeAxis",
+                      "grids": [
+                        {
+                          "title": "持仓量价分析",
+                          "unit": [
+                            "电量",
+                            "价格(元/MWh)"
+                          ],
+                          "series": [
+                            {
+                              "name": "持仓电量",
+                              "type": "bar",
+                              "yAxis": "left",
+                              "stack": "",
+                              "field": "ce"
+                            },
+                            {
+                              "name": "持仓加权均价",
+                              "type": "line",
+                              "data": [
+                                0
+                              ],
+                              "yAxis": "right",
+                              "stack": "",
+                              "field": "cap"
+                            }
+                          ]
+                        }
+                      ]
+                    },
+                    "api": {
+                      "apiId": "api_be2u94",
+                      "sourceField": "",
+                      "dictType": ""
+                    },
+                    "style": {
+                      "height": "400px",
+                      "padding": "20px",
+                      "borderRadius": "4px",
+                      "backgroundColor": "var(--background-color)"
+                    }
+                  },
+                  "elements": []
+                },
+                {
+                  "id": "TablePro_revcmp06",
+                  "type": "TablePro",
+                  "parentId": "TabPanelPage_revcmp04",
+                  "config": {
+                    "props": {
+                      "dataField": "records",
+                      "rowKey": "id",
+                      "columns": [
+                        {
+                          "field": "timeAxis",
+                          "title": "日期",
+                          "width": 160,
+                          "align": "center",
+                          "visible": true,
+                          "sortable": false
+                        },
+                        {
+                          "field": "cc",
+                          "title": "持仓电费（元）",
+                          "align": "left",
+                          "sortable": false,
+                          "visible": true,
+                          "fixed": "",
+                          "type": "",
+                          "minWidth": 130
+                        },
+                        {
+                          "field": "ccsdn",
+                          "title": "日前电费差（元）",
+                          "align": "left",
+                          "sortable": false,
+                          "visible": true,
+                          "fixed": "",
+                          "type": "",
+                          "minWidth": 140
+                        },
+                        {
+                          "field": "ce",
+                          "title": "持仓电量（MWh）",
+                          "align": "left",
+                          "sortable": false,
+                          "visible": true,
+                          "fixed": "",
+                          "type": "",
+                          "minWidth": 140
+                        },
+                        {
+                          "field": "re",
+                          "title": "实际发电量（MWh）",
+                          "align": "left",
+                          "sortable": false,
+                          "visible": true,
+                          "fixed": "",
+                          "type": "",
+                          "minWidth": 160
+                        },
+                        {
+                          "field": "fe",
+                          "title": "原始发电量预测（MWh）",
+                          "align": "left",
+                          "sortable": false,
+                          "visible": true,
+                          "fixed": "",
+                          "type": "",
+                          "minWidth": 200
+                        },
+                        {
+                          "field": "cap",
+                          "title": "持仓加权均价（元/MWh）",
+                          "align": "left",
+                          "sortable": false,
+                          "visible": true,
+                          "fixed": "",
+                          "type": "",
+                          "minWidth": 200
+                        },
+                        {
+                          "field": "dnap",
+                          "title": "日前节点均价（元/MWh）",
+                          "align": "left",
+                          "sortable": false,
+                          "visible": true,
+                          "fixed": "",
+                          "type": "",
+                          "minWidth": 200
+                        }
+                      ],
+                      "border": true,
+                      "stripe": true,
+                      "showHeader": true,
+                      "size": "medium",
+                      "emptyText": "暂无数据"
+                    },
+                    "api": {
+                      "apiId": "api_cd8asb",
+                      "sourceField": "",
+                      "dictType": ""
+                    },
+                    "style": {
+                      "borderRadius": "8px"
+                    }
+                  },
+                  "elements": []
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "id": "Tab_revcmp07",
+          "type": "Tab",
+          "parentId": "Tabs_revcmp02",
+          "config": {
+            "props": {
+              "title": "持仓对比"
+            },
+            "style": {}
+          },
+          "elements": [
+            {
+              "id": "TabPanelPage_revcmp08",
+              "type": "TabPanelPage",
+              "parentId": "Tab_revcmp07",
+              "config": {
+                "props": {
+                  "title": "持仓对比"
+                },
+                "style": {
+                  "backgroundColor": "var(--background-color)"
+                }
+              },
+              "elements": [
+                {
+                  "id": "ChartPro_revcmp09",
+                  "type": "ChartPro",
+                  "parentId": "TabPanelPage_revcmp08",
+                  "config": {
+                    "props": {
+                      "dataField": "",
+                      "xField": "timeAxis",
+                      "grids": [
+                        {
+                          "title": "持仓电费与价格对比",
+                          "unit": [
+                            "电费(元)",
+                            "价格(元/MWh)"
+                          ],
+                          "series": [
+                            {
+                              "name": "持仓电费",
+                              "type": "bar",
+                              "yAxis": "left",
+                              "stack": "",
+                              "field": "cc",
+                              "data": [
+                                0
+                              ]
+                            },
+                            {
+                              "name": "持仓加权均价",
+                              "type": "line",
+                              "yAxis": "right",
+                              "stack": "",
+                              "field": "cap",
+                              "data": [
+                                0
+                              ]
+                            }
+                          ]
+                        }
+                      ]
+                    },
+                    "api": {
+                      "apiId": "api_be2u94",
+                      "sourceField": "",
+                      "dictType": ""
+                    },
+                    "style": {
+                      "height": "400px",
+                      "padding": "20px",
+                      "borderRadius": "4px",
+                      "backgroundColor": "var(--background-color)"
+                    }
+                  },
+                  "elements": []
+                },
+                {
+                  "id": "TablePro_revcmp0a",
+                  "type": "TablePro",
+                  "parentId": "TabPanelPage_revcmp08",
+                  "config": {
+                    "props": {
+                      "dataField": "records",
+                      "rowKey": "id",
+                      "columns": [
+                        {
+                          "field": "timeAxis",
+                          "title": "日期",
+                          "width": 160,
+                          "align": "center",
+                          "visible": true,
+                          "sortable": false
+                        },
+                        {
+                          "field": "cc",
+                          "title": "持仓电费（元）",
+                          "align": "left",
+                          "sortable": false,
+                          "visible": true,
+                          "fixed": "",
+                          "type": "",
+                          "minWidth": 130
+                        },
+                        {
+                          "field": "ccsdn",
+                          "title": "日前电费差（元）",
+                          "align": "left",
+                          "sortable": false,
+                          "visible": true,
+                          "fixed": "",
+                          "type": "",
+                          "minWidth": 140
+                        },
+                        {
+                          "field": "cap",
+                          "title": "持仓加权均价（元/MWh）",
+                          "align": "left",
+                          "sortable": false,
+                          "visible": true,
+                          "fixed": "",
+                          "type": "",
+                          "minWidth": 200
+                        },
+                        {
+                          "field": "dnap",
+                          "title": "日前节点均价（元/MWh）",
+                          "align": "left",
+                          "sortable": false,
+                          "visible": true,
+                          "fixed": "",
+                          "type": "",
+                          "minWidth": 200
+                        },
+                        {
+                          "field": "csdnap",
+                          "title": "持仓-日前节点价格差（元）",
+                          "align": "left",
+                          "sortable": false,
+                          "visible": true,
+                          "fixed": "",
+                          "type": "",
+                          "minWidth": 200
+                        }
+                      ],
+                      "border": true,
+                      "stripe": true,
+                      "showHeader": true,
+                      "size": "medium",
+                      "emptyText": "暂无数据"
+                    },
+                    "api": {
+                      "apiId": "api_cd8asb",
+                      "sourceField": "",
+                      "dictType": ""
+                    },
+                    "style": {
+                      "borderRadius": "8px"
+                    }
+                  },
+                  "elements": []
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    "Tab_revcmp03": {
+      "id": "Tab_revcmp03",
+      "type": "Tab",
+      "parentId": "Tabs_revcmp02",
+      "config": {
+        "props": {
+          "title": "持仓分析"
+        },
+        "style": {}
+      },
+      "elements": [
+        {
+          "id": "TabPanelPage_revcmp04",
+          "type": "TabPanelPage",
+          "parentId": "Tab_revcmp03",
+          "config": {
+            "props": {
+              "title": "持仓分析"
+            },
+            "style": {
+              "backgroundColor": "var(--background-color)"
+            }
+          },
+          "elements": [
+            {
+              "id": "ChartPro_revcmp05",
+              "type": "ChartPro",
+              "parentId": "TabPanelPage_revcmp04",
+              "config": {
+                "props": {
+                  "dataField": "",
+                  "xField": "timeAxis",
+                  "grids": [
+                    {
+                      "title": "持仓量价分析",
+                      "unit": [
+                        "电量",
+                        "价格(元/MWh)"
+                      ],
+                      "series": [
+                        {
+                          "name": "持仓电量",
+                          "type": "bar",
+                          "yAxis": "left",
+                          "stack": "",
+                          "field": "ce"
+                        },
+                        {
+                          "name": "持仓加权均价",
+                          "type": "line",
+                          "data": [
+                            0
+                          ],
+                          "yAxis": "right",
+                          "stack": "",
+                          "field": "cap"
+                        }
+                      ]
+                    }
+                  ]
+                },
+                "api": {
+                  "apiId": "api_be2u94",
+                  "sourceField": "",
+                  "dictType": ""
+                },
+                "style": {
+                  "height": "400px",
+                  "padding": "20px",
+                  "borderRadius": "4px",
+                  "backgroundColor": "var(--background-color)"
+                }
+              },
+              "elements": []
+            },
+            {
+              "id": "TablePro_revcmp06",
+              "type": "TablePro",
+              "parentId": "TabPanelPage_revcmp04",
+              "config": {
+                "props": {
+                  "dataField": "records",
+                  "rowKey": "id",
+                  "columns": [
+                    {
+                      "field": "timeAxis",
+                      "title": "日期",
+                      "width": 160,
+                      "align": "center",
+                      "visible": true,
+                      "sortable": false
+                    },
+                    {
+                      "field": "cc",
+                      "title": "持仓电费（元）",
+                      "align": "left",
+                      "sortable": false,
+                      "visible": true,
+                      "fixed": "",
+                      "type": "",
+                      "minWidth": 130
+                    },
+                    {
+                      "field": "ccsdn",
+                      "title": "日前电费差（元）",
+                      "align": "left",
+                      "sortable": false,
+                      "visible": true,
+                      "fixed": "",
+                      "type": "",
+                      "minWidth": 140
+                    },
+                    {
+                      "field": "ce",
+                      "title": "持仓电量（MWh）",
+                      "align": "left",
+                      "sortable": false,
+                      "visible": true,
+                      "fixed": "",
+                      "type": "",
+                      "minWidth": 140
+                    },
+                    {
+                      "field": "re",
+                      "title": "实际发电量（MWh）",
+                      "align": "left",
+                      "sortable": false,
+                      "visible": true,
+                      "fixed": "",
+                      "type": "",
+                      "minWidth": 160
+                    },
+                    {
+                      "field": "fe",
+                      "title": "原始发电量预测（MWh）",
+                      "align": "left",
+                      "sortable": false,
+                      "visible": true,
+                      "fixed": "",
+                      "type": "",
+                      "minWidth": 200
+                    },
+                    {
+                      "field": "cap",
+                      "title": "持仓加权均价（元/MWh）",
+                      "align": "left",
+                      "sortable": false,
+                      "visible": true,
+                      "fixed": "",
+                      "type": "",
+                      "minWidth": 200
+                    },
+                    {
+                      "field": "dnap",
+                      "title": "日前节点均价（元/MWh）",
+                      "align": "left",
+                      "sortable": false,
+                      "visible": true,
+                      "fixed": "",
+                      "type": "",
+                      "minWidth": 200
+                    }
+                  ],
+                  "border": true,
+                  "stripe": true,
+                  "showHeader": true,
+                  "size": "medium",
+                  "emptyText": "暂无数据"
+                },
+                "api": {
+                  "apiId": "api_cd8asb",
+                  "sourceField": "",
+                  "dictType": ""
+                },
+                "style": {
+                  "borderRadius": "8px"
+                }
+              },
+              "elements": []
+            }
+          ]
+        }
+      ]
+    },
+    "TabPanelPage_revcmp04": {
+      "id": "TabPanelPage_revcmp04",
+      "type": "TabPanelPage",
+      "parentId": "Tab_revcmp03",
+      "config": {
+        "props": {
+          "title": "持仓分析"
+        },
+        "style": {
+          "backgroundColor": "var(--background-color)"
+        }
+      },
+      "elements": [
+        {
+          "id": "ChartPro_revcmp05",
+          "type": "ChartPro",
+          "parentId": "TabPanelPage_revcmp04",
+          "config": {
+            "props": {
+              "dataField": "",
+              "xField": "timeAxis",
+              "grids": [
+                {
+                  "title": "持仓量价分析",
+                  "unit": [
+                    "电量",
+                    "价格(元/MWh)"
+                  ],
+                  "series": [
+                    {
+                      "name": "持仓电量",
+                      "type": "bar",
+                      "yAxis": "left",
+                      "stack": "",
+                      "field": "ce"
+                    },
+                    {
+                      "name": "持仓加权均价",
+                      "type": "line",
+                      "data": [
+                        0
+                      ],
+                      "yAxis": "right",
+                      "stack": "",
+                      "field": "cap"
+                    }
+                  ]
+                }
+              ]
+            },
+            "api": {
+              "apiId": "api_be2u94",
+              "sourceField": "",
+              "dictType": ""
+            },
+            "style": {
+              "height": "400px",
+              "padding": "20px",
+              "borderRadius": "4px",
+              "backgroundColor": "var(--background-color)"
+            }
+          },
+          "elements": []
+        },
+        {
+          "id": "TablePro_revcmp06",
+          "type": "TablePro",
+          "parentId": "TabPanelPage_revcmp04",
+          "config": {
+            "props": {
+              "dataField": "records",
+              "rowKey": "id",
+              "columns": [
+                {
+                  "field": "timeAxis",
+                  "title": "日期",
+                  "width": 160,
+                  "align": "center",
+                  "visible": true,
+                  "sortable": false
+                },
+                {
+                  "field": "cc",
+                  "title": "持仓电费（元）",
+                  "align": "left",
+                  "sortable": false,
+                  "visible": true,
+                  "fixed": "",
+                  "type": "",
+                  "minWidth": 130
+                },
+                {
+                  "field": "ccsdn",
+                  "title": "日前电费差（元）",
+                  "align": "left",
+                  "sortable": false,
+                  "visible": true,
+                  "fixed": "",
+                  "type": "",
+                  "minWidth": 140
+                },
+                {
+                  "field": "ce",
+                  "title": "持仓电量（MWh）",
+                  "align": "left",
+                  "sortable": false,
+                  "visible": true,
+                  "fixed": "",
+                  "type": "",
+                  "minWidth": 140
+                },
+                {
+                  "field": "re",
+                  "title": "实际发电量（MWh）",
+                  "align": "left",
+                  "sortable": false,
+                  "visible": true,
+                  "fixed": "",
+                  "type": "",
+                  "minWidth": 160
+                },
+                {
+                  "field": "fe",
+                  "title": "原始发电量预测（MWh）",
+                  "align": "left",
+                  "sortable": false,
+                  "visible": true,
+                  "fixed": "",
+                  "type": "",
+                  "minWidth": 200
+                },
+                {
+                  "field": "cap",
+                  "title": "持仓加权均价（元/MWh）",
+                  "align": "left",
+                  "sortable": false,
+                  "visible": true,
+                  "fixed": "",
+                  "type": "",
+                  "minWidth": 200
+                },
+                {
+                  "field": "dnap",
+                  "title": "日前节点均价（元/MWh）",
+                  "align": "left",
+                  "sortable": false,
+                  "visible": true,
+                  "fixed": "",
+                  "type": "",
+                  "minWidth": 200
+                }
+              ],
+              "border": true,
+              "stripe": true,
+              "showHeader": true,
+              "size": "medium",
+              "emptyText": "暂无数据"
+            },
+            "api": {
+              "apiId": "api_cd8asb",
+              "sourceField": "",
+              "dictType": ""
+            },
+            "style": {
+              "borderRadius": "8px"
+            }
+          },
+          "elements": []
+        }
+      ]
+    },
+    "ChartPro_revcmp05": {
+      "id": "ChartPro_revcmp05",
+      "type": "ChartPro",
+      "parentId": "TabPanelPage_revcmp04",
+      "config": {
+        "props": {
+          "dataField": "",
+          "xField": "timeAxis",
+          "grids": [
+            {
+              "title": "持仓量价分析",
+              "unit": [
+                "电量",
+                "价格(元/MWh)"
+              ],
+              "series": [
+                {
+                  "name": "持仓电量",
+                  "type": "bar",
+                  "yAxis": "left",
+                  "stack": "",
+                  "field": "ce"
+                },
+                {
+                  "name": "持仓加权均价",
+                  "type": "line",
+                  "data": [
+                    0
+                  ],
+                  "yAxis": "right",
+                  "stack": "",
+                  "field": "cap"
+                }
+              ]
+            }
+          ]
+        },
+        "api": {
+          "apiId": "api_be2u94",
+          "sourceField": "",
+          "dictType": ""
+        },
+        "style": {
+          "height": "400px",
+          "padding": "20px",
+          "borderRadius": "4px",
+          "backgroundColor": "var(--background-color)"
+        }
+      },
+      "elements": []
+    },
+    "TablePro_revcmp06": {
+      "id": "TablePro_revcmp06",
+      "type": "TablePro",
+      "parentId": "TabPanelPage_revcmp04",
+      "config": {
+        "props": {
+          "dataField": "records",
+          "rowKey": "id",
+          "columns": [
+            {
+              "field": "timeAxis",
+              "title": "日期",
+              "width": 160,
+              "align": "center",
+              "visible": true,
+              "sortable": false
+            },
+            {
+              "field": "cc",
+              "title": "持仓电费（元）",
+              "align": "left",
+              "sortable": false,
+              "visible": true,
+              "fixed": "",
+              "type": "",
+              "minWidth": 130
+            },
+            {
+              "field": "ccsdn",
+              "title": "日前电费差（元）",
+              "align": "left",
+              "sortable": false,
+              "visible": true,
+              "fixed": "",
+              "type": "",
+              "minWidth": 140
+            },
+            {
+              "field": "ce",
+              "title": "持仓电量（MWh）",
+              "align": "left",
+              "sortable": false,
+              "visible": true,
+              "fixed": "",
+              "type": "",
+              "minWidth": 140
+            },
+            {
+              "field": "re",
+              "title": "实际发电量（MWh）",
+              "align": "left",
+              "sortable": false,
+              "visible": true,
+              "fixed": "",
+              "type": "",
+              "minWidth": 160
+            },
+            {
+              "field": "fe",
+              "title": "原始发电量预测（MWh）",
+              "align": "left",
+              "sortable": false,
+              "visible": true,
+              "fixed": "",
+              "type": "",
+              "minWidth": 200
+            },
+            {
+              "field": "cap",
+              "title": "持仓加权均价（元/MWh）",
+              "align": "left",
+              "sortable": false,
+              "visible": true,
+              "fixed": "",
+              "type": "",
+              "minWidth": 200
+            },
+            {
+              "field": "dnap",
+              "title": "日前节点均价（元/MWh）",
+              "align": "left",
+              "sortable": false,
+              "visible": true,
+              "fixed": "",
+              "type": "",
+              "minWidth": 200
+            }
+          ],
+          "border": true,
+          "stripe": true,
+          "showHeader": true,
+          "size": "medium",
+          "emptyText": "暂无数据"
+        },
+        "api": {
+          "apiId": "api_cd8asb",
+          "sourceField": "",
+          "dictType": ""
+        },
+        "style": {
+          "borderRadius": "8px"
+        }
+      },
+      "elements": []
+    },
+    "Tab_revcmp07": {
+      "id": "Tab_revcmp07",
+      "type": "Tab",
+      "parentId": "Tabs_revcmp02",
+      "config": {
+        "props": {
+          "title": "持仓对比"
+        },
+        "style": {}
+      },
+      "elements": [
+        {
+          "id": "TabPanelPage_revcmp08",
+          "type": "TabPanelPage",
+          "parentId": "Tab_revcmp07",
+          "config": {
+            "props": {
+              "title": "持仓对比"
+            },
+            "style": {
+              "backgroundColor": "var(--background-color)"
+            }
+          },
+          "elements": [
+            {
+              "id": "ChartPro_revcmp09",
+              "type": "ChartPro",
+              "parentId": "TabPanelPage_revcmp08",
+              "config": {
+                "props": {
+                  "dataField": "",
+                  "xField": "timeAxis",
+                  "grids": [
+                    {
+                      "title": "持仓电费与价格对比",
+                      "unit": [
+                        "电费(元)",
+                        "价格(元/MWh)"
+                      ],
+                      "series": [
+                        {
+                          "name": "持仓电费",
+                          "type": "bar",
+                          "yAxis": "left",
+                          "stack": "",
+                          "field": "cc",
+                          "data": [
+                            0
+                          ]
+                        },
+                        {
+                          "name": "持仓加权均价",
+                          "type": "line",
+                          "yAxis": "right",
+                          "stack": "",
+                          "field": "cap",
+                          "data": [
+                            0
+                          ]
+                        }
+                      ]
+                    }
+                  ]
+                },
+                "api": {
+                  "apiId": "api_be2u94",
+                  "sourceField": "",
+                  "dictType": ""
+                },
+                "style": {
+                  "height": "400px",
+                  "padding": "20px",
+                  "borderRadius": "4px",
+                  "backgroundColor": "var(--background-color)"
+                }
+              },
+              "elements": []
+            },
+            {
+              "id": "TablePro_revcmp0a",
+              "type": "TablePro",
+              "parentId": "TabPanelPage_revcmp08",
+              "config": {
+                "props": {
+                  "dataField": "records",
+                  "rowKey": "id",
+                  "columns": [
+                    {
+                      "field": "timeAxis",
+                      "title": "日期",
+                      "width": 160,
+                      "align": "center",
+                      "visible": true,
+                      "sortable": false
+                    },
+                    {
+                      "field": "cc",
+                      "title": "持仓电费（元）",
+                      "align": "left",
+                      "sortable": false,
+                      "visible": true,
+                      "fixed": "",
+                      "type": "",
+                      "minWidth": 130
+                    },
+                    {
+                      "field": "ccsdn",
+                      "title": "日前电费差（元）",
+                      "align": "left",
+                      "sortable": false,
+                      "visible": true,
+                      "fixed": "",
+                      "type": "",
+                      "minWidth": 140
+                    },
+                    {
+                      "field": "cap",
+                      "title": "持仓加权均价（元/MWh）",
+                      "align": "left",
+                      "sortable": false,
+                      "visible": true,
+                      "fixed": "",
+                      "type": "",
+                      "minWidth": 200
+                    },
+                    {
+                      "field": "dnap",
+                      "title": "日前节点均价（元/MWh）",
+                      "align": "left",
+                      "sortable": false,
+                      "visible": true,
+                      "fixed": "",
+                      "type": "",
+                      "minWidth": 200
+                    },
+                    {
+                      "field": "csdnap",
+                      "title": "持仓-日前节点价格差（元）",
+                      "align": "left",
+                      "sortable": false,
+                      "visible": true,
+                      "fixed": "",
+                      "type": "",
+                      "minWidth": 200
+                    }
+                  ],
+                  "border": true,
+                  "stripe": true,
+                  "showHeader": true,
+                  "size": "medium",
+                  "emptyText": "暂无数据"
+                },
+                "api": {
+                  "apiId": "api_cd8asb",
+                  "sourceField": "",
+                  "dictType": ""
+                },
+                "style": {
+                  "borderRadius": "8px"
+                }
+              },
+              "elements": []
+            }
+          ]
+        }
+      ]
+    },
+    "TabPanelPage_revcmp08": {
+      "id": "TabPanelPage_revcmp08",
+      "type": "TabPanelPage",
+      "parentId": "Tab_revcmp07",
+      "config": {
+        "props": {
+          "title": "持仓对比"
+        },
+        "style": {
+          "backgroundColor": "var(--background-color)"
+        }
+      },
+      "elements": [
+        {
+          "id": "ChartPro_revcmp09",
+          "type": "ChartPro",
+          "parentId": "TabPanelPage_revcmp08",
+          "config": {
+            "props": {
+              "dataField": "",
+              "xField": "timeAxis",
+              "grids": [
+                {
+                  "title": "持仓电费与价格对比",
+                  "unit": [
+                    "电费(元)",
+                    "价格(元/MWh)"
+                  ],
+                  "series": [
+                    {
+                      "name": "持仓电费",
+                      "type": "bar",
+                      "yAxis": "left",
+                      "stack": "",
+                      "field": "cc",
+                      "data": [
+                        0
+                      ]
+                    },
+                    {
+                      "name": "持仓加权均价",
+                      "type": "line",
+                      "yAxis": "right",
+                      "stack": "",
+                      "field": "cap",
+                      "data": [
+                        0
+                      ]
+                    }
+                  ]
+                }
+              ]
+            },
+            "api": {
+              "apiId": "api_be2u94",
+              "sourceField": "",
+              "dictType": ""
+            },
+            "style": {
+              "height": "400px",
+              "padding": "20px",
+              "borderRadius": "4px",
+              "backgroundColor": "var(--background-color)"
+            }
+          },
+          "elements": []
+        },
+        {
+          "id": "TablePro_revcmp0a",
+          "type": "TablePro",
+          "parentId": "TabPanelPage_revcmp08",
+          "config": {
+            "props": {
+              "dataField": "records",
+              "rowKey": "id",
+              "columns": [
+                {
+                  "field": "timeAxis",
+                  "title": "日期",
+                  "width": 160,
+                  "align": "center",
+                  "visible": true,
+                  "sortable": false
+                },
+                {
+                  "field": "cc",
+                  "title": "持仓电费（元）",
+                  "align": "left",
+                  "sortable": false,
+                  "visible": true,
+                  "fixed": "",
+                  "type": "",
+                  "minWidth": 130
+                },
+                {
+                  "field": "ccsdn",
+                  "title": "日前电费差（元）",
+                  "align": "left",
+                  "sortable": false,
+                  "visible": true,
+                  "fixed": "",
+                  "type": "",
+                  "minWidth": 140
+                },
+                {
+                  "field": "cap",
+                  "title": "持仓加权均价（元/MWh）",
+                  "align": "left",
+                  "sortable": false,
+                  "visible": true,
+                  "fixed": "",
+                  "type": "",
+                  "minWidth": 200
+                },
+                {
+                  "field": "dnap",
+                  "title": "日前节点均价（元/MWh）",
+                  "align": "left",
+                  "sortable": false,
+                  "visible": true,
+                  "fixed": "",
+                  "type": "",
+                  "minWidth": 200
+                },
+                {
+                  "field": "csdnap",
+                  "title": "持仓-日前节点价格差（元）",
+                  "align": "left",
+                  "sortable": false,
+                  "visible": true,
+                  "fixed": "",
+                  "type": "",
+                  "minWidth": 200
+                }
+              ],
+              "border": true,
+              "stripe": true,
+              "showHeader": true,
+              "size": "medium",
+              "emptyText": "暂无数据"
+            },
+            "api": {
+              "apiId": "api_cd8asb",
+              "sourceField": "",
+              "dictType": ""
+            },
+            "style": {
+              "borderRadius": "8px"
+            }
+          },
+          "elements": []
+        }
+      ]
+    },
+    "ChartPro_revcmp09": {
+      "id": "ChartPro_revcmp09",
+      "type": "ChartPro",
+      "parentId": "TabPanelPage_revcmp08",
+      "config": {
+        "props": {
+          "dataField": "",
+          "xField": "timeAxis",
+          "grids": [
+            {
+              "title": "持仓电费与价格对比",
+              "unit": [
+                "电费(元)",
+                "价格(元/MWh)"
+              ],
+              "series": [
+                {
+                  "name": "持仓电费",
+                  "type": "bar",
+                  "yAxis": "left",
+                  "stack": "",
+                  "field": "cc",
+                  "data": [
+                    0
+                  ]
+                },
+                {
+                  "name": "持仓加权均价",
+                  "type": "line",
+                  "yAxis": "right",
+                  "stack": "",
+                  "field": "cap",
+                  "data": [
+                    0
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        "api": {
+          "apiId": "api_be2u94",
+          "sourceField": "",
+          "dictType": ""
+        },
+        "style": {
+          "height": "400px",
+          "padding": "20px",
+          "borderRadius": "4px",
+          "backgroundColor": "var(--background-color)"
+        }
+      },
+      "elements": []
+    },
+    "TablePro_revcmp0a": {
+      "id": "TablePro_revcmp0a",
+      "type": "TablePro",
+      "parentId": "TabPanelPage_revcmp08",
+      "config": {
+        "props": {
+          "dataField": "records",
+          "rowKey": "id",
+          "columns": [
+            {
+              "field": "timeAxis",
+              "title": "日期",
+              "width": 160,
+              "align": "center",
+              "visible": true,
+              "sortable": false
+            },
+            {
+              "field": "cc",
+              "title": "持仓电费（元）",
+              "align": "left",
+              "sortable": false,
+              "visible": true,
+              "fixed": "",
+              "type": "",
+              "minWidth": 130
+            },
+            {
+              "field": "ccsdn",
+              "title": "日前电费差（元）",
+              "align": "left",
+              "sortable": false,
+              "visible": true,
+              "fixed": "",
+              "type": "",
+              "minWidth": 140
+            },
+            {
+              "field": "cap",
+              "title": "持仓加权均价（元/MWh）",
+              "align": "left",
+              "sortable": false,
+              "visible": true,
+              "fixed": "",
+              "type": "",
+              "minWidth": 200
+            },
+            {
+              "field": "dnap",
+              "title": "日前节点均价（元/MWh）",
+              "align": "left",
+              "sortable": false,
+              "visible": true,
+              "fixed": "",
+              "type": "",
+              "minWidth": 200
+            },
+            {
+              "field": "csdnap",
+              "title": "持仓-日前节点价格差（元）",
+              "align": "left",
+              "sortable": false,
+              "visible": true,
+              "fixed": "",
+              "type": "",
+              "minWidth": 200
+            }
+          ],
+          "border": true,
+          "stripe": true,
+          "showHeader": true,
+          "size": "medium",
+          "emptyText": "暂无数据"
+        },
+        "api": {
+          "apiId": "api_cd8asb",
+          "sourceField": "",
+          "dictType": ""
+        },
+        "style": {
+          "borderRadius": "8px"
+        }
+      },
+      "elements": []
+    }
+  },
+  "explanation": "生成营收对比页：PageContainer内一个 Tabs，包含“持仓分析”“持仓对比”两个标签页，每页各放一个 ChartPro图表和一个 TablePro明细表，数据复用同模块已发布的持仓分析图表接口与明细接口，查询参数走 searchParams变量。",
+  "warnings": [
+    "未添加筛选条件与指标卡，按需求仅保留两个标签页的图表与明细表；查询参数使用默认的 searchParams变量，若需筛选需后续补充查询组件。",
+    "“持仓对比”标签页的图表复用持仓分析接口字段（cc、cap），仅按持仓电费与持仓加权均价做对比展示，若平台有专门的对比接口需替换 apiId。"
+  ],
+  "dicts": [],
+  "version": 1
+}

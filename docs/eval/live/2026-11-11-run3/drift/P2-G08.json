@@ -1,0 +1,70 @@
+{
+  "checkedAt": "2026-11-11T06:03:08.137Z",
+  "baseline": "D:\\work\\fx-project\\service\\free-code\\docs\\eval\\live\\2026-11-11-run2\\schemas\\P2-G08.json",
+  "current": "D:\\work\\fx-project\\service\\free-code\\docs\\eval\\live\\2026-11-11-run3\\schemas\\P2-G08.json",
+  "driftScore": 0.667,
+  "breaking": [],
+  "warnings": [
+    {
+      "kind": "API_ADDED",
+      "detail": "新增接口/数据源：trading_unit_list",
+      "severity": "warning"
+    },
+    {
+      "kind": "API_ADDED",
+      "detail": "新增接口/数据源：/api/newEnergyShaanxi/neMediumLongPositionOverview/sum",
+      "severity": "warning"
+    },
+    {
+      "kind": "API_ADDED",
+      "detail": "新增接口/数据源：/api/newEnergyShaanxi/neMediumLongPositionOverview/details",
+      "severity": "warning"
+    },
+    {
+      "kind": "TYPE_REMOVED",
+      "detail": "组件类型被移除：BarChart",
+      "severity": "warning"
+    },
+    {
+      "kind": "TYPE_ADDED",
+      "detail": "新增组件类型：Select",
+      "severity": "warning"
+    },
+    {
+      "kind": "TYPE_ADDED",
+      "detail": "新增组件类型：DataCard",
+      "severity": "warning"
+    },
+    {
+      "kind": "TYPE_ADDED",
+      "detail": "新增组件类型：TablePro",
+      "severity": "warning"
+    },
+    {
+      "kind": "CHILD_PAIR_REMOVED",
+      "detail": "父子结构被移除：Grid>CardPro",
+      "severity": "warning"
+    },
+    {
+      "kind": "CHILD_PAIR_REMOVED",
+      "detail": "父子结构被移除：CardPro>BarChart",
+      "severity": "warning"
+    },
+    {
+      "kind": "SERIES_REMOVED",
+      "detail": "图表系列被移除：BarChart.bar",
+      "severity": "warning"
+    }
+  ],
+  "info": [
+    {
+      "kind": "ELEMENT_COUNT_CHANGED",
+      "detail": "元素数量 8 → 9"
+    },
+    {
+      "kind": "STYLE_KEYS_CHANGED",
+      "detail": "样式 key 数量 21 → 26"
+    }
+  ],
+  "stable": false
+}

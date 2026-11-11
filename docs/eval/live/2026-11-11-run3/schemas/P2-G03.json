@@ -1,0 +1,744 @@
+{
+  "pageId": "",
+  "pageName": "持仓量价趋势",
+  "moduleId": "2112373170365976578",
+  "config": {
+    "style": {
+      "backgroundColor": "var(--background-color-emphasis)",
+      "padding": "16px"
+    }
+  },
+  "events": [
+    {
+      "nickName": "查询",
+      "eventName": "onSearch",
+      "actions": [
+        {
+          "type": "callApi",
+          "params": {
+            "apiId": "api_trend",
+            "args": {
+              "searchParams": "{{ vars.searchParams }}"
+            }
+          }
+        }
+      ]
+    }
+  ],
+  "apis": {
+    "api_unit_list": {
+      "id": "api_unit_list",
+      "name": "交易单元列表",
+      "sourceType": "api",
+      "autoLoad": true,
+      "dataSourceCode": "trading_unit_list",
+      "result": {
+        "code": "status",
+        "codeValue": 200,
+        "data": "data",
+        "msg": "message"
+      }
+    },
+    "api_trend": {
+      "id": "api_trend",
+      "name": "持仓量价趋势",
+      "sourceType": "api",
+      "autoLoad": true,
+      "url": "/api/newEnergyShaanxi/neMediumLongPositionOverview/analysis",
+      "method": "POST",
+      "requestArgs": {
+        "args": {},
+        "argModes": {},
+        "spreadArgs": [
+          {
+            "value": "{{ vars.searchParams }}",
+            "mode": "body"
+          }
+        ]
+      },
+      "variableWrites": [
+        {
+          "variable": "trendData"
+        }
+      ],
+      "result": {
+        "code": "status",
+        "codeValue": 200,
+        "data": "data",
+        "msg": "message"
+      }
+    }
+  },
+  "variables": [
+    {
+      "name": "searchParams",
+      "type": "object",
+      "description": "查询条件",
+      "defaultValue": {
+        "targetDate": [],
+        "unitNameList": [],
+        "page": 1,
+        "pageSize": 24
+      }
+    },
+    {
+      "name": "trendData",
+      "type": "array",
+      "description": "趋势分析数据",
+      "defaultValue": []
+    }
+  ],
+  "elements": [
+    {
+      "id": "PageContainer_main01",
+      "type": "PageContainer",
+      "config": {
+        "props": {
+          "title": "持仓量价趋势",
+          "showHeader": true,
+          "autoContentHeight": true,
+          "showSlotHeader": true
+        },
+        "style": {
+          "height": "100%",
+          "backgroundColor": "var(--background-color-emphasis)",
+          "margin": "0px",
+          "padding": "0px"
+        }
+      },
+      "elements": [
+        {
+          "id": "SearchForm_main01",
+          "type": "SearchForm",
+          "parentId": "PageContainer_main01",
+          "config": {
+            "props": {
+              "inline": true,
+              "labelWidth": 90,
+              "searchText": "查询",
+              "resetText": "重置",
+              "labelPosition": "right"
+            },
+            "style": {
+              "padding": "20px",
+              "backgroundColor": "var(--background-color)",
+              "borderRadius": "4px",
+              "margin": "0px 0px 16px 0px"
+            }
+          },
+          "elements": [
+            {
+              "id": "Select_unit01",
+              "type": "Select",
+              "parentId": "SearchForm_main01",
+              "config": {
+                "props": {
+                  "formItem": {
+                    "label": "交易单元",
+                    "name": "searchParams.unitNameList"
+                  },
+                  "formWrap": {
+                    "multiple": true,
+                    "clearable": true,
+                    "filterable": true,
+                    "placeholder": "请选择交易单元"
+                  }
+                },
+                "api": {
+                  "apiId": "api_unit_list",
+                  "sourceField": "",
+                  "dictType": "",
+                  "transforms": [
+                    {
+                      "type": "mapTo",
+                      "mapping": {
+                        "value": "unitName",
+                        "label": "unitName"
+                      }
+                    }
+                  ]
+                },
+                "style": {
+                  "width": "250px"
+                }
+              },
+              "elements": []
+            },
+            {
+              "id": "DatePickerRange_date01",
+              "type": "DatePickerRange",
+              "parentId": "SearchForm_main01",
+              "config": {
+                "props": {
+                  "formItem": {
+                    "label": "标的日期",
+                    "name": "searchParams.targetDate"
+                  },
+                  "formWrap": {
+                    "clearable": true,
+                    "valueFormat": "YYYY-MM-DD",
+                    "startPlaceholder": "开始日期",
+                    "endPlaceholder": "结束日期"
+                  }
+                },
+                "api": {
+                  "apiId": null,
+                  "sourceField": "",
+                  "dictType": ""
+                },
+                "style": {
+                  "width": "250px"
+                }
+              },
+              "elements": []
+            }
+          ]
+        },
+        {
+          "id": "CardPro_trend01",
+          "type": "CardPro",
+          "parentId": "PageContainer_main01",
+          "config": {
+            "props": {
+              "title": "持仓量价趋势",
+              "showHeader": true,
+              "showHeaderSplitLine": true,
+              "allowCollapse": true,
+              "maxContentHeight": "1000px",
+              "showSlotHeader": false,
+              "showSlotFooter": false
+            },
+            "style": {
+              "padding": "10px 20px 20px 20px",
+              "borderRadius": "10px",
+              "borderWidth": "1px",
+              "borderStyle": "solid",
+              "borderColor": "var(--el-border-color-light)",
+              "backgroundColor": "var(--background-color)",
+              "margin": "0px 0px 16px 0px"
+            }
+          },
+          "elements": [
+            {
+              "id": "ChartPro_trend01",
+              "type": "ChartPro",
+              "parentId": "CardPro_trend01",
+              "config": {
+                "props": {
+                  "dataField": "",
+                  "xField": "timeAxis",
+                  "showTooltip": true,
+                  "legendPosition": "top",
+                  "grids": [
+                    {
+                      "title": "持仓量价趋势",
+                      "unit": [
+                        "持仓电量(MWh)",
+                        "持仓加权均价(元/MWh)"
+                      ],
+                      "series": [
+                        {
+                          "name": "持仓电量",
+                          "type": "bar",
+                          "yAxis": "left",
+                          "stack": "",
+                          "field": "ce"
+                        },
+                        {
+                          "name": "持仓加权均价",
+                          "type": "line",
+                          "yAxis": "right",
+                          "stack": "",
+                          "field": "cap"
+                        }
+                      ]
+                    }
+                  ]
+                },
+                "api": {
+                  "apiId": "api_trend",
+                  "sourceField": "",
+                  "dictType": ""
+                },
+                "style": {
+                  "height": "400px",
+                  "padding": "20px",
+                  "borderRadius": "4px",
+                  "backgroundColor": "var(--background-color)"
+                }
+              },
+              "elements": []
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  "elementsMap": {
+    "PageContainer_main01": {
+      "id": "PageContainer_main01",
+      "type": "PageContainer",
+      "config": {
+        "props": {
+          "title": "持仓量价趋势",
+          "showHeader": true,
+          "autoContentHeight": true,
+          "showSlotHeader": true
+        },
+        "style": {
+          "height": "100%",
+          "backgroundColor": "var(--background-color-emphasis)",
+          "margin": "0px",
+          "padding": "0px"
+        }
+      },
+      "elements": [
+        {
+          "id": "SearchForm_main01",
+          "type": "SearchForm",
+          "parentId": "PageContainer_main01",
+          "config": {
+            "props": {
+              "inline": true,
+              "labelWidth": 90,
+              "searchText": "查询",
+              "resetText": "重置",
+              "labelPosition": "right"
+            },
+            "style": {
+              "padding": "20px",
+              "backgroundColor": "var(--background-color)",
+              "borderRadius": "4px",
+              "margin": "0px 0px 16px 0px"
+            }
+          },
+          "elements": [
+            {
+              "id": "Select_unit01",
+              "type": "Select",
+              "parentId": "SearchForm_main01",
+              "config": {
+                "props": {
+                  "formItem": {
+                    "label": "交易单元",
+                    "name": "searchParams.unitNameList"
+                  },
+                  "formWrap": {
+                    "multiple": true,
+                    "clearable": true,
+                    "filterable": true,
+                    "placeholder": "请选择交易单元"
+                  }
+                },
+                "api": {
+                  "apiId": "api_unit_list",
+                  "sourceField": "",
+                  "dictType": "",
+                  "transforms": [
+                    {
+                      "type": "mapTo",
+                      "mapping": {
+                        "value": "unitName",
+                        "label": "unitName"
+                      }
+                    }
+                  ]
+                },
+                "style": {
+                  "width": "250px"
+                }
+              },
+              "elements": []
+            },
+            {
+              "id": "DatePickerRange_date01",
+              "type": "DatePickerRange",
+              "parentId": "SearchForm_main01",
+              "config": {
+                "props": {
+                  "formItem": {
+                    "label": "标的日期",
+                    "name": "searchParams.targetDate"
+                  },
+                  "formWrap": {
+                    "clearable": true,
+                    "valueFormat": "YYYY-MM-DD",
+                    "startPlaceholder": "开始日期",
+                    "endPlaceholder": "结束日期"
+                  }
+                },
+                "api": {
+                  "apiId": null,
+                  "sourceField": "",
+                  "dictType": ""
+                },
+                "style": {
+                  "width": "250px"
+                }
+              },
+              "elements": []
+            }
+          ]
+        },
+        {
+          "id": "CardPro_trend01",
+          "type": "CardPro",
+          "parentId": "PageContainer_main01",
+          "config": {
+            "props": {
+              "title": "持仓量价趋势",
+              "showHeader": true,
+              "showHeaderSplitLine": true,
+              "allowCollapse": true,
+              "maxContentHeight": "1000px",
+              "showSlotHeader": false,
+              "showSlotFooter": false
+            },
+            "style": {
+              "padding": "10px 20px 20px 20px",
+              "borderRadius": "10px",
+              "borderWidth": "1px",
+              "borderStyle": "solid",
+              "borderColor": "var(--el-border-color-light)",
+              "backgroundColor": "var(--background-color)",
+              "margin": "0px 0px 16px 0px"
+            }
+          },
+          "elements": [
+            {
+              "id": "ChartPro_trend01",
+              "type": "ChartPro",
+              "parentId": "CardPro_trend01",
+              "config": {
+                "props": {
+                  "dataField": "",
+                  "xField": "timeAxis",
+                  "showTooltip": true,
+                  "legendPosition": "top",
+                  "grids": [
+                    {
+                      "title": "持仓量价趋势",
+                      "unit": [
+                        "持仓电量(MWh)",
+                        "持仓加权均价(元/MWh)"
+                      ],
+                      "series": [
+                        {
+                          "name": "持仓电量",
+                          "type": "bar",
+                          "yAxis": "left",
+                          "stack": "",
+                          "field": "ce"
+                        },
+                        {
+                          "name": "持仓加权均价",
+                          "type": "line",
+                          "yAxis": "right",
+                          "stack": "",
+                          "field": "cap"
+                        }
+                      ]
+                    }
+                  ]
+                },
+                "api": {
+                  "apiId": "api_trend",
+                  "sourceField": "",
+                  "dictType": ""
+                },
+                "style": {
+                  "height": "400px",
+                  "padding": "20px",
+                  "borderRadius": "4px",
+                  "backgroundColor": "var(--background-color)"
+                }
+              },
+              "elements": []
+            }
+          ]
+        }
+      ]
+    },
+    "SearchForm_main01": {
+      "id": "SearchForm_main01",
+      "type": "SearchForm",
+      "parentId": "PageContainer_main01",
+      "config": {
+        "props": {
+          "inline": true,
+          "labelWidth": 90,
+          "searchText": "查询",
+          "resetText": "重置",
+          "labelPosition": "right"
+        },
+        "style": {
+          "padding": "20px",
+          "backgroundColor": "var(--background-color)",
+          "borderRadius": "4px",
+          "margin": "0px 0px 16px 0px"
+        }
+      },
+      "elements": [
+        {
+          "id": "Select_unit01",
+          "type": "Select",
+          "parentId": "SearchForm_main01",
+          "config": {
+            "props": {
+              "formItem": {
+                "label": "交易单元",
+                "name": "searchParams.unitNameList"
+              },
+              "formWrap": {
+                "multiple": true,
+                "clearable": true,
+                "filterable": true,
+                "placeholder": "请选择交易单元"
+              }
+            },
+            "api": {
+              "apiId": "api_unit_list",
+              "sourceField": "",
+              "dictType": "",
+              "transforms": [
+                {
+                  "type": "mapTo",
+                  "mapping": {
+                    "value": "unitName",
+                    "label": "unitName"
+                  }
+                }
+              ]
+            },
+            "style": {
+              "width": "250px"
+            }
+          },
+          "elements": []
+        },
+        {
+          "id": "DatePickerRange_date01",
+          "type": "DatePickerRange",
+          "parentId": "SearchForm_main01",
+          "config": {
+            "props": {
+              "formItem": {
+                "label": "标的日期",
+                "name": "searchParams.targetDate"
+              },
+              "formWrap": {
+                "clearable": true,
+                "valueFormat": "YYYY-MM-DD",
+                "startPlaceholder": "开始日期",
+                "endPlaceholder": "结束日期"
+              }
+            },
+            "api": {
+              "apiId": null,
+              "sourceField": "",
+              "dictType": ""
+            },
+            "style": {
+              "width": "250px"
+            }
+          },
+          "elements": []
+        }
+      ]
+    },
+    "Select_unit01": {
+      "id": "Select_unit01",
+      "type": "Select",
+      "parentId": "SearchForm_main01",
+      "config": {
+        "props": {
+          "formItem": {
+            "label": "交易单元",
+            "name": "searchParams.unitNameList"
+          },
+          "formWrap": {
+            "multiple": true,
+            "clearable": true,
+            "filterable": true,
+            "placeholder": "请选择交易单元"
+          }
+        },
+        "api": {
+          "apiId": "api_unit_list",
+          "sourceField": "",
+          "dictType": "",
+          "transforms": [
+            {
+              "type": "mapTo",
+              "mapping": {
+                "value": "unitName",
+                "label": "unitName"
+              }
+            }
+          ]
+        },
+        "style": {
+          "width": "250px"
+        }
+      },
+      "elements": []
+    },
+    "DatePickerRange_date01": {
+      "id": "DatePickerRange_date01",
+      "type": "DatePickerRange",
+      "parentId": "SearchForm_main01",
+      "config": {
+        "props": {
+          "formItem": {
+            "label": "标的日期",
+            "name": "searchParams.targetDate"
+          },
+          "formWrap": {
+            "clearable": true,
+            "valueFormat": "YYYY-MM-DD",
+            "startPlaceholder": "开始日期",
+            "endPlaceholder": "结束日期"
+          }
+        },
+        "api": {
+          "apiId": null,
+          "sourceField": "",
+          "dictType": ""
+        },
+        "style": {
+          "width": "250px"
+        }
+      },
+      "elements": []
+    },
+    "CardPro_trend01": {
+      "id": "CardPro_trend01",
+      "type": "CardPro",
+      "parentId": "PageContainer_main01",
+      "config": {
+        "props": {
+          "title": "持仓量价趋势",
+          "showHeader": true,
+          "showHeaderSplitLine": true,
+          "allowCollapse": true,
+          "maxContentHeight": "1000px",
+          "showSlotHeader": false,
+          "showSlotFooter": false
+        },
+        "style": {
+          "padding": "10px 20px 20px 20px",
+          "borderRadius": "10px",
+          "borderWidth": "1px",
+          "borderStyle": "solid",
+          "borderColor": "var(--el-border-color-light)",
+          "backgroundColor": "var(--background-color)",
+          "margin": "0px 0px 16px 0px"
+        }
+      },
+      "elements": [
+        {
+          "id": "ChartPro_trend01",
+          "type": "ChartPro",
+          "parentId": "CardPro_trend01",
+          "config": {
+            "props": {
+              "dataField": "",
+              "xField": "timeAxis",
+              "showTooltip": true,
+              "legendPosition": "top",
+              "grids": [
+                {
+                  "title": "持仓量价趋势",
+                  "unit": [
+                    "持仓电量(MWh)",
+                    "持仓加权均价(元/MWh)"
+                  ],
+                  "series": [
+                    {
+                      "name": "持仓电量",
+                      "type": "bar",
+                      "yAxis": "left",
+                      "stack": "",
+                      "field": "ce"
+                    },
+                    {
+                      "name": "持仓加权均价",
+                      "type": "line",
+                      "yAxis": "right",
+                      "stack": "",
+                      "field": "cap"
+                    }
+                  ]
+                }
+              ]
+            },
+            "api": {
+              "apiId": "api_trend",
+              "sourceField": "",
+              "dictType": ""
+            },
+            "style": {
+              "height": "400px",
+              "padding": "20px",
+              "borderRadius": "4px",
+              "backgroundColor": "var(--background-color)"
+            }
+          },
+          "elements": []
+        }
+      ]
+    },
+    "ChartPro_trend01": {
+      "id": "ChartPro_trend01",
+      "type": "ChartPro",
+      "parentId": "CardPro_trend01",
+      "config": {
+        "props": {
+          "dataField": "",
+          "xField": "timeAxis",
+          "showTooltip": true,
+          "legendPosition": "top",
+          "grids": [
+            {
+              "title": "持仓量价趋势",
+              "unit": [
+                "持仓电量(MWh)",
+                "持仓加权均价(元/MWh)"
+              ],
+              "series": [
+                {
+                  "name": "持仓电量",
+                  "type": "bar",
+                  "yAxis": "left",
+                  "stack": "",
+                  "field": "ce"
+                },
+                {
+                  "name": "持仓加权均价",
+                  "type": "line",
+                  "yAxis": "right",
+                  "stack": "",
+                  "field": "cap"
+                }
+              ]
+            }
+          ]
+        },
+        "api": {
+          "apiId": "api_trend",
+          "sourceField": "",
+          "dictType": ""
+        },
+        "style": {
+          "height": "400px",
+          "padding": "20px",
+          "borderRadius": "4px",
+          "backgroundColor": "var(--background-color)"
+        }
+      },
+      "elements": []
+    }
+  },
+  "dicts": [],
+  "version": 1
+}

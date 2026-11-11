@@ -1,0 +1,737 @@
+{
+  "pageId": "",
+  "pageName": "月度营收对比",
+  "moduleId": "2112373170365976578",
+  "config": {
+    "style": {
+      "backgroundColor": "var(--background-color-emphasis)",
+      "padding": "16px"
+    }
+  },
+  "events": [],
+  "apis": {
+    "api_be2u94": {
+      "id": "api_be2u94",
+      "name": "持仓分析-分析图表",
+      "sourceType": "api",
+      "autoLoad": true,
+      "url": "/api/newEnergyShaanxi/neMediumLongPositionOverview/analysis",
+      "method": "POST",
+      "requestArgs": {
+        "args": {},
+        "argModes": {},
+        "spreadArgs": [
+          {
+            "value": "{{ vars.searchParams }}",
+            "mode": "body"
+          }
+        ]
+      },
+      "variableWrites": [
+        {
+          "variable": "chartData"
+        }
+      ],
+      "result": {
+        "code": "status",
+        "codeValue": 200,
+        "data": "data",
+        "msg": "message"
+      }
+    },
+    "api_cd8asb": {
+      "id": "api_cd8asb",
+      "name": "持仓分析-表格数据",
+      "sourceType": "api",
+      "autoLoad": true,
+      "url": "/api/newEnergyShaanxi/neMediumLongPositionOverview/details",
+      "method": "POST",
+      "requestArgs": {
+        "args": {},
+        "argModes": {},
+        "spreadArgs": [
+          {
+            "value": "{{ vars.searchParams }}",
+            "mode": "body"
+          }
+        ]
+      },
+      "variableWrites": [
+        {
+          "variable": "tableData"
+        }
+      ],
+      "result": {
+        "code": "status",
+        "codeValue": 200,
+        "data": "data",
+        "msg": "message"
+      }
+    }
+  },
+  "variables": [
+    {
+      "name": "searchParams",
+      "type": "object",
+      "defaultValue": {
+        "targetDate": [],
+        "unitNameList": [],
+        "page": 1,
+        "pageSize": 24
+      },
+      "description": "查询参数"
+    },
+    {
+      "name": "chartData",
+      "type": "array",
+      "defaultValue": [],
+      "description": "月度趋势数据"
+    },
+    {
+      "name": "tableData",
+      "type": "object",
+      "defaultValue": {},
+      "description": "月度明细数据"
+    }
+  ],
+  "elements": [
+    {
+      "id": "PageContainer_month_report",
+      "type": "PageContainer",
+      "config": {
+        "props": {
+          "title": "月度营收对比",
+          "showHeader": true,
+          "autoContentHeight": true,
+          "showSlotHeader": true
+        },
+        "style": {
+          "height": "100%",
+          "backgroundColor": "var(--background-color-emphasis)",
+          "margin": "0px",
+          "padding": "0px"
+        }
+      },
+      "elements": [
+        {
+          "id": "CardPro_trend",
+          "type": "CardPro",
+          "parentId": "PageContainer_month_report",
+          "config": {
+            "props": {
+              "title": "月度电量与均价趋势",
+              "showHeader": true,
+              "showHeaderSplitLine": true,
+              "allowCollapse": true,
+              "maxContentHeight": "1000px",
+              "showSlotHeader": false,
+              "showSlotFooter": false
+            },
+            "style": {
+              "padding": "10px 20px 20px 20px",
+              "borderRadius": "10px",
+              "borderWidth": "1px",
+              "borderStyle": "solid",
+              "borderColor": "var(--el-border-color-light)",
+              "backgroundColor": "var(--background-color)",
+              "margin": "0px 0px 16px 0px"
+            }
+          },
+          "elements": [
+            {
+              "id": "ChartPro_month_trend",
+              "type": "ChartPro",
+              "parentId": "CardPro_trend",
+              "config": {
+                "api": {
+                  "apiId": "api_be2u94",
+                  "sourceField": "",
+                  "dictType": ""
+                },
+                "props": {
+                  "dataField": "",
+                  "xField": "timeAxis",
+                  "showTooltip": true,
+                  "grids": [
+                    {
+                      "title": "月度电量与均价",
+                      "unit": [
+                        "电量(MWh)",
+                        "均价(元/MWh)"
+                      ],
+                      "series": [
+                        {
+                          "name": "电量",
+                          "type": "bar",
+                          "yAxis": "left",
+                          "stack": "",
+                          "field": "ce"
+                        },
+                        {
+                          "name": "加权均价",
+                          "type": "line",
+                          "yAxis": "right",
+                          "stack": "",
+                          "field": "cap"
+                        }
+                      ]
+                    }
+                  ]
+                },
+                "style": {
+                  "height": "400px",
+                  "padding": "20px",
+                  "borderRadius": "4px",
+                  "backgroundColor": "var(--background-color)"
+                }
+              },
+              "elements": []
+            }
+          ]
+        },
+        {
+          "id": "CardPro_detail",
+          "type": "CardPro",
+          "parentId": "PageContainer_month_report",
+          "config": {
+            "props": {
+              "title": "月度明细表",
+              "showHeader": true,
+              "showHeaderSplitLine": true,
+              "allowCollapse": true,
+              "maxContentHeight": "1000px",
+              "showSlotHeader": false,
+              "showSlotFooter": false
+            },
+            "style": {
+              "padding": "10px 20px 20px 20px",
+              "borderRadius": "10px",
+              "borderWidth": "1px",
+              "borderStyle": "solid",
+              "borderColor": "var(--el-border-color-light)",
+              "backgroundColor": "var(--background-color)",
+              "margin": "0px 0px 16px 0px"
+            }
+          },
+          "elements": [
+            {
+              "id": "TablePro_month_detail",
+              "type": "TablePro",
+              "parentId": "CardPro_detail",
+              "config": {
+                "api": {
+                  "apiId": "api_cd8asb",
+                  "sourceField": "",
+                  "dictType": ""
+                },
+                "props": {
+                  "dataField": "records",
+                  "rowKey": "timeAxis",
+                  "border": true,
+                  "stripe": true,
+                  "emptyText": "暂无数据",
+                  "columns": [
+                    {
+                      "field": "timeAxis",
+                      "title": "月份",
+                      "width": 160,
+                      "align": "center",
+                      "visible": true,
+                      "sortable": false
+                    },
+                    {
+                      "field": "ce",
+                      "title": "电量（MWh）",
+                      "align": "left",
+                      "sortable": false,
+                      "visible": true,
+                      "minWidth": 140
+                    },
+                    {
+                      "field": "cap",
+                      "title": "均价（元/MWh）",
+                      "align": "left",
+                      "sortable": false,
+                      "visible": true,
+                      "minWidth": 160
+                    },
+                    {
+                      "field": "cc",
+                      "title": "电费（元）",
+                      "align": "left",
+                      "sortable": false,
+                      "visible": true,
+                      "minWidth": 140
+                    }
+                  ],
+                  "showHeader": true,
+                  "size": "medium"
+                },
+                "style": {
+                  "borderRadius": "8px"
+                }
+              },
+              "elements": []
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  "elementsMap": {
+    "PageContainer_month_report": {
+      "id": "PageContainer_month_report",
+      "type": "PageContainer",
+      "config": {
+        "props": {
+          "title": "月度营收对比",
+          "showHeader": true,
+          "autoContentHeight": true,
+          "showSlotHeader": true
+        },
+        "style": {
+          "height": "100%",
+          "backgroundColor": "var(--background-color-emphasis)",
+          "margin": "0px",
+          "padding": "0px"
+        }
+      },
+      "elements": [
+        {
+          "id": "CardPro_trend",
+          "type": "CardPro",
+          "parentId": "PageContainer_month_report",
+          "config": {
+            "props": {
+              "title": "月度电量与均价趋势",
+              "showHeader": true,
+              "showHeaderSplitLine": true,
+              "allowCollapse": true,
+              "maxContentHeight": "1000px",
+              "showSlotHeader": false,
+              "showSlotFooter": false
+            },
+            "style": {
+              "padding": "10px 20px 20px 20px",
+              "borderRadius": "10px",
+              "borderWidth": "1px",
+              "borderStyle": "solid",
+              "borderColor": "var(--el-border-color-light)",
+              "backgroundColor": "var(--background-color)",
+              "margin": "0px 0px 16px 0px"
+            }
+          },
+          "elements": [
+            {
+              "id": "ChartPro_month_trend",
+              "type": "ChartPro",
+              "parentId": "CardPro_trend",
+              "config": {
+                "api": {
+                  "apiId": "api_be2u94",
+                  "sourceField": "",
+                  "dictType": ""
+                },
+                "props": {
+                  "dataField": "",
+                  "xField": "timeAxis",
+                  "showTooltip": true,
+                  "grids": [
+                    {
+                      "title": "月度电量与均价",
+                      "unit": [
+                        "电量(MWh)",
+                        "均价(元/MWh)"
+                      ],
+                      "series": [
+                        {
+                          "name": "电量",
+                          "type": "bar",
+                          "yAxis": "left",
+                          "stack": "",
+                          "field": "ce"
+                        },
+                        {
+                          "name": "加权均价",
+                          "type": "line",
+                          "yAxis": "right",
+                          "stack": "",
+                          "field": "cap"
+                        }
+                      ]
+                    }
+                  ]
+                },
+                "style": {
+                  "height": "400px",
+                  "padding": "20px",
+                  "borderRadius": "4px",
+                  "backgroundColor": "var(--background-color)"
+                }
+              },
+              "elements": []
+            }
+          ]
+        },
+        {
+          "id": "CardPro_detail",
+          "type": "CardPro",
+          "parentId": "PageContainer_month_report",
+          "config": {
+            "props": {
+              "title": "月度明细表",
+              "showHeader": true,
+              "showHeaderSplitLine": true,
+              "allowCollapse": true,
+              "maxContentHeight": "1000px",
+              "showSlotHeader": false,
+              "showSlotFooter": false
+            },
+            "style": {
+              "padding": "10px 20px 20px 20px",
+              "borderRadius": "10px",
+              "borderWidth": "1px",
+              "borderStyle": "solid",
+              "borderColor": "var(--el-border-color-light)",
+              "backgroundColor": "var(--background-color)",
+              "margin": "0px 0px 16px 0px"
+            }
+          },
+          "elements": [
+            {
+              "id": "TablePro_month_detail",
+              "type": "TablePro",
+              "parentId": "CardPro_detail",
+              "config": {
+                "api": {
+                  "apiId": "api_cd8asb",
+                  "sourceField": "",
+                  "dictType": ""
+                },
+                "props": {
+                  "dataField": "records",
+                  "rowKey": "timeAxis",
+                  "border": true,
+                  "stripe": true,
+                  "emptyText": "暂无数据",
+                  "columns": [
+                    {
+                      "field": "timeAxis",
+                      "title": "月份",
+                      "width": 160,
+                      "align": "center",
+                      "visible": true,
+                      "sortable": false
+                    },
+                    {
+                      "field": "ce",
+                      "title": "电量（MWh）",
+                      "align": "left",
+                      "sortable": false,
+                      "visible": true,
+                      "minWidth": 140
+                    },
+                    {
+                      "field": "cap",
+                      "title": "均价（元/MWh）",
+                      "align": "left",
+                      "sortable": false,
+                      "visible": true,
+                      "minWidth": 160
+                    },
+                    {
+                      "field": "cc",
+                      "title": "电费（元）",
+                      "align": "left",
+                      "sortable": false,
+                      "visible": true,
+                      "minWidth": 140
+                    }
+                  ],
+                  "showHeader": true,
+                  "size": "medium"
+                },
+                "style": {
+                  "borderRadius": "8px"
+                }
+              },
+              "elements": []
+            }
+          ]
+        }
+      ]
+    },
+    "CardPro_trend": {
+      "id": "CardPro_trend",
+      "type": "CardPro",
+      "parentId": "PageContainer_month_report",
+      "config": {
+        "props": {
+          "title": "月度电量与均价趋势",
+          "showHeader": true,
+          "showHeaderSplitLine": true,
+          "allowCollapse": true,
+          "maxContentHeight": "1000px",
+          "showSlotHeader": false,
+          "showSlotFooter": false
+        },
+        "style": {
+          "padding": "10px 20px 20px 20px",
+          "borderRadius": "10px",
+          "borderWidth": "1px",
+          "borderStyle": "solid",
+          "borderColor": "var(--el-border-color-light)",
+          "backgroundColor": "var(--background-color)",
+          "margin": "0px 0px 16px 0px"
+        }
+      },
+      "elements": [
+        {
+          "id": "ChartPro_month_trend",
+          "type": "ChartPro",
+          "parentId": "CardPro_trend",
+          "config": {
+            "api": {
+              "apiId": "api_be2u94",
+              "sourceField": "",
+              "dictType": ""
+            },
+            "props": {
+              "dataField": "",
+              "xField": "timeAxis",
+              "showTooltip": true,
+              "grids": [
+                {
+                  "title": "月度电量与均价",
+                  "unit": [
+                    "电量(MWh)",
+                    "均价(元/MWh)"
+                  ],
+                  "series": [
+                    {
+                      "name": "电量",
+                      "type": "bar",
+                      "yAxis": "left",
+                      "stack": "",
+                      "field": "ce"
+                    },
+                    {
+                      "name": "加权均价",
+                      "type": "line",
+                      "yAxis": "right",
+                      "stack": "",
+                      "field": "cap"
+                    }
+                  ]
+                }
+              ]
+            },
+            "style": {
+              "height": "400px",
+              "padding": "20px",
+              "borderRadius": "4px",
+              "backgroundColor": "var(--background-color)"
+            }
+          },
+          "elements": []
+        }
+      ]
+    },
+    "ChartPro_month_trend": {
+      "id": "ChartPro_month_trend",
+      "type": "ChartPro",
+      "parentId": "CardPro_trend",
+      "config": {
+        "api": {
+          "apiId": "api_be2u94",
+          "sourceField": "",
+          "dictType": ""
+        },
+        "props": {
+          "dataField": "",
+          "xField": "timeAxis",
+          "showTooltip": true,
+          "grids": [
+            {
+              "title": "月度电量与均价",
+              "unit": [
+                "电量(MWh)",
+                "均价(元/MWh)"
+              ],
+              "series": [
+                {
+                  "name": "电量",
+                  "type": "bar",
+                  "yAxis": "left",
+                  "stack": "",
+                  "field": "ce"
+                },
+                {
+                  "name": "加权均价",
+                  "type": "line",
+                  "yAxis": "right",
+                  "stack": "",
+                  "field": "cap"
+                }
+              ]
+            }
+          ]
+        },
+        "style": {
+          "height": "400px",
+          "padding": "20px",
+          "borderRadius": "4px",
+          "backgroundColor": "var(--background-color)"
+        }
+      },
+      "elements": []
+    },
+    "CardPro_detail": {
+      "id": "CardPro_detail",
+      "type": "CardPro",
+      "parentId": "PageContainer_month_report",
+      "config": {
+        "props": {
+          "title": "月度明细表",
+          "showHeader": true,
+          "showHeaderSplitLine": true,
+          "allowCollapse": true,
+          "maxContentHeight": "1000px",
+          "showSlotHeader": false,
+          "showSlotFooter": false
+        },
+        "style": {
+          "padding": "10px 20px 20px 20px",
+          "borderRadius": "10px",
+          "borderWidth": "1px",
+          "borderStyle": "solid",
+          "borderColor": "var(--el-border-color-light)",
+          "backgroundColor": "var(--background-color)",
+          "margin": "0px 0px 16px 0px"
+        }
+      },
+      "elements": [
+        {
+          "id": "TablePro_month_detail",
+          "type": "TablePro",
+          "parentId": "CardPro_detail",
+          "config": {
+            "api": {
+              "apiId": "api_cd8asb",
+              "sourceField": "",
+              "dictType": ""
+            },
+            "props": {
+              "dataField": "records",
+              "rowKey": "timeAxis",
+              "border": true,
+              "stripe": true,
+              "emptyText": "暂无数据",
+              "columns": [
+                {
+                  "field": "timeAxis",
+                  "title": "月份",
+                  "width": 160,
+                  "align": "center",
+                  "visible": true,
+                  "sortable": false
+                },
+                {
+                  "field": "ce",
+                  "title": "电量（MWh）",
+                  "align": "left",
+                  "sortable": false,
+                  "visible": true,
+                  "minWidth": 140
+                },
+                {
+                  "field": "cap",
+                  "title": "均价（元/MWh）",
+                  "align": "left",
+                  "sortable": false,
+                  "visible": true,
+                  "minWidth": 160
+                },
+                {
+                  "field": "cc",
+                  "title": "电费（元）",
+                  "align": "left",
+                  "sortable": false,
+                  "visible": true,
+                  "minWidth": 140
+                }
+              ],
+              "showHeader": true,
+              "size": "medium"
+            },
+            "style": {
+              "borderRadius": "8px"
+            }
+          },
+          "elements": []
+        }
+      ]
+    },
+    "TablePro_month_detail": {
+      "id": "TablePro_month_detail",
+      "type": "TablePro",
+      "parentId": "CardPro_detail",
+      "config": {
+        "api": {
+          "apiId": "api_cd8asb",
+          "sourceField": "",
+          "dictType": ""
+        },
+        "props": {
+          "dataField": "records",
+          "rowKey": "timeAxis",
+          "border": true,
+          "stripe": true,
+          "emptyText": "暂无数据",
+          "columns": [
+            {
+              "field": "timeAxis",
+              "title": "月份",
+              "width": 160,
+              "align": "center",
+              "visible": true,
+              "sortable": false
+            },
+            {
+              "field": "ce",
+              "title": "电量（MWh）",
+              "align": "left",
+              "sortable": false,
+              "visible": true,
+              "minWidth": 140
+            },
+            {
+              "field": "cap",
+              "title": "均价（元/MWh）",
+              "align": "left",
+              "sortable": false,
+              "visible": true,
+              "minWidth": 160
+            },
+            {
+              "field": "cc",
+              "title": "电费（元）",
+              "align": "left",
+              "sortable": false,
+              "visible": true,
+              "minWidth": 140
+            }
+          ],
+          "showHeader": true,
+          "size": "medium"
+        },
+        "style": {
+          "borderRadius": "8px"
+        }
+      },
+      "elements": []
+    }
+  },
+  "dicts": [],
+  "version": 1
+}

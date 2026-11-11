@@ -1,0 +1,41 @@
+{
+  "caseId": "P2-G09",
+  "pageId": "2120395690155376641",
+  "pageName": "AI Smoke P2-G09 1794376702243",
+  "editorUrl": "http://192.168.9.123:9538/editor?pageId=2120395690155376641#ticket=9844f953304c49a98c0ea740fdf345c6",
+  "generated": {
+    "scene": "page_generate",
+    "basePageId": null,
+    "validated": true,
+    "errors": 0,
+    "warnings": 0,
+    "usage": {
+      "promptTokens": 12908,
+      "completionTokens": 4923,
+      "totalTokens": 17831,
+      "estimated": false
+    }
+  },
+  "apply": {
+    "passed": true,
+    "canvasCount": 0,
+    "canvasExpected": false,
+    "componentCount": 9,
+    "location": "http://192.168.9.123:9538/editor/index?pageId=2120395690155376641",
+    "consoleErrors": [],
+    "exceptions": [],
+    "hardErrors": [],
+    "hardExceptions": [],
+    "knownWarnings": {
+      "classInheritance": [],
+      "dataEngine": [],
+      "echartsLayout": [],
+      "networkTimeouts": [],
+      "businessApi404": []
+    },
+    "httpErrors": [],
+    "networkFailures": [],
+    "bodyText": "AI Smoke P2-G09 1794376702243\n新能源-陕西\n页面\n组件\n9\n接口\n3\n变量\n2\n字典\n2\n预览\n保存\n发布\nAI 助手\n管\n管理员\n组件仓库\n基础组件\n组合组件\n业务组件\n场景组件\n搜索表单\n业务表格\n业务图表\n单页容器\n标签页窗格\n业务卡片\n数据卡片\n功能组件\n标签页\n按钮\n弹框\n文件上传\nList组件\n描述列表\n空状态\n步骤条\n分页\n基础组件\n图片\n标题\n文本\n超链接\n标签\n容器组件\nForm容器\nFlex容器\nGrid容器\nDiv容器\n表单组件\n文本框\n数字框\n下拉框\n日期\n日期范围\n单选框\n多选框\n开关\n多行文本框\n时间框\n时间范围框\n分段选择器\n级联选择\n滑动条\n树形选择\n上传\n图表组件\n饼图\n折线图\n柱状图\n条形图\n迷你折线图\n迷你柱形图\n进度条\n进度环图\n布局组件\n间距\n分割线\n行组件\n列组件\n微服务\nIFrame\n乾坤子应用\n100%\n画布宽度\n预览\n数据流\nOpenAPI\n存为组件\n拖入到「PageContainer › 头部」\n标的日期\n-\n交易周期\n请选择交易周期\n类型\n请选择类型\n交易单元\n请选择交易单元\n选择交易\n追加到「SearchForm › 内容」\n查询\n重置\n营收明细\n收起\n日期\n\t\n持仓电费（元）\n\t\n日前电费差（元）\n\t\n持仓电量（MWh）\n\t\n实际发电量（MWh）\n\t\n原始发电量预测（MWh）\n\t\n持仓加权均价（元/MWh）\n\t\n日前节点均价（元/MWh）\n暂无数据\n数据加载失败：请稍后重试\n追加到「CardPro › 内容」\n追加到「PageContainer › 内容」\n追加到「页面 › 根级」\n页面 · AI Smoke P2-G09 1794376702243\n页面级配置（未选中组件）\nPage\n页面信息\n页面样式"
+  },
+  "screenshot": "D:\\work\\fx-project\\service\\free-code\\docs\\eval\\live\\2026-11-11-run3\\apply-p2-g09.png"
+}

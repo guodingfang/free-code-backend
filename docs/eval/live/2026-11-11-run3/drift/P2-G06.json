@@ -1,0 +1,55 @@
+{
+  "checkedAt": "2026-11-11T06:03:08.015Z",
+  "baseline": "D:\\work\\fx-project\\service\\free-code\\docs\\eval\\live\\2026-11-11-run2\\schemas\\P2-G06.json",
+  "current": "D:\\work\\fx-project\\service\\free-code\\docs\\eval\\live\\2026-11-11-run3\\schemas\\P2-G06.json",
+  "driftScore": 0.345,
+  "breaking": [],
+  "warnings": [
+    {
+      "kind": "TYPE_REMOVED",
+      "detail": "组件类型被移除：Flex",
+      "severity": "warning"
+    },
+    {
+      "kind": "TYPE_ADDED",
+      "detail": "新增组件类型：Grid",
+      "severity": "warning"
+    },
+    {
+      "kind": "CHILD_PAIR_REMOVED",
+      "detail": "父子结构被移除：PageContainer>Flex",
+      "severity": "warning"
+    },
+    {
+      "kind": "CHILD_PAIR_REMOVED",
+      "detail": "父子结构被移除：Flex>DataCard",
+      "severity": "warning"
+    },
+    {
+      "kind": "CHILD_PAIR_REMOVED",
+      "detail": "父子结构被移除：Flex>CardPro",
+      "severity": "warning"
+    },
+    {
+      "kind": "TABLE_COLUMN_REMOVED",
+      "detail": "表格列被移除：dnap",
+      "severity": "warning"
+    },
+    {
+      "kind": "TABLE_COLUMN_REMOVED",
+      "detail": "表格列被移除：csdnap",
+      "severity": "warning"
+    }
+  ],
+  "info": [
+    {
+      "kind": "ELEMENT_COUNT_CHANGED",
+      "detail": "元素数量 10 → 11"
+    },
+    {
+      "kind": "STYLE_KEYS_CHANGED",
+      "detail": "样式 key 数量 23 → 24"
+    }
+  ],
+  "stable": true
+}

@@ -1,0 +1,41 @@
+{
+  "checkedAt": "2026-11-11T06:03:08.204Z",
+  "baseline": "D:\\work\\fx-project\\service\\free-code\\docs\\eval\\live\\2026-11-11-run2\\schemas\\P2-G09.json",
+  "current": "D:\\work\\fx-project\\service\\free-code\\docs\\eval\\live\\2026-11-11-run3\\schemas\\P2-G09.json",
+  "driftScore": 0.241,
+  "breaking": [],
+  "warnings": [
+    {
+      "kind": "API_ADDED",
+      "detail": "新增接口/数据源：schedule_select_tree",
+      "severity": "warning"
+    },
+    {
+      "kind": "TYPE_REMOVED",
+      "detail": "组件类型被移除：Pagination",
+      "severity": "warning"
+    },
+    {
+      "kind": "TYPE_ADDED",
+      "detail": "新增组件类型：Cascader",
+      "severity": "warning"
+    },
+    {
+      "kind": "VARIABLE_REMOVED",
+      "detail": "变量被移除：detailData",
+      "severity": "warning"
+    },
+    {
+      "kind": "CHILD_PAIR_REMOVED",
+      "detail": "父子结构被移除：CardPro>Pagination",
+      "severity": "warning"
+    },
+    {
+      "kind": "FIELD_REMOVED",
+      "detail": "绑定字段被移除：total",
+      "severity": "warning"
+    }
+  ],
+  "info": [],
+  "stable": true
+}

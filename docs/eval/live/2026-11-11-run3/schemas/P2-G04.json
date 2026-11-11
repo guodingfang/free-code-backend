@@ -1,0 +1,583 @@
+{
+  "pageId": "",
+  "pageName": "营收指标卡",
+  "moduleId": "2112373170365976578",
+  "config": {
+    "style": {
+      "backgroundColor": "var(--background-color-emphasis)",
+      "padding": "16px"
+    }
+  },
+  "events": [],
+  "apis": {
+    "api_6w1djd": {
+      "id": "api_6w1djd",
+      "name": "持仓分析-总览数据",
+      "sourceType": "api",
+      "autoLoad": true,
+      "url": "/api/newEnergyShaanxi/neMediumLongPositionOverview/sum",
+      "method": "POST",
+      "authRequired": false,
+      "requestArgs": {
+        "args": {},
+        "argModes": {},
+        "spreadArgs": [
+          {
+            "value": "{{ vars.searchParams }}",
+            "mode": "body"
+          }
+        ]
+      },
+      "variableWrites": [
+        {
+          "variable": "overviewData"
+        }
+      ],
+      "result": {
+        "code": "status",
+        "codeValue": 200,
+        "data": "data",
+        "msg": "message"
+      }
+    }
+  },
+  "variables": [
+    {
+      "name": "searchParams",
+      "type": "object",
+      "description": "查询参数",
+      "defaultValue": {
+        "targetDate": [],
+        "cycles": [],
+        "unitNameList": [],
+        "unitTypeList": [],
+        "scheduleIdList": [],
+        "page": 1,
+        "pageSize": 24
+      }
+    },
+    {
+      "name": "overviewData",
+      "type": "object",
+      "description": "总览指标数据",
+      "defaultValue": {
+        "allElectricityCharge": null,
+        "allContractAvgPrice": null,
+        "allContractElectricity": null,
+        "allElectricityChargeSub": null,
+        "allContractAvgPriceSub": null
+      }
+    }
+  ],
+  "elements": [
+    {
+      "id": "PageContainer_yk1a2b3c",
+      "type": "PageContainer",
+      "config": {
+        "props": {
+          "title": "营收指标",
+          "showHeader": true,
+          "autoContentHeight": true,
+          "showSlotHeader": true
+        },
+        "style": {
+          "height": "100%",
+          "backgroundColor": "var(--background-color-emphasis)",
+          "margin": "0px",
+          "padding": "0px"
+        }
+      },
+      "elements": [
+        {
+          "id": "Grid_yk4d5e6f",
+          "type": "Grid",
+          "parentId": "PageContainer_yk1a2b3c",
+          "config": {
+            "props": {
+              "columns": "repeat(3,1fr)",
+              "gap": 10,
+              "rows": "auto",
+              "justifyItems": "stretch",
+              "alignItems": "stretch",
+              "justifyContent": "start",
+              "alignContent": "start"
+            },
+            "style": {
+              "padding": "0px",
+              "margin": "0px 0px 16px 0px",
+              "backgroundColor": "var(--background-color)"
+            }
+          },
+          "elements": [
+            {
+              "id": "DataCard_yk7g8h9i",
+              "type": "DataCard",
+              "parentId": "Grid_yk4d5e6f",
+              "config": {
+                "props": {
+                  "dataList": [
+                    {
+                      "label": "持仓总电费（元）",
+                      "value": "{{ vars.overviewData.allElectricityCharge }}"
+                    }
+                  ],
+                  "dataField": "",
+                  "labelField": "label",
+                  "valueField": "value",
+                  "emptyText": "暂无数据",
+                  "showIcon": true
+                },
+                "api": {
+                  "apiId": "api_6w1djd",
+                  "sourceField": "",
+                  "dictType": ""
+                },
+                "style": {
+                  "border": "1px solid var(--el-border-color)",
+                  "borderRadius": "8px",
+                  "padding": "20px",
+                  "margin": "0px",
+                  "backgroundColor": "var(--background-color)"
+                }
+              },
+              "elements": []
+            },
+            {
+              "id": "DataCard_yk0j1k2l",
+              "type": "DataCard",
+              "parentId": "Grid_yk4d5e6f",
+              "config": {
+                "props": {
+                  "dataList": [
+                    {
+                      "label": "持仓加权均价（元/MWh）",
+                      "value": "{{ vars.overviewData.allContractAvgPrice }}"
+                    }
+                  ],
+                  "dataField": "",
+                  "labelField": "label",
+                  "valueField": "value",
+                  "emptyText": "暂无数据",
+                  "showIcon": true
+                },
+                "api": {
+                  "apiId": "api_6w1djd",
+                  "sourceField": "",
+                  "dictType": ""
+                },
+                "style": {
+                  "border": "1px solid var(--el-border-color)",
+                  "borderRadius": "8px",
+                  "padding": "20px",
+                  "margin": "0px",
+                  "backgroundColor": "var(--background-color)"
+                }
+              },
+              "elements": []
+            },
+            {
+              "id": "DataCard_yk3m4n5o",
+              "type": "DataCard",
+              "parentId": "Grid_yk4d5e6f",
+              "config": {
+                "props": {
+                  "dataList": [
+                    {
+                      "label": "持仓总电量（MWh）",
+                      "value": "{{ vars.overviewData.allContractElectricity }}"
+                    }
+                  ],
+                  "dataField": "",
+                  "labelField": "label",
+                  "valueField": "value",
+                  "emptyText": "暂无数据",
+                  "showIcon": true
+                },
+                "api": {
+                  "apiId": "api_6w1djd",
+                  "sourceField": "",
+                  "dictType": ""
+                },
+                "style": {
+                  "border": "1px solid var(--el-border-color)",
+                  "borderRadius": "8px",
+                  "padding": "20px",
+                  "margin": "0px",
+                  "backgroundColor": "var(--background-color)"
+                }
+              },
+              "elements": []
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  "elementsMap": {
+    "PageContainer_yk1a2b3c": {
+      "id": "PageContainer_yk1a2b3c",
+      "type": "PageContainer",
+      "config": {
+        "props": {
+          "title": "营收指标",
+          "showHeader": true,
+          "autoContentHeight": true,
+          "showSlotHeader": true
+        },
+        "style": {
+          "height": "100%",
+          "backgroundColor": "var(--background-color-emphasis)",
+          "margin": "0px",
+          "padding": "0px"
+        }
+      },
+      "elements": [
+        {
+          "id": "Grid_yk4d5e6f",
+          "type": "Grid",
+          "parentId": "PageContainer_yk1a2b3c",
+          "config": {
+            "props": {
+              "columns": "repeat(3,1fr)",
+              "gap": 10,
+              "rows": "auto",
+              "justifyItems": "stretch",
+              "alignItems": "stretch",
+              "justifyContent": "start",
+              "alignContent": "start"
+            },
+            "style": {
+              "padding": "0px",
+              "margin": "0px 0px 16px 0px",
+              "backgroundColor": "var(--background-color)"
+            }
+          },
+          "elements": [
+            {
+              "id": "DataCard_yk7g8h9i",
+              "type": "DataCard",
+              "parentId": "Grid_yk4d5e6f",
+              "config": {
+                "props": {
+                  "dataList": [
+                    {
+                      "label": "持仓总电费（元）",
+                      "value": "{{ vars.overviewData.allElectricityCharge }}"
+                    }
+                  ],
+                  "dataField": "",
+                  "labelField": "label",
+                  "valueField": "value",
+                  "emptyText": "暂无数据",
+                  "showIcon": true
+                },
+                "api": {
+                  "apiId": "api_6w1djd",
+                  "sourceField": "",
+                  "dictType": ""
+                },
+                "style": {
+                  "border": "1px solid var(--el-border-color)",
+                  "borderRadius": "8px",
+                  "padding": "20px",
+                  "margin": "0px",
+                  "backgroundColor": "var(--background-color)"
+                }
+              },
+              "elements": []
+            },
+            {
+              "id": "DataCard_yk0j1k2l",
+              "type": "DataCard",
+              "parentId": "Grid_yk4d5e6f",
+              "config": {
+                "props": {
+                  "dataList": [
+                    {
+                      "label": "持仓加权均价（元/MWh）",
+                      "value": "{{ vars.overviewData.allContractAvgPrice }}"
+                    }
+                  ],
+                  "dataField": "",
+                  "labelField": "label",
+                  "valueField": "value",
+                  "emptyText": "暂无数据",
+                  "showIcon": true
+                },
+                "api": {
+                  "apiId": "api_6w1djd",
+                  "sourceField": "",
+                  "dictType": ""
+                },
+                "style": {
+                  "border": "1px solid var(--el-border-color)",
+                  "borderRadius": "8px",
+                  "padding": "20px",
+                  "margin": "0px",
+                  "backgroundColor": "var(--background-color)"
+                }
+              },
+              "elements": []
+            },
+            {
+              "id": "DataCard_yk3m4n5o",
+              "type": "DataCard",
+              "parentId": "Grid_yk4d5e6f",
+              "config": {
+                "props": {
+                  "dataList": [
+                    {
+                      "label": "持仓总电量（MWh）",
+                      "value": "{{ vars.overviewData.allContractElectricity }}"
+                    }
+                  ],
+                  "dataField": "",
+                  "labelField": "label",
+                  "valueField": "value",
+                  "emptyText": "暂无数据",
+                  "showIcon": true
+                },
+                "api": {
+                  "apiId": "api_6w1djd",
+                  "sourceField": "",
+                  "dictType": ""
+                },
+                "style": {
+                  "border": "1px solid var(--el-border-color)",
+                  "borderRadius": "8px",
+                  "padding": "20px",
+                  "margin": "0px",
+                  "backgroundColor": "var(--background-color)"
+                }
+              },
+              "elements": []
+            }
+          ]
+        }
+      ]
+    },
+    "Grid_yk4d5e6f": {
+      "id": "Grid_yk4d5e6f",
+      "type": "Grid",
+      "parentId": "PageContainer_yk1a2b3c",
+      "config": {
+        "props": {
+          "columns": "repeat(3,1fr)",
+          "gap": 10,
+          "rows": "auto",
+          "justifyItems": "stretch",
+          "alignItems": "stretch",
+          "justifyContent": "start",
+          "alignContent": "start"
+        },
+        "style": {
+          "padding": "0px",
+          "margin": "0px 0px 16px 0px",
+          "backgroundColor": "var(--background-color)"
+        }
+      },
+      "elements": [
+        {
+          "id": "DataCard_yk7g8h9i",
+          "type": "DataCard",
+          "parentId": "Grid_yk4d5e6f",
+          "config": {
+            "props": {
+              "dataList": [
+                {
+                  "label": "持仓总电费（元）",
+                  "value": "{{ vars.overviewData.allElectricityCharge }}"
+                }
+              ],
+              "dataField": "",
+              "labelField": "label",
+              "valueField": "value",
+              "emptyText": "暂无数据",
+              "showIcon": true
+            },
+            "api": {
+              "apiId": "api_6w1djd",
+              "sourceField": "",
+              "dictType": ""
+            },
+            "style": {
+              "border": "1px solid var(--el-border-color)",
+              "borderRadius": "8px",
+              "padding": "20px",
+              "margin": "0px",
+              "backgroundColor": "var(--background-color)"
+            }
+          },
+          "elements": []
+        },
+        {
+          "id": "DataCard_yk0j1k2l",
+          "type": "DataCard",
+          "parentId": "Grid_yk4d5e6f",
+          "config": {
+            "props": {
+              "dataList": [
+                {
+                  "label": "持仓加权均价（元/MWh）",
+                  "value": "{{ vars.overviewData.allContractAvgPrice }}"
+                }
+              ],
+              "dataField": "",
+              "labelField": "label",
+              "valueField": "value",
+              "emptyText": "暂无数据",
+              "showIcon": true
+            },
+            "api": {
+              "apiId": "api_6w1djd",
+              "sourceField": "",
+              "dictType": ""
+            },
+            "style": {
+              "border": "1px solid var(--el-border-color)",
+              "borderRadius": "8px",
+              "padding": "20px",
+              "margin": "0px",
+              "backgroundColor": "var(--background-color)"
+            }
+          },
+          "elements": []
+        },
+        {
+          "id": "DataCard_yk3m4n5o",
+          "type": "DataCard",
+          "parentId": "Grid_yk4d5e6f",
+          "config": {
+            "props": {
+              "dataList": [
+                {
+                  "label": "持仓总电量（MWh）",
+                  "value": "{{ vars.overviewData.allContractElectricity }}"
+                }
+              ],
+              "dataField": "",
+              "labelField": "label",
+              "valueField": "value",
+              "emptyText": "暂无数据",
+              "showIcon": true
+            },
+            "api": {
+              "apiId": "api_6w1djd",
+              "sourceField": "",
+              "dictType": ""
+            },
+            "style": {
+              "border": "1px solid var(--el-border-color)",
+              "borderRadius": "8px",
+              "padding": "20px",
+              "margin": "0px",
+              "backgroundColor": "var(--background-color)"
+            }
+          },
+          "elements": []
+        }
+      ]
+    },
+    "DataCard_yk7g8h9i": {
+      "id": "DataCard_yk7g8h9i",
+      "type": "DataCard",
+      "parentId": "Grid_yk4d5e6f",
+      "config": {
+        "props": {
+          "dataList": [
+            {
+              "label": "持仓总电费（元）",
+              "value": "{{ vars.overviewData.allElectricityCharge }}"
+            }
+          ],
+          "dataField": "",
+          "labelField": "label",
+          "valueField": "value",
+          "emptyText": "暂无数据",
+          "showIcon": true
+        },
+        "api": {
+          "apiId": "api_6w1djd",
+          "sourceField": "",
+          "dictType": ""
+        },
+        "style": {
+          "border": "1px solid var(--el-border-color)",
+          "borderRadius": "8px",
+          "padding": "20px",
+          "margin": "0px",
+          "backgroundColor": "var(--background-color)"
+        }
+      },
+      "elements": []
+    },
+    "DataCard_yk0j1k2l": {
+      "id": "DataCard_yk0j1k2l",
+      "type": "DataCard",
+      "parentId": "Grid_yk4d5e6f",
+      "config": {
+        "props": {
+          "dataList": [
+            {
+              "label": "持仓加权均价（元/MWh）",
+              "value": "{{ vars.overviewData.allContractAvgPrice }}"
+            }
+          ],
+          "dataField": "",
+          "labelField": "label",
+          "valueField": "value",
+          "emptyText": "暂无数据",
+          "showIcon": true
+        },
+        "api": {
+          "apiId": "api_6w1djd",
+          "sourceField": "",
+          "dictType": ""
+        },
+        "style": {
+          "border": "1px solid var(--el-border-color)",
+          "borderRadius": "8px",
+          "padding": "20px",
+          "margin": "0px",
+          "backgroundColor": "var(--background-color)"
+        }
+      },
+      "elements": []
+    },
+    "DataCard_yk3m4n5o": {
+      "id": "DataCard_yk3m4n5o",
+      "type": "DataCard",
+      "parentId": "Grid_yk4d5e6f",
+      "config": {
+        "props": {
+          "dataList": [
+            {
+              "label": "持仓总电量（MWh）",
+              "value": "{{ vars.overviewData.allContractElectricity }}"
+            }
+          ],
+          "dataField": "",
+          "labelField": "label",
+          "valueField": "value",
+          "emptyText": "暂无数据",
+          "showIcon": true
+        },
+        "api": {
+          "apiId": "api_6w1djd",
+          "sourceField": "",
+          "dictType": ""
+        },
+        "style": {
+          "border": "1px solid var(--el-border-color)",
+          "borderRadius": "8px",
+          "padding": "20px",
+          "margin": "0px",
+          "backgroundColor": "var(--background-color)"
+        }
+      },
+      "elements": []
+    }
+  },
+  "dicts": [],
+  "version": 1
+}

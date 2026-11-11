@@ -1,0 +1,122 @@
+{
+  "generatedAt": "2026-11-11T06:03:08.344Z",
+  "baselineDir": "D:\\work\\fx-project\\service\\free-code\\docs\\eval\\live\\2026-11-11-run2\\schemas",
+  "threshold": 0.35,
+  "total": 11,
+  "stable": 10,
+  "breaking": 0,
+  "knownBreaking": 0,
+  "warningCases": 8,
+  "cases": [
+    {
+      "caseId": "P2-G01",
+      "driftScore": 0.108,
+      "breaking": 0,
+      "effectiveBreaking": 0,
+      "allowedBreaking": false,
+      "warnings": 1,
+      "stable": true,
+      "passed": true
+    },
+    {
+      "caseId": "P2-G02",
+      "driftScore": 0.083,
+      "breaking": 0,
+      "effectiveBreaking": 0,
+      "allowedBreaking": false,
+      "warnings": 2,
+      "stable": true,
+      "passed": true
+    },
+    {
+      "caseId": "P2-G03",
+      "driftScore": 0.059,
+      "breaking": 0,
+      "effectiveBreaking": 0,
+      "allowedBreaking": false,
+      "warnings": 0,
+      "stable": true,
+      "passed": true
+    },
+    {
+      "caseId": "P2-G04",
+      "driftScore": 0,
+      "breaking": 0,
+      "effectiveBreaking": 0,
+      "allowedBreaking": false,
+      "warnings": 0,
+      "stable": true,
+      "passed": true
+    },
+    {
+      "caseId": "P2-G05",
+      "driftScore": 0.148,
+      "breaking": 0,
+      "effectiveBreaking": 0,
+      "allowedBreaking": false,
+      "warnings": 2,
+      "stable": true,
+      "passed": true
+    },
+    {
+      "caseId": "P2-G06",
+      "driftScore": 0.345,
+      "breaking": 0,
+      "effectiveBreaking": 0,
+      "allowedBreaking": false,
+      "warnings": 7,
+      "stable": true,
+      "passed": true
+    },
+    {
+      "caseId": "P2-G07",
+      "driftScore": 0.2,
+      "breaking": 0,
+      "effectiveBreaking": 0,
+      "allowedBreaking": false,
+      "warnings": 2,
+      "stable": true,
+      "passed": true
+    },
+    {
+      "caseId": "P2-G08",
+      "driftScore": 0.667,
+      "breaking": 0,
+      "effectiveBreaking": 0,
+      "allowedBreaking": true,
+      "warnings": 10,
+      "stable": false,
+      "passed": true
+    },
+    {
+      "caseId": "P2-G09",
+      "driftScore": 0.241,
+      "breaking": 0,
+      "effectiveBreaking": 0,
+      "allowedBreaking": false,
+      "warnings": 6,
+      "stable": true,
+      "passed": true
+    },
+    {
+      "caseId": "P2-G10",
+      "driftScore": 0.111,
+      "breaking": 0,
+      "effectiveBreaking": 0,
+      "allowedBreaking": true,
+      "warnings": 1,
+      "stable": true,
+      "passed": true
+    },
+    {
+      "caseId": "P2-G11",
+      "driftScore": 0,
+      "breaking": 0,
+      "effectiveBreaking": 0,
+      "allowedBreaking": false,
+      "warnings": 0,
+      "stable": true,
+      "passed": true
+    }
+  ]
+}

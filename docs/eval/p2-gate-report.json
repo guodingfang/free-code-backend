@@ -1,5 +1,5 @@
 {
-  "checkedAt": "2026-11-11T05:36:49.159Z",
+  "checkedAt": "2026-11-11T06:03:08.390Z",
   "policy": {
     "minSchemaPass": 8,
     "minParseOkRate": 0.9,
@@ -9,21 +9,21 @@
     "maxAvgTokens": 60000
   },
   "metrics": {
-    "schemaPassed": 10,
+    "schemaPassed": 11,
     "schemaTotal": 11,
     "parseOk": 11,
     "parseRate": 1,
     "validationErrors": 0,
     "applyPassed": 11,
     "applyTotal": 11,
-    "p95LatencyMs": 44855,
-    "avgTokens": 19523
+    "p95LatencyMs": 54302,
+    "avgTokens": 20101
   },
   "checks": [
     {
       "code": "SCHEMA_PASS",
       "ok": true,
-      "detail": "10/11 >= 8",
+      "detail": "11/11 >= 8",
       "severity": "error"
     },
     {
@@ -47,13 +47,13 @@
     {
       "code": "P95_LATENCY",
       "ok": true,
-      "detail": "44855ms <= 180000ms",
+      "detail": "54302ms <= 180000ms",
       "severity": "warning"
     },
     {
       "code": "AVG_TOKENS",
       "ok": true,
-      "detail": "19523 <= 60000",
+      "detail": "20101 <= 60000",
       "severity": "warning"
     }
   ],

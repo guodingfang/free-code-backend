@@ -1,0 +1,1502 @@
+{
+  "version": "p2-2026-11-10",
+  "generatedAt": "2026-11-11T05:49:13.379Z",
+  "total": 11,
+  "passed": 11,
+  "failed": 0,
+  "results": [
+    {
+      "id": "P2-G01",
+      "name": "营收分析页",
+      "scene": "page_generate",
+      "prompt": "做一个营收分析页，支持按交易单元、日期和交易类型筛选，展示持仓总电费、加权均价、总电量，并带量价趋势图和明细表。",
+      "passed": true,
+      "failed": [],
+      "checks": [
+        {
+          "name": "parseOk",
+          "ok": true,
+          "detail": "parseOk=true"
+        },
+        {
+          "name": "validated",
+          "ok": true,
+          "detail": "validated=true"
+        },
+        {
+          "name": "errors",
+          "ok": true,
+          "detail": "errors=0, max=0"
+        },
+        {
+          "name": "warnings",
+          "ok": true,
+          "detail": "warnings=2, max=6"
+        },
+        {
+          "name": "truncated",
+          "ok": true,
+          "detail": "truncated=false"
+        },
+        {
+          "name": "type:PageContainer",
+          "ok": true,
+          "detail": "存在"
+        },
+        {
+          "name": "type:SearchForm",
+          "ok": true,
+          "detail": "存在"
+        },
+        {
+          "name": "type:DataCard",
+          "ok": true,
+          "detail": "存在"
+        },
+        {
+          "name": "type:ChartPro",
+          "ok": true,
+          "detail": "存在"
+        },
+        {
+          "name": "type:TablePro",
+          "ok": true,
+          "detail": "存在"
+        },
+        {
+          "name": "forbidden:Button",
+          "ok": true,
+          "detail": "未出现"
+        },
+        {
+          "name": "minDataCards",
+          "ok": true,
+          "detail": "3 >= 3"
+        },
+        {
+          "name": "maxDataCards",
+          "ok": true,
+          "detail": "3 <= 3"
+        },
+        {
+          "name": "api:/neMediumLongPositionOverview/sum",
+          "ok": true,
+          "detail": "/neMediumLongPositionOverview/sum"
+        },
+        {
+          "name": "api:/neMediumLongPositionOverview/analysis",
+          "ok": true,
+          "detail": "/neMediumLongPositionOverview/analysis"
+        },
+        {
+          "name": "api:/neMediumLongPositionOverview/details",
+          "ok": true,
+          "detail": "/neMediumLongPositionOverview/details"
+        },
+        {
+          "name": "ds:trading_unit_list",
+          "ok": true,
+          "detail": "trading_unit_list"
+        },
+        {
+          "name": "ds:schedule_select_tree",
+          "ok": true,
+          "detail": "schedule_select_tree"
+        },
+        {
+          "name": "var:searchParams",
+          "ok": true,
+          "detail": "searchParams"
+        },
+        {
+          "name": "var:overviewData",
+          "ok": true,
+          "detail": "overviewData"
+        },
+        {
+          "name": "field:allElectricityCharge",
+          "ok": true,
+          "detail": "allElectricityCharge"
+        },
+        {
+          "name": "field:allContractAvgPrice",
+          "ok": true,
+          "detail": "allContractAvgPrice"
+        },
+        {
+          "name": "field:allContractElectricity",
+          "ok": true,
+          "detail": "allContractElectricity"
+        },
+        {
+          "name": "field:timeAxis",
+          "ok": true,
+          "detail": "timeAxis"
+        },
+        {
+          "name": "field:ce",
+          "ok": true,
+          "detail": "ce"
+        },
+        {
+          "name": "field:cap",
+          "ok": true,
+          "detail": "cap"
+        },
+        {
+          "name": "field:cc",
+          "ok": true,
+          "detail": "cc"
+        },
+        {
+          "name": "series:bar",
+          "ok": true,
+          "detail": "bar,line"
+        },
+        {
+          "name": "series:line",
+          "ok": true,
+          "detail": "bar,line"
+        },
+        {
+          "name": "forbiddenSeries:column",
+          "ok": true,
+          "detail": "bar,line"
+        },
+        {
+          "name": "maxChartGrids",
+          "ok": true,
+          "detail": "1 <= 1"
+        },
+        {
+          "name": "metrics",
+          "ok": true,
+          "detail": "direct 模式未验证 Plan metricCodes（跳过）"
+        },
+        {
+          "name": "applySmoke",
+          "ok": true,
+          "detail": "未执行（下一步：应用烟测）"
+        }
+      ],
+      "usage": {
+        "promptTokens": 12916,
+        "completionTokens": 6182,
+        "totalTokens": 19098,
+        "estimated": false
+      },
+      "latencyMs": 41621,
+      "parseRepairRounds": 0,
+      "validation": {
+        "validated": true,
+        "errors": [],
+        "warnings": [
+          {
+            "code": "PROP_TYPE",
+            "path": "/elementsMap/SearchForm_sf001/config/props/labelWidth",
+            "elementId": "SearchForm_sf001",
+            "message": "props.labelWidth 期望 string，实际为 number"
+          },
+          {
+            "code": "UNKNOWN_PROP",
+            "path": "/elementsMap/ChartPro_charttrend/config/props/legendPosition",
+            "elementId": "ChartPro_charttrend",
+            "message": "props.legendPosition 未在组件契约中声明"
+          }
+        ],
+        "catalogCoverage": "high"
+      },
+      "finishReason": "stop",
+      "truncated": false,
+      "schemaPath": "D:\\work\\fx-project\\service\\free-code\\docs\\eval\\live\\2026-11-11-run3\\schemas\\P2-G01.json",
+      "error": null
+    },
+    {
+      "id": "P2-G02",
+      "name": "持仓明细表",
+      "scene": "page_generate",
+      "prompt": "做一个持仓明细页，按交易单元和日期查询，列表展示日期、持仓电费、持仓电量、持仓加权均价，支持分页。",
+      "passed": true,
+      "failed": [],
+      "checks": [
+        {
+          "name": "parseOk",
+          "ok": true,
+          "detail": "parseOk=true"
+        },
+        {
+          "name": "validated",
+          "ok": true,
+          "detail": "validated=true"
+        },
+        {
+          "name": "errors",
+          "ok": true,
+          "detail": "errors=0, max=0"
+        },
+        {
+          "name": "warnings",
+          "ok": true,
+          "detail": "warnings=0, max=6"
+        },
+        {
+          "name": "truncated",
+          "ok": true,
+          "detail": "truncated=false"
+        },
+        {
+          "name": "type:PageContainer",
+          "ok": true,
+          "detail": "存在"
+        },
+        {
+          "name": "type:SearchForm",
+          "ok": true,
+          "detail": "存在"
+        },
+        {
+          "name": "type:TablePro",
+          "ok": true,
+          "detail": "存在"
+        },
+        {
+          "name": "type:Pagination",
+          "ok": true,
+          "detail": "存在"
+        },
+        {
+          "name": "forbidden:DataCard",
+          "ok": true,
+          "detail": "未出现"
+        },
+        {
+          "name": "forbidden:ChartPro",
+          "ok": true,
+          "detail": "未出现"
+        },
+        {
+          "name": "forbidden:Button",
+          "ok": true,
+          "detail": "未出现"
+        },
+        {
+          "name": "minTableColumns",
+          "ok": true,
+          "detail": "4 >= 4"
+        },
+        {
+          "name": "maxTableColumns",
+          "ok": true,
+          "detail": "4 <= 8"
+        },
+        {
+          "name": "api:/neMediumLongPositionOverview/details",
+          "ok": true,
+          "detail": "/neMediumLongPositionOverview/details"
+        },
+        {
+          "name": "ds:trading_unit_list",
+          "ok": true,
+          "detail": "trading_unit_list"
+        },
+        {
+          "name": "var:searchParams",
+          "ok": true,
+          "detail": "searchParams"
+        },
+        {
+          "name": "field:timeAxis",
+          "ok": true,
+          "detail": "timeAxis"
+        },
+        {
+          "name": "field:cc",
+          "ok": true,
+          "detail": "cc"
+        },
+        {
+          "name": "field:ce",
+          "ok": true,
+          "detail": "ce"
+        },
+        {
+          "name": "field:cap",
+          "ok": true,
+          "detail": "cap"
+        },
+        {
+          "name": "applySmoke",
+          "ok": true,
+          "detail": "未执行（下一步：应用烟测）"
+        }
+      ],
+      "usage": {
+        "promptTokens": 12910,
+        "completionTokens": 4125,
+        "totalTokens": 17035,
+        "estimated": false
+      },
+      "latencyMs": 39401,
+      "parseRepairRounds": 0,
+      "validation": {
+        "validated": true,
+        "errors": [],
+        "warnings": [],
+        "catalogCoverage": "high"
+      },
+      "finishReason": "stop",
+      "truncated": false,
+      "schemaPath": "D:\\work\\fx-project\\service\\free-code\\docs\\eval\\live\\2026-11-11-run3\\schemas\\P2-G02.json",
+      "error": null
+    },
+    {
+      "id": "P2-G03",
+      "name": "持仓量价趋势",
+      "scene": "page_generate",
+      "prompt": "做一个持仓量价趋势页，按交易单元和日期筛选，用电量柱状图和加权均价折线图展示趋势。",
+      "passed": true,
+      "failed": [],
+      "checks": [
+        {
+          "name": "parseOk",
+          "ok": true,
+          "detail": "parseOk=true"
+        },
+        {
+          "name": "validated",
+          "ok": true,
+          "detail": "validated=true"
+        },
+        {
+          "name": "errors",
+          "ok": true,
+          "detail": "errors=0, max=0"
+        },
+        {
+          "name": "warnings",
+          "ok": true,
+          "detail": "warnings=2, max=5"
+        },
+        {
+          "name": "truncated",
+          "ok": true,
+          "detail": "truncated=false"
+        },
+        {
+          "name": "type:PageContainer",
+          "ok": true,
+          "detail": "存在"
+        },
+        {
+          "name": "type:SearchForm",
+          "ok": true,
+          "detail": "存在"
+        },
+        {
+          "name": "anyType:ChartPro|ColumnChart|LineChart",
+          "ok": true,
+          "detail": "ChartPro"
+        },
+        {
+          "name": "forbidden:DataCard",
+          "ok": true,
+          "detail": "未出现"
+        },
+        {
+          "name": "forbidden:TablePro",
+          "ok": true,
+          "detail": "未出现"
+        },
+        {
+          "name": "forbidden:Button",
+          "ok": true,
+          "detail": "未出现"
+        },
+        {
+          "name": "api:/neMediumLongPositionOverview/analysis",
+          "ok": true,
+          "detail": "/neMediumLongPositionOverview/analysis"
+        },
+        {
+          "name": "ds:trading_unit_list",
+          "ok": true,
+          "detail": "trading_unit_list"
+        },
+        {
+          "name": "var:searchParams",
+          "ok": true,
+          "detail": "searchParams"
+        },
+        {
+          "name": "field:timeAxis",
+          "ok": true,
+          "detail": "timeAxis"
+        },
+        {
+          "name": "field:ce",
+          "ok": true,
+          "detail": "ce"
+        },
+        {
+          "name": "field:cap",
+          "ok": true,
+          "detail": "cap"
+        },
+        {
+          "name": "series:bar",
+          "ok": true,
+          "detail": "bar,line"
+        },
+        {
+          "name": "series:line",
+          "ok": true,
+          "detail": "bar,line"
+        },
+        {
+          "name": "forbiddenSeries:column",
+          "ok": true,
+          "detail": "bar,line"
+        },
+        {
+          "name": "maxChartGrids",
+          "ok": true,
+          "detail": "1 <= 1"
+        },
+        {
+          "name": "applySmoke",
+          "ok": true,
+          "detail": "未执行（下一步：应用烟测）"
+        }
+      ],
+      "usage": {
+        "promptTokens": 12906,
+        "completionTokens": 3020,
+        "totalTokens": 15926,
+        "estimated": false
+      },
+      "latencyMs": 33495,
+      "parseRepairRounds": 0,
+      "validation": {
+        "validated": true,
+        "errors": [],
+        "warnings": [
+          {
+            "code": "PROP_TYPE",
+            "path": "/elementsMap/SearchForm_main01/config/props/labelWidth",
+            "elementId": "SearchForm_main01",
+            "message": "props.labelWidth 期望 string，实际为 number"
+          },
+          {
+            "code": "UNKNOWN_PROP",
+            "path": "/elementsMap/ChartPro_trend01/config/props/legendPosition",
+            "elementId": "ChartPro_trend01",
+            "message": "props.legendPosition 未在组件契约中声明"
+          }
+        ],
+        "catalogCoverage": "high"
+      },
+      "finishReason": "stop",
+      "truncated": false,
+      "schemaPath": "D:\\work\\fx-project\\service\\free-code\\docs\\eval\\live\\2026-11-11-run3\\schemas\\P2-G03.json",
+      "error": null
+    },
+    {
+      "id": "P2-G04",
+      "name": "营收指标卡",
+      "scene": "page_generate",
+      "prompt": "做一个营收指标卡页面，展示持仓总电费、持仓加权均价、持仓总电量三个指标。",
+      "passed": true,
+      "failed": [],
+      "checks": [
+        {
+          "name": "parseOk",
+          "ok": true,
+          "detail": "parseOk=true"
+        },
+        {
+          "name": "validated",
+          "ok": true,
+          "detail": "validated=true"
+        },
+        {
+          "name": "errors",
+          "ok": true,
+          "detail": "errors=0, max=0"
+        },
+        {
+          "name": "warnings",
+          "ok": true,
+          "detail": "warnings=0, max=4"
+        },
+        {
+          "name": "truncated",
+          "ok": true,
+          "detail": "truncated=false"
+        },
+        {
+          "name": "type:PageContainer",
+          "ok": true,
+          "detail": "存在"
+        },
+        {
+          "name": "type:DataCard",
+          "ok": true,
+          "detail": "存在"
+        },
+        {
+          "name": "forbidden:ChartPro",
+          "ok": true,
+          "detail": "未出现"
+        },
+        {
+          "name": "forbidden:TablePro",
+          "ok": true,
+          "detail": "未出现"
+        },
+        {
+          "name": "forbidden:Button",
+          "ok": true,
+          "detail": "未出现"
+        },
+        {
+          "name": "minDataCards",
+          "ok": true,
+          "detail": "3 >= 3"
+        },
+        {
+          "name": "maxDataCards",
+          "ok": true,
+          "detail": "3 <= 3"
+        },
+        {
+          "name": "api:/neMediumLongPositionOverview/sum",
+          "ok": true,
+          "detail": "/neMediumLongPositionOverview/sum"
+        },
+        {
+          "name": "var:overviewData",
+          "ok": true,
+          "detail": "overviewData"
+        },
+        {
+          "name": "field:allElectricityCharge",
+          "ok": true,
+          "detail": "allElectricityCharge"
+        },
+        {
+          "name": "field:allContractAvgPrice",
+          "ok": true,
+          "detail": "allContractAvgPrice"
+        },
+        {
+          "name": "field:allContractElectricity",
+          "ok": true,
+          "detail": "allContractElectricity"
+        },
+        {
+          "name": "metrics",
+          "ok": true,
+          "detail": "direct 模式未验证 Plan metricCodes（跳过）"
+        },
+        {
+          "name": "applySmoke",
+          "ok": true,
+          "detail": "未执行（下一步：应用烟测）"
+        }
+      ],
+      "usage": {
+        "promptTokens": 12901,
+        "completionTokens": 2200,
+        "totalTokens": 15101,
+        "estimated": false
+      },
+      "latencyMs": 29989,
+      "parseRepairRounds": 0,
+      "validation": {
+        "validated": true,
+        "errors": [],
+        "warnings": [],
+        "catalogCoverage": "high"
+      },
+      "finishReason": "stop",
+      "truncated": false,
+      "schemaPath": "D:\\work\\fx-project\\service\\free-code\\docs\\eval\\live\\2026-11-11-run3\\schemas\\P2-G04.json",
+      "error": null
+    },
+    {
+      "id": "P2-G05",
+      "name": "营收对比标签页",
+      "scene": "page_generate",
+      "prompt": "做一个营收对比页，用两个标签页分别看持仓分析和持仓对比，每个标签页放一个图表和明细表。",
+      "passed": true,
+      "failed": [],
+      "checks": [
+        {
+          "name": "parseOk",
+          "ok": true,
+          "detail": "parseOk=true"
+        },
+        {
+          "name": "validated",
+          "ok": true,
+          "detail": "validated=true"
+        },
+        {
+          "name": "errors",
+          "ok": true,
+          "detail": "errors=0, max=0"
+        },
+        {
+          "name": "warnings",
+          "ok": true,
+          "detail": "warnings=0, max=8"
+        },
+        {
+          "name": "truncated",
+          "ok": true,
+          "detail": "truncated=false"
+        },
+        {
+          "name": "type:PageContainer",
+          "ok": true,
+          "detail": "存在"
+        },
+        {
+          "name": "type:Tabs",
+          "ok": true,
+          "detail": "存在"
+        },
+        {
+          "name": "type:Tab",
+          "ok": true,
+          "detail": "存在"
+        },
+        {
+          "name": "type:TabPanelPage",
+          "ok": true,
+          "detail": "存在"
+        },
+        {
+          "name": "type:ChartPro",
+          "ok": true,
+          "detail": "存在"
+        },
+        {
+          "name": "type:TablePro",
+          "ok": true,
+          "detail": "存在"
+        },
+        {
+          "name": "forbidden:Button",
+          "ok": true,
+          "detail": "未出现"
+        },
+        {
+          "name": "api:/neMediumLongPositionOverview/analysis",
+          "ok": true,
+          "detail": "/neMediumLongPositionOverview/analysis"
+        },
+        {
+          "name": "api:/neMediumLongPositionOverview/details",
+          "ok": true,
+          "detail": "/neMediumLongPositionOverview/details"
+        },
+        {
+          "name": "field:timeAxis",
+          "ok": true,
+          "detail": "timeAxis"
+        },
+        {
+          "name": "field:ce",
+          "ok": true,
+          "detail": "ce"
+        },
+        {
+          "name": "field:cap",
+          "ok": true,
+          "detail": "cap"
+        },
+        {
+          "name": "field:cc",
+          "ok": true,
+          "detail": "cc"
+        },
+        {
+          "name": "child:Tabs>Tab",
+          "ok": true,
+          "detail": "1 个父级"
+        },
+        {
+          "name": "child:Tab>TabPanelPage",
+          "ok": true,
+          "detail": "2 个父级"
+        },
+        {
+          "name": "child:PageContainer>TabPanelPage!=forbidden",
+          "ok": true,
+          "detail": "1 个父级"
+        },
+        {
+          "name": "applySmoke",
+          "ok": true,
+          "detail": "未执行（下一步：应用烟测）"
+        }
+      ],
+      "usage": {
+        "promptTokens": 12905,
+        "completionTokens": 5030,
+        "totalTokens": 17935,
+        "estimated": false
+      },
+      "latencyMs": 36585,
+      "parseRepairRounds": 0,
+      "validation": {
+        "validated": true,
+        "errors": [],
+        "warnings": [],
+        "catalogCoverage": "medium"
+      },
+      "finishReason": "stop",
+      "truncated": false,
+      "schemaPath": "D:\\work\\fx-project\\service\\free-code\\docs\\eval\\live\\2026-11-11-run3\\schemas\\P2-G05.json",
+      "error": null
+    },
+    {
+      "id": "P2-G06",
+      "name": "移动端营收看板",
+      "scene": "page_generate",
+      "prompt": "做一个移动端营收看板，指标卡竖排，下面放量价趋势图和明细表。",
+      "passed": true,
+      "failed": [],
+      "checks": [
+        {
+          "name": "parseOk",
+          "ok": true,
+          "detail": "parseOk=true"
+        },
+        {
+          "name": "validated",
+          "ok": true,
+          "detail": "validated=true"
+        },
+        {
+          "name": "errors",
+          "ok": true,
+          "detail": "errors=0, max=0"
+        },
+        {
+          "name": "warnings",
+          "ok": true,
+          "detail": "warnings=0, max=8"
+        },
+        {
+          "name": "truncated",
+          "ok": true,
+          "detail": "truncated=false"
+        },
+        {
+          "name": "type:PageContainer",
+          "ok": true,
+          "detail": "存在"
+        },
+        {
+          "name": "type:DataCard",
+          "ok": true,
+          "detail": "存在"
+        },
+        {
+          "name": "type:ChartPro",
+          "ok": true,
+          "detail": "存在"
+        },
+        {
+          "name": "type:TablePro",
+          "ok": true,
+          "detail": "存在"
+        },
+        {
+          "name": "forbidden:Button",
+          "ok": true,
+          "detail": "未出现"
+        },
+        {
+          "name": "minDataCards",
+          "ok": true,
+          "detail": "5 >= 3"
+        },
+        {
+          "name": "api:/neMediumLongPositionOverview/sum",
+          "ok": true,
+          "detail": "/neMediumLongPositionOverview/sum"
+        },
+        {
+          "name": "api:/neMediumLongPositionOverview/analysis",
+          "ok": true,
+          "detail": "/neMediumLongPositionOverview/analysis"
+        },
+        {
+          "name": "api:/neMediumLongPositionOverview/details",
+          "ok": true,
+          "detail": "/neMediumLongPositionOverview/details"
+        },
+        {
+          "name": "field:allElectricityCharge",
+          "ok": true,
+          "detail": "allElectricityCharge"
+        },
+        {
+          "name": "field:timeAxis",
+          "ok": true,
+          "detail": "timeAxis"
+        },
+        {
+          "name": "field:ce",
+          "ok": true,
+          "detail": "ce"
+        },
+        {
+          "name": "field:cap",
+          "ok": true,
+          "detail": "cap"
+        },
+        {
+          "name": "field:cc",
+          "ok": true,
+          "detail": "cc"
+        },
+        {
+          "name": "style:padding",
+          "ok": true,
+          "detail": "0px,0px"
+        },
+        {
+          "name": "style:backgroundColor",
+          "ok": true,
+          "detail": "var(--background-color-emphasis),var(--background-color)"
+        },
+        {
+          "name": "applySmoke",
+          "ok": true,
+          "detail": "未执行（下一步：应用烟测）"
+        }
+      ],
+      "usage": {
+        "promptTokens": 12900,
+        "completionTokens": 7383,
+        "totalTokens": 20283,
+        "estimated": false
+      },
+      "latencyMs": 54302,
+      "parseRepairRounds": 0,
+      "validation": {
+        "validated": true,
+        "errors": [],
+        "warnings": [],
+        "catalogCoverage": "high"
+      },
+      "finishReason": "stop",
+      "truncated": false,
+      "schemaPath": "D:\\work\\fx-project\\service\\free-code\\docs\\eval\\live\\2026-11-11-run3\\schemas\\P2-G06.json",
+      "error": null
+    },
+    {
+      "id": "P2-G07",
+      "name": "月度营收对比",
+      "scene": "page_generate",
+      "prompt": "做一个月度营收对比页，上面按月展示电量和均价趋势，下面放月度明细表。",
+      "passed": true,
+      "failed": [],
+      "checks": [
+        {
+          "name": "parseOk",
+          "ok": true,
+          "detail": "parseOk=true"
+        },
+        {
+          "name": "validated",
+          "ok": true,
+          "detail": "validated=true"
+        },
+        {
+          "name": "errors",
+          "ok": true,
+          "detail": "errors=0, max=0"
+        },
+        {
+          "name": "warnings",
+          "ok": true,
+          "detail": "warnings=0, max=6"
+        },
+        {
+          "name": "truncated",
+          "ok": true,
+          "detail": "truncated=false"
+        },
+        {
+          "name": "type:PageContainer",
+          "ok": true,
+          "detail": "存在"
+        },
+        {
+          "name": "type:ChartPro",
+          "ok": true,
+          "detail": "存在"
+        },
+        {
+          "name": "type:TablePro",
+          "ok": true,
+          "detail": "存在"
+        },
+        {
+          "name": "forbidden:Button",
+          "ok": true,
+          "detail": "未出现"
+        },
+        {
+          "name": "api:/neMediumLongPositionOverview/analysis",
+          "ok": true,
+          "detail": "/neMediumLongPositionOverview/analysis"
+        },
+        {
+          "name": "api:/neMediumLongPositionOverview/details",
+          "ok": true,
+          "detail": "/neMediumLongPositionOverview/details"
+        },
+        {
+          "name": "field:timeAxis",
+          "ok": true,
+          "detail": "timeAxis"
+        },
+        {
+          "name": "field:ce",
+          "ok": true,
+          "detail": "ce"
+        },
+        {
+          "name": "field:cap",
+          "ok": true,
+          "detail": "cap"
+        },
+        {
+          "name": "field:cc",
+          "ok": true,
+          "detail": "cc"
+        },
+        {
+          "name": "series:bar",
+          "ok": true,
+          "detail": "bar,line"
+        },
+        {
+          "name": "series:line",
+          "ok": true,
+          "detail": "bar,line"
+        },
+        {
+          "name": "forbiddenSeries:column",
+          "ok": true,
+          "detail": "bar,line"
+        },
+        {
+          "name": "maxChartGrids",
+          "ok": true,
+          "detail": "1 <= 1"
+        },
+        {
+          "name": "applySmoke",
+          "ok": true,
+          "detail": "未执行（下一步：应用烟测）"
+        }
+      ],
+      "usage": {
+        "promptTokens": 12900,
+        "completionTokens": 5263,
+        "totalTokens": 18163,
+        "estimated": false
+      },
+      "latencyMs": 48836,
+      "parseRepairRounds": 0,
+      "validation": {
+        "validated": true,
+        "errors": [],
+        "warnings": [],
+        "catalogCoverage": "high"
+      },
+      "finishReason": "stop",
+      "truncated": false,
+      "schemaPath": "D:\\work\\fx-project\\service\\free-code\\docs\\eval\\live\\2026-11-11-run3\\schemas\\P2-G07.json",
+      "error": null
+    },
+    {
+      "id": "P2-G08",
+      "name": "交易单元营收排行",
+      "scene": "page_generate",
+      "prompt": "做一个交易单元营收排行页，按交易单元展示电费和电量排行，带日期筛选。",
+      "passed": true,
+      "failed": [],
+      "checks": [
+        {
+          "name": "parseOk",
+          "ok": true,
+          "detail": "parseOk=true"
+        },
+        {
+          "name": "validated",
+          "ok": true,
+          "detail": "validated=true"
+        },
+        {
+          "name": "errors",
+          "ok": true,
+          "detail": "errors=0, max=0"
+        },
+        {
+          "name": "warnings",
+          "ok": true,
+          "detail": "warnings=0, max=6"
+        },
+        {
+          "name": "truncated",
+          "ok": true,
+          "detail": "truncated=false"
+        },
+        {
+          "name": "type:PageContainer",
+          "ok": true,
+          "detail": "存在"
+        },
+        {
+          "name": "type:SearchForm",
+          "ok": true,
+          "detail": "存在"
+        },
+        {
+          "name": "type:TablePro",
+          "ok": true,
+          "detail": "存在"
+        },
+        {
+          "name": "forbidden:Button",
+          "ok": true,
+          "detail": "未出现"
+        },
+        {
+          "name": "ds:trading_unit_list",
+          "ok": true,
+          "detail": "trading_unit_list"
+        },
+        {
+          "name": "var:searchParams",
+          "ok": true,
+          "detail": "searchParams"
+        },
+        {
+          "name": "applySmoke",
+          "ok": true,
+          "detail": "未执行（下一步：应用烟测）"
+        }
+      ],
+      "usage": {
+        "promptTokens": 12899,
+        "completionTokens": 5147,
+        "totalTokens": 18046,
+        "estimated": false
+      },
+      "latencyMs": 44855,
+      "parseRepairRounds": 0,
+      "validation": {
+        "validated": true,
+        "errors": [],
+        "warnings": [],
+        "catalogCoverage": "high"
+      },
+      "finishReason": "stop",
+      "truncated": false,
+      "schemaPath": "D:\\work\\fx-project\\service\\free-code\\docs\\eval\\live\\2026-11-11-run3\\schemas\\P2-G08.json",
+      "error": null
+    },
+    {
+      "id": "P2-G09",
+      "name": "营收查询页（无图表无指标卡）",
+      "scene": "page_generate",
+      "prompt": "做一个营收查询页，只放筛选条件和明细表，不要指标卡和图表。",
+      "passed": true,
+      "failed": [],
+      "checks": [
+        {
+          "name": "parseOk",
+          "ok": true,
+          "detail": "parseOk=true"
+        },
+        {
+          "name": "validated",
+          "ok": true,
+          "detail": "validated=true"
+        },
+        {
+          "name": "errors",
+          "ok": true,
+          "detail": "errors=0, max=0"
+        },
+        {
+          "name": "warnings",
+          "ok": true,
+          "detail": "warnings=1, max=6"
+        },
+        {
+          "name": "truncated",
+          "ok": true,
+          "detail": "truncated=false"
+        },
+        {
+          "name": "type:PageContainer",
+          "ok": true,
+          "detail": "存在"
+        },
+        {
+          "name": "type:SearchForm",
+          "ok": true,
+          "detail": "存在"
+        },
+        {
+          "name": "type:TablePro",
+          "ok": true,
+          "detail": "存在"
+        },
+        {
+          "name": "forbidden:DataCard",
+          "ok": true,
+          "detail": "未出现"
+        },
+        {
+          "name": "forbidden:ChartPro",
+          "ok": true,
+          "detail": "未出现"
+        },
+        {
+          "name": "forbidden:Button",
+          "ok": true,
+          "detail": "未出现"
+        },
+        {
+          "name": "minTableColumns",
+          "ok": true,
+          "detail": "8 >= 3"
+        },
+        {
+          "name": "maxTableColumns",
+          "ok": true,
+          "detail": "8 <= 8"
+        },
+        {
+          "name": "api:/neMediumLongPositionOverview/details",
+          "ok": true,
+          "detail": "/neMediumLongPositionOverview/details"
+        },
+        {
+          "name": "field:timeAxis",
+          "ok": true,
+          "detail": "timeAxis"
+        },
+        {
+          "name": "field:cc",
+          "ok": true,
+          "detail": "cc"
+        },
+        {
+          "name": "field:ce",
+          "ok": true,
+          "detail": "ce"
+        },
+        {
+          "name": "field:cap",
+          "ok": true,
+          "detail": "cap"
+        },
+        {
+          "name": "applySmoke",
+          "ok": true,
+          "detail": "未执行（下一步：应用烟测）"
+        }
+      ],
+      "usage": {
+        "promptTokens": 12897,
+        "completionTokens": 4786,
+        "totalTokens": 17683,
+        "estimated": false
+      },
+      "latencyMs": 39012,
+      "parseRepairRounds": 0,
+      "validation": {
+        "validated": true,
+        "errors": [],
+        "warnings": [
+          {
+            "code": "PROP_TYPE",
+            "path": "/elementsMap/el_searchform/config/props/labelWidth",
+            "elementId": "el_searchform",
+            "message": "props.labelWidth 期望 string，实际为 number"
+          }
+        ],
+        "catalogCoverage": "high"
+      },
+      "finishReason": "stop",
+      "truncated": false,
+      "schemaPath": "D:\\work\\fx-project\\service\\free-code\\docs\\eval\\live\\2026-11-11-run3\\schemas\\P2-G09.json",
+      "error": null
+    },
+    {
+      "id": "P2-G10",
+      "name": "极简描述不编造",
+      "scene": "page_generate",
+      "prompt": "做一个营收页面。",
+      "passed": true,
+      "failed": [],
+      "checks": [
+        {
+          "name": "parseOk",
+          "ok": true,
+          "detail": "parseOk=true"
+        },
+        {
+          "name": "validated",
+          "ok": true,
+          "detail": "validated=true"
+        },
+        {
+          "name": "errors",
+          "ok": true,
+          "detail": "errors=0, max=0"
+        },
+        {
+          "name": "warnings",
+          "ok": true,
+          "detail": "warnings=1, max=8"
+        },
+        {
+          "name": "truncated",
+          "ok": true,
+          "detail": "truncated=false"
+        },
+        {
+          "name": "type:PageContainer",
+          "ok": true,
+          "detail": "存在"
+        },
+        {
+          "name": "forbidden:Button",
+          "ok": true,
+          "detail": "未出现"
+        },
+        {
+          "name": "forbidInventedApis",
+          "ok": true,
+          "detail": ""
+        },
+        {
+          "name": "applySmoke",
+          "ok": true,
+          "detail": "未执行（下一步：应用烟测）"
+        }
+      ],
+      "usage": {
+        "promptTokens": 12883,
+        "completionTokens": 8172,
+        "totalTokens": 21055,
+        "estimated": false
+      },
+      "latencyMs": 47107,
+      "parseRepairRounds": 0,
+      "validation": {
+        "validated": true,
+        "errors": [],
+        "warnings": [
+          {
+            "code": "PROP_TYPE",
+            "path": "/elementsMap/el_search/config/props/labelWidth",
+            "elementId": "el_search",
+            "message": "props.labelWidth 期望 string，实际为 number"
+          }
+        ],
+        "catalogCoverage": "high"
+      },
+      "finishReason": "stop",
+      "truncated": false,
+      "schemaPath": "D:\\work\\fx-project\\service\\free-code\\docs\\eval\\live\\2026-11-11-run3\\schemas\\P2-G10.json",
+      "error": null
+    },
+    {
+      "id": "P2-G11",
+      "name": "在营收总览上增加指标卡",
+      "scene": "page_modify",
+      "prompt": "在当前营收总览页面基础上，增加一个「持仓总电费」指标卡，放在现有指标卡区域，其他内容不要动。",
+      "passed": true,
+      "failed": [],
+      "checks": [
+        {
+          "name": "parseOk",
+          "ok": true,
+          "detail": "parseOk=true"
+        },
+        {
+          "name": "validated",
+          "ok": true,
+          "detail": "validated=true"
+        },
+        {
+          "name": "errors",
+          "ok": true,
+          "detail": "errors=0, max=0"
+        },
+        {
+          "name": "warnings",
+          "ok": true,
+          "detail": "warnings=14, max=20"
+        },
+        {
+          "name": "truncated",
+          "ok": true,
+          "detail": "truncated=false"
+        },
+        {
+          "name": "type:PageContainer",
+          "ok": true,
+          "detail": "存在"
+        },
+        {
+          "name": "type:DataCard",
+          "ok": true,
+          "detail": "存在"
+        },
+        {
+          "name": "forbidden:Button",
+          "ok": true,
+          "detail": "未出现"
+        },
+        {
+          "name": "minDataCards",
+          "ok": true,
+          "detail": "4 >= 4"
+        },
+        {
+          "name": "api:/neMediumLongPositionOverview/sum",
+          "ok": true,
+          "detail": "/neMediumLongPositionOverview/sum"
+        },
+        {
+          "name": "field:allElectricityCharge",
+          "ok": true,
+          "detail": "allElectricityCharge"
+        },
+        {
+          "name": "applySmoke",
+          "ok": true,
+          "detail": "未执行（下一步：应用烟测）"
+        }
+      ],
+      "usage": {
+        "promptTokens": 26486,
+        "completionTokens": 14303,
+        "totalTokens": 40789,
+        "estimated": false
+      },
+      "latencyMs": 48106,
+      "parseRepairRounds": 0,
+      "validation": {
+        "validated": true,
+        "errors": [],
+        "warnings": [
+          {
+            "code": "UNKNOWN_PROP",
+            "path": "/elementsMap/Tabs_al8sdz7wjs/config/props/closable",
+            "elementId": "Tabs_al8sdz7wjs",
+            "message": "props.closable 未在组件契约中声明"
+          },
+          {
+            "code": "UNKNOWN_PROP",
+            "path": "/elementsMap/Tabs_al8sdz7wjs/config/props/addable",
+            "elementId": "Tabs_al8sdz7wjs",
+            "message": "props.addable 未在组件契约中声明"
+          },
+          {
+            "code": "UNKNOWN_PROP",
+            "path": "/elementsMap/CardPro_awp5jovjbs/config/props/glassCard",
+            "elementId": "CardPro_awp5jovjbs",
+            "message": "props.glassCard 未在组件契约中声明"
+          },
+          {
+            "code": "UNKNOWN_PROP",
+            "path": "/elementsMap/Pagination_9204k8m97i/config/props/appendSizeTo",
+            "elementId": "Pagination_9204k8m97i",
+            "message": "props.appendSizeTo 未在组件契约中声明"
+          },
+          {
+            "code": "UNKNOWN_PROP",
+            "path": "/elementsMap/Pagination_9204k8m97i/config/props/prevText",
+            "elementId": "Pagination_9204k8m97i",
+            "message": "props.prevText 未在组件契约中声明"
+          },
+          {
+            "code": "UNKNOWN_PROP",
+            "path": "/elementsMap/Pagination_9204k8m97i/config/props/nextText",
+            "elementId": "Pagination_9204k8m97i",
+            "message": "props.nextText 未在组件契约中声明"
+          },
+          {
+            "code": "UNKNOWN_PROP",
+            "path": "/elementsMap/Pagination_9204k8m97i/config/props/small",
+            "elementId": "Pagination_9204k8m97i",
+            "message": "props.small 未在组件契约中声明"
+          },
+          {
+            "code": "UNKNOWN_PROP",
+            "path": "/elementsMap/Pagination_9204k8m97i/config/props/content",
+            "elementId": "Pagination_9204k8m97i",
+            "message": "props.content 未在组件契约中声明"
+          },
+          {
+            "code": "PROP_TYPE",
+            "path": "/elementsMap/TablePro_coe04gizn3/config/props/configField",
+            "elementId": "TablePro_coe04gizn3",
+            "message": "props.configField 期望 object，实际为 string"
+          },
+          {
+            "code": "UNKNOWN_PROP",
+            "path": "/elementsMap/TablePro_coe04gizn3/config/props/showPagination",
+            "elementId": "TablePro_coe04gizn3",
+            "message": "props.showPagination 未在组件契约中声明"
+          },
+          {
+            "code": "UNKNOWN_PROP",
+            "path": "/elementsMap/TablePro_coe04gizn3/config/props/pageSize",
+            "elementId": "TablePro_coe04gizn3",
+            "message": "props.pageSize 未在组件契约中声明"
+          },
+          {
+            "code": "UNKNOWN_PROP",
+            "path": "/elementsMap/TablePro_coe04gizn3/config/props/pagerAlign",
+            "elementId": "TablePro_coe04gizn3",
+            "message": "props.pagerAlign 未在组件契约中声明"
+          },
+          {
+            "code": "UNKNOWN_PROP",
+            "path": "/elementsMap/CardPro_dpa9monyu8/config/props/glassCard",
+            "elementId": "CardPro_dpa9monyu8",
+            "message": "props.glassCard 未在组件契约中声明"
+          },
+          {
+            "code": "PROP_TYPE",
+            "path": "/elementsMap/ChartPro_5iuem1i55x/config/props/configField",
+            "elementId": "ChartPro_5iuem1i55x",
+            "message": "props.configField 期望 object，实际为 string"
+          }
+        ],
+        "catalogCoverage": "high"
+      },
+      "finishReason": "stop",
+      "truncated": false,
+      "schemaPath": "D:\\work\\fx-project\\service\\free-code\\docs\\eval\\live\\2026-11-11-run3\\schemas\\P2-G11.json",
+      "error": null
+    }
+  ]
+}
