@@ -10,6 +10,11 @@ import org.springframework.stereotype.Service;
 import org.springframework.util.StringUtils;
 import org.springframework.web.client.RestTemplate;
 
+import javax.crypto.Mac;
+import javax.crypto.spec.SecretKeySpec;
+import java.net.URLEncoder;
+import java.nio.charset.StandardCharsets;
+import java.util.Base64;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
@@ -30,6 +35,7 @@ public class EvalAlertService {
     private final boolean enabled;
     private final String type;
     private final String webhook;
+    private final String secret;
     private final double minSchemaRate;
     private final Map<String, Long> sent = new ConcurrentHashMap<>();
 
@@ -37,11 +43,13 @@ public class EvalAlertService {
                             @Value("${ai.eval.alert.enabled:false}") boolean enabled,
                             @Value("${ai.eval.alert.type:generic}") String type,
                             @Value("${ai.eval.alert.webhook:}") String webhook,
+                            @Value("${ai.eval.alert.secret:}") String secret,
                             @Value("${ai.eval.alert.min-schema-rate:0.9}") double minSchemaRate) {
         this.evalDriftService = evalDriftService;
         this.enabled = enabled;
         this.type = StringUtils.hasText(type) ? type.trim().toLowerCase() : "generic";
         this.webhook = webhook == null ? "" : webhook.trim();
+        this.secret = secret == null ? "" : secret.trim();
         this.minSchemaRate = minSchemaRate;
         SimpleClientHttpRequestFactory factory = new SimpleClientHttpRequestFactory();
         factory.setConnectTimeout(3000);
@@ -110,15 +118,50 @@ public class EvalAlertService {
         try {
             HttpHeaders headers = new HttpHeaders();
             headers.setContentType(MediaType.APPLICATION_JSON);
-            Object body = "feishu".equals(type)
-                    ? Map.of("msg_type", "text", "content", Map.of("text", text))
-                    : Map.of("text", text);
-            restTemplate.postForEntity(webhook, new HttpEntity<>(body, headers), String.class);
+            String target = webhook;
+            Object body;
+            if ("feishu".equals(type)) {
+                body = Map.of("msg_type", "text", "content", Map.of("text", text));
+            } else if ("dingtalk".equals(type)) {
+                body = Map.of("msgtype", "text", "text", Map.of("content", text));
+                if (StringUtils.hasText(secret)) {
+                    target = dingTalkSignedUrl(webhook, secret);
+                }
+            } else {
+                body = Map.of("text", text);
+            }
+            String response = restTemplate.postForObject(target,
+                    new HttpEntity<>(body, headers), String.class);
+            if ("dingtalk".equals(type) && StringUtils.hasText(response)
+                    && !response.contains("\"errcode\":0")) {
+                log.warn("钉钉告警返回失败: {}", response);
+                return false;
+            }
+            if ("feishu".equals(type) && StringUtils.hasText(response)
+                    && !response.contains("\"code\":0")) {
+                log.warn("飞书告警返回失败: {}", response);
+                return false;
+            }
             return true;
         } catch (Exception e) {
             log.warn("P2 评测告警发送失败: type={}, error={}", type, e.getMessage());
             return false;
         }
+    }
+
+    /**
+     * 钉钉自定义机器人加签：timestamp + "\n" + secret，HmacSHA256 后 Base64。
+     */
+    static String dingTalkSignedUrl(String webhook, String secret) throws Exception {
+        long timestamp = System.currentTimeMillis();
+        String stringToSign = timestamp + "\n" + secret;
+        Mac mac = Mac.getInstance("HmacSHA256");
+        mac.init(new SecretKeySpec(secret.getBytes(StandardCharsets.UTF_8), "HmacSHA256"));
+        String sign = Base64.getEncoder().encodeToString(
+                mac.doFinal(stringToSign.getBytes(StandardCharsets.UTF_8)));
+        String encoded = URLEncoder.encode(sign, StandardCharsets.UTF_8);
+        return webhook + (webhook.contains("?") ? "&" : "?")
+                + "timestamp=" + timestamp + "&sign=" + encoded;
     }
 
     private Map<String, Object> result(boolean sentOk, String reason, String runId) {

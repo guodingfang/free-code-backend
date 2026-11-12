@@ -36,9 +36,10 @@ ai:
     live-root: ${AI_EVAL_LIVE_ROOT:../docs/eval/live}
     alert:
       enabled: ${AI_EVAL_ALERT_ENABLED:false}
-      # generic / feishu
+      # generic / feishu / dingtalk
       type: ${AI_EVAL_ALERT_TYPE:generic}
       webhook: ${AI_EVAL_ALERT_WEBHOOK:}
+      secret: ${AI_EVAL_ALERT_SECRET:}
       min-schema-rate: ${AI_EVAL_ALERT_MIN_SCHEMA_RATE:0.9}
   provider:
     # 仅用于 /api/ai/config 展示；协议固定为标准 `/chat/completions` 对话接口
