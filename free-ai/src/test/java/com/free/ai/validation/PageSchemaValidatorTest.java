@@ -35,7 +35,8 @@ class PageSchemaValidatorTest {
             catalog.addObject().put("type", "metric-card");
             return catalog;
         };
-        validator = new PageSchemaValidator(catalogProvider, contractProvider, resourceClient);
+        validator = new PageSchemaValidator(catalogProvider, contractProvider, resourceClient,
+                new ComponentPropsChecker(contractProvider));
         when(resourceClient.snapshot()).thenReturn(snapshot(
                 Set.of("ds_contract"), Set.of("tradeType"), Set.of("month"), Set.of("101")));
     }

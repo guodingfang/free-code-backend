@@ -3,6 +3,7 @@ package com.free.ai.semantic;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
+import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Component;
 import org.springframework.util.StringUtils;
 
@@ -22,7 +23,10 @@ import java.util.Set;
  * 只补缺失/明显错误的绑定字段，不覆盖用户已有布局与文案。
  */
 @Component
+@RequiredArgsConstructor
 public class BindingNormalizer {
+
+    private final ReferenceApiNormalizer referenceApiNormalizer;
 
     public List<String> apply(JsonNode schema, JsonNode referencePages) {
         if (schema == null || !schema.isObject() || referencePages == null || !referencePages.isArray()) {
@@ -36,7 +40,7 @@ public class BindingNormalizer {
         Map<String, List<ObjectNode>> refElements = referenceElements(referencePages);
         Map<String, ObjectNode> refById = referenceById(referencePages);
         List<String> warnings = new ArrayList<>();
-        normalizeReferenceApis(schema, referencePages, warnings);
+        referenceApiNormalizer.normalize(schema, referencePages, warnings);
         int cards = 0;
         int charts = 0;
         int tables = 0;
@@ -97,125 +101,6 @@ public class BindingNormalizer {
                     + " 个、表格 " + tables + " 个、筛选 " + filters + " 个；请复核字段口径");
         }
         return warnings;
-    }
-
-    private void normalizeReferenceApis(JsonNode schema, JsonNode referencePages,
-                                        List<String> warnings) {
-        JsonNode apis = schema.get("apis");
-        if (apis == null || !apis.isObject()) {
-            return;
-        }
-        Map<String, JsonNode> refByUrl = new LinkedHashMap<>();
-        Map<String, JsonNode> refFilters = new LinkedHashMap<>();
-        for (JsonNode page : referencePages) {
-            JsonNode refApis = page.get("apis");
-            if (refApis != null && refApis.isArray()) {
-                for (JsonNode api : refApis) {
-                    String code = text(api, "dataSourceCode");
-                    String url = text(api, "url");
-                    if (StringUtils.hasText(code) && StringUtils.hasText(url)) {
-                        refByUrl.putIfAbsent(normalizeUrl(url), api);
-                    }
-                }
-            }
-            JsonNode elements = page.get("elements");
-            if (elements != null && elements.isArray()) {
-                for (JsonNode element : elements) {
-                    String type = text(element, "type");
-                    if (!"Select".equals(type) && !"Cascader".equals(type)
-                            && !"DatePickerRange".equals(type)) {
-                        continue;
-                    }
-                    String name = text(element.path("props").path("formItem"), "name");
-                    if (StringUtils.hasText(name) && element.get("api") instanceof ObjectNode) {
-                        refFilters.putIfAbsent(type + "|" + name, element);
-                    }
-                }
-            }
-        }
-
-        int normalized = 0;
-        var apiFields = apis.fields();
-        while (apiFields.hasNext()) {
-            var entry = apiFields.next();
-            if (!(entry.getValue() instanceof ObjectNode api)) {
-                continue;
-            }
-            if ("dataSource".equals(text(api, "sourceType"))) {
-                api.put("sourceType", "api");
-            }
-            String url = text(api, "url");
-            if (!StringUtils.hasText(url)) {
-                continue;
-            }
-            JsonNode ref = refByUrl.get(normalizeUrl(url));
-            if (ref == null) {
-                continue;
-            }
-            String code = text(ref, "dataSourceCode");
-            if (!StringUtils.hasText(code)) {
-                continue;
-            }
-            api.put("sourceType", "api");
-            api.put("dataSourceCode", code);
-            ObjectNode source = object(api, "source");
-            source.put("mode", "reference");
-            String moduleId = text(schema, "moduleId");
-            if (StringUtils.hasText(moduleId)) {
-                source.put("moduleId", moduleId);
-            }
-            normalized++;
-        }
-        if (normalized > 0) {
-            warnings.add("已把 " + normalized + " 个内联接口归一为平台数据源引用");
-        }
-
-        int transformed = 0;
-        JsonNode elementsMap = schema.get("elementsMap");
-        if (elementsMap != null && elementsMap.isObject()) {
-            var elements = elementsMap.fields();
-            while (elements.hasNext()) {
-                var entry = elements.next();
-                if (!(entry.getValue() instanceof ObjectNode element)) {
-                    continue;
-                }
-                String type = text(element, "type");
-                if (!"Select".equals(type) && !"Cascader".equals(type)
-                        && !"DatePickerRange".equals(type)) {
-                    continue;
-                }
-                ObjectNode config = object(element, "config");
-                JsonNode apiConfig = config.get("api");
-                if (!(apiConfig instanceof ObjectNode) || !StringUtils.hasText(text(apiConfig, "apiId"))) {
-                    continue;
-                }
-                String name = text(config.path("props").path("formItem"), "name");
-                JsonNode ref = refFilters.get(type + "|" + name);
-                if (ref == null || !(ref.get("api") instanceof ObjectNode refApi)) {
-                    continue;
-                }
-                ObjectNode target = object(config, "api");
-                JsonNode transforms = refApi.get("transforms");
-                if (transforms != null && !transforms.isNull()
-                        && (!target.hasNonNull("transforms") || target.get("transforms").isEmpty())) {
-                    target.set("transforms", transforms.deepCopy());
-                    transformed++;
-                }
-                copyIfMissing(target, refApi, "sourceField");
-                copyIfMissing(target, refApi, "dictType");
-            }
-        }
-        if (transformed > 0) {
-            warnings.add("已从参考页面补齐 " + transformed + " 个筛选器的 transforms");
-        }
-    }
-
-    private String normalizeUrl(String url) {
-        if (url == null) {
-            return "";
-        }
-        int query = url.indexOf('?');
-        return query < 0 ? url.trim() : url.substring(0, query).trim();
     }
 
     private boolean isDataComponent(String type) {
@@ -505,7 +390,8 @@ public class BindingNormalizer {
         }
     }
 
-    private boolean trimChartSeries(ObjectNode props) {        JsonNode grids = props.get("grids");
+    private boolean trimChartSeries(ObjectNode props) {
+        JsonNode grids = props.get("grids");
         if (grids == null || !grids.isArray() || grids.isEmpty()) {
             return false;
         }

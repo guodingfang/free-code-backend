@@ -939,7 +939,8 @@ public class AiChatService {
         return null;
     }
 
-    private String resolvePageId(ChatStreamDTO dto) {        if (StringUtils.hasText(dto.getPageId())) {
+    private String resolvePageId(ChatStreamDTO dto) {
+        if (StringUtils.hasText(dto.getPageId())) {
             return dto.getPageId().trim();
         }
         JsonNode schema = dto.getContext().getPageSchema();
@@ -962,7 +963,8 @@ public class AiChatService {
                 && ("page_plan".equals(existing) || "page_generate".equals(existing));
     }
 
-    private void ensureConfigured() {        if (!properties.isEnabled()) {
+    private void ensureConfigured() {
+        if (!properties.isEnabled()) {
             throw new BusinessException(ResultCode.BUSINESS_ERROR, "AI 功能已禁用");
         }
         if (!StringUtils.hasText(properties.getProvider().getApiKey())) {

@@ -14,7 +14,6 @@ import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
-import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.regex.Matcher;
@@ -32,9 +31,6 @@ import java.util.regex.Pattern;
 public class PageSchemaValidator {
 
     private static final int MAX_ISSUES = 100;
-    private static final Set<String> PRIMITIVE_TYPES = Set.of(
-            "string", "number", "integer", "int", "long", "float", "double",
-            "boolean", "bool", "object", "array");
 
     /** 需要数据绑定的展示型组件 */
     private static final Set<String> DATA_COMPONENTS = Set.of(
@@ -46,6 +42,7 @@ public class PageSchemaValidator {
     private final ComponentCatalogProvider catalogProvider;
     private final ComponentContractProvider contractProvider;
     private final PageResourceClient resourceClient;
+    private final ComponentPropsChecker componentPropsChecker;
 
     public ValidationResult validate(JsonNode schema) {
         List<ValidationIssue> errors = new ArrayList<>();
@@ -102,7 +99,7 @@ public class PageSchemaValidator {
             checkComponentTypes(byId, catalog, errors, seen);
             checkChildTypes(byId, catalog, errors, seen);
         }
-        String coverage = checkProps(byId, catalog, warnings, seen);
+        String coverage = componentPropsChecker.check(byId, warnings, seen);
         checkResources(schema, warnings, errors, seen);
         checkBindingCoverage(elementsMap, warnings, seen);
         checkBindingRefs(schema, elementsMap, errors, warnings, seen);
@@ -475,166 +472,6 @@ public class PageSchemaValidator {
     }
 
     // ---------------------------------------------------------------- props
-
-    private String checkProps(Map<String, JsonNode> byId, Catalog catalog,
-                              List<ValidationIssue> warnings, Set<String> seen) {
-        Set<String> types = new LinkedHashSet<>();
-        Set<String> withContract = new HashSet<>();
-        Map<String, ComponentContractProvider.ComponentContract> contracts = new LinkedHashMap<>();
-        for (Map.Entry<String, JsonNode> entry : byId.entrySet()) {
-            String type = text(entry.getValue(), "type");
-            if (!StringUtils.hasText(type)) {
-                continue;
-            }
-            types.add(type);
-            JsonNode propsNode = entry.getValue().get("props");
-            String propsPath = "/elementsMap/" + entry.getKey() + "/props";
-            if (propsNode == null || !propsNode.isObject()) {
-                JsonNode config = entry.getValue().get("config");
-                if (config != null && config.isObject()) {
-                    propsNode = config.get("props");
-                    propsPath = "/elementsMap/" + entry.getKey() + "/config/props";
-                }
-            }
-            if (propsNode == null || !propsNode.isObject()) {
-                continue;
-            }
-            ComponentContractProvider.ComponentContract contract = contracts.computeIfAbsent(
-                    type, contractProvider::get);
-            if (contract == null || !contract.available()) {
-                continue;
-            }
-            if (!contract.hasProps()) {
-                continue;
-            }
-            withContract.add(type);
-            Map<String, JsonNode> flattened = new LinkedHashMap<>();
-            flattenProps(propsNode, "", flattened);
-            for (Map.Entry<String, JsonNode> prop : flattened.entrySet()) {
-                String key = prop.getKey();
-                JsonNode expected = findDeclared(contract.propsSchema(), key);
-                String path = propsPath + "/" + key;
-                if (expected == null) {
-                    add(warnings, seen, issue("UNKNOWN_PROP", path, entry.getKey(),
-                            "props." + key + " 未在组件契约中声明"));
-                    continue;
-                }
-                checkPropType(expected, prop.getValue(), path, entry.getKey(), warnings, seen);
-            }
-        }
-        if (types.isEmpty()) {
-            return "low";
-        }
-        double ratio = (double) withContract.size() / types.size();
-        if (ratio >= 0.9) {
-            return "high";
-        }
-        if (ratio >= 0.6) {
-            return "medium";
-        }
-        return "low";
-    }
-
-    private void flattenProps(JsonNode node, String prefix, Map<String, JsonNode> result) {
-        var fields = node.fields();
-        while (fields.hasNext()) {
-            var entry = fields.next();
-            String key = prefix.isEmpty() ? entry.getKey() : prefix + "." + entry.getKey();
-            JsonNode value = entry.getValue();
-            if (value != null && value.isObject() && !value.isEmpty()) {
-                flattenProps(value, key, result);
-            } else {
-                result.put(key, value);
-            }
-        }
-    }
-
-    private JsonNode findDeclared(JsonNode propsSchema, String key) {
-        JsonNode exact = propsSchema.get(key);
-        if (exact != null) {
-            return exact;
-        }
-        String top = key.contains(".") ? key.substring(0, key.indexOf('.')) : key;
-        JsonNode topNode = propsSchema.get(top);
-        if (topNode != null) {
-            return topNode;
-        }
-        var names = propsSchema.fieldNames();
-        while (names.hasNext()) {
-            String declared = names.next();
-            if (declared.startsWith(key + ".") || declared.startsWith(key + "[")) {
-                return propsSchema.get(declared);
-            }
-        }
-        return null;
-    }
-
-    private void checkPropType(JsonNode expected, JsonNode value, String path, String elementId,
-                               List<ValidationIssue> warnings, Set<String> seen) {
-        if (value == null || value.isNull()) {
-            return;
-        }
-        if (expected.isTextual()) {
-            String type = expected.asText().toLowerCase(Locale.ROOT);
-            if (PRIMITIVE_TYPES.contains(type) && !matchesType(type, value)) {
-                add(warnings, seen, issue("PROP_TYPE", path, elementId,
-                        "props." + lastSegment(path) + " 期望 " + type + "，实际为 " + actualType(value)));
-            }
-            return;
-        }
-        if (!expected.isObject()) {
-            return;
-        }
-        if (expected.path("opaque").asBoolean(false)) {
-            return;
-        }
-        String type = expected.path("type").asText("").toLowerCase(Locale.ROOT);
-        if (!PRIMITIVE_TYPES.contains(type)) {
-            return;
-        }
-        if (!matchesType(type, value)) {
-            add(warnings, seen, issue("PROP_TYPE", path, elementId,
-                    "props." + lastSegment(path) + " 期望 " + type + "，实际为 " + actualType(value)));
-        }
-    }
-
-    private boolean matchesType(String expected, JsonNode value) {
-        return switch (expected) {
-            case "string" -> value.isTextual();
-            case "number", "float", "double" -> value.isNumber();
-            case "integer", "int", "long" -> value.isIntegralNumber() || value.isNumber();
-            case "boolean", "bool" -> value.isBoolean();
-            case "object" -> value.isObject();
-            case "array" -> value.isArray();
-            default -> true;
-        };
-    }
-
-    private String actualType(JsonNode value) {
-        if (value.isTextual()) {
-            return "string";
-        }
-        if (value.isNumber()) {
-            return "number";
-        }
-        if (value.isBoolean()) {
-            return "boolean";
-        }
-        if (value.isArray()) {
-            return "array";
-        }
-        if (value.isObject()) {
-            return "object";
-        }
-        return value.getNodeType().name().toLowerCase(Locale.ROOT);
-    }
-
-    private String lastSegment(String path) {
-        int index = path.lastIndexOf('/');
-        return index >= 0 ? path.substring(index + 1) : path;
-    }
-
-    // ---------------------------------------------------------------- 资源
 
     private void checkResources(JsonNode schema, List<ValidationIssue> warnings,
                                 List<ValidationIssue> errors, Set<String> seen) {
