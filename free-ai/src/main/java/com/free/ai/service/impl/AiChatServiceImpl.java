@@ -1,5 +1,6 @@
 package com.free.ai.service.impl;
 import com.free.ai.service.StructuredWarnings;
+import com.free.ai.service.support.ChatContextPreparer;
 import com.free.ai.service.ResultParser;
 import com.free.ai.service.ParsedResult;
 import com.free.ai.service.SseEventWriter;
@@ -81,6 +82,7 @@ public class AiChatServiceImpl implements AiChatService {
     private final PageRepairService pageRepairService;
     private final PageParseRepairService pageParseRepairService;
     private final SemanticContextEnricher semanticContextEnricher;
+    private final ChatContextPreparer contextPreparer;
     private final PlatformResourceCatalog platformResourceCatalog;
     private final ComponentCatalogEnricher componentCatalogEnricher;
     private final ComponentCatalogProvider componentCatalogProvider;
@@ -146,15 +148,15 @@ public class AiChatServiceImpl implements AiChatService {
         AiProperties.SceneOptions options = optionsFor(scene);
         String requestedModel = modelOf(options);
         String promptVersion = scene.promptVersion();
-        ContextInfo contextInfo = validateContext(dto, scene);
-        String pageId = resolvePageId(dto);
+        ChatContextPreparer.ContextInfo contextInfo = contextPreparer.validate(dto, scene);
+        String pageId = contextPreparer.pageId(dto);
 
         // 会话归属/场景校验放在配额之前，避免为非法请求占用用户额度
         AiConversationDoc conversation = null;
         if (StringUtils.hasText(dto.getConversationId())) {
             conversation = conversationService.getOwned(dto.getConversationId(), userId);
             if (!scene.code().equals(conversation.getScene())
-                    && !compatibleScene(scene.code(), conversation.getScene())) {
+                    && !contextPreparer.compatibleScene(scene.code(), conversation.getScene())) {
                 throw new BusinessException(ResultCode.BUSINESS_ERROR, "会话场景与请求场景不一致");
             }
         }
@@ -188,14 +190,14 @@ public class AiChatServiceImpl implements AiChatService {
             // 页面场景：先注入真实资源目录（AI 助手直接生成时没有 Plan，模型只能靠它）
             if (scene.producesPageSchema()) {
                 PlatformResourceCatalog.CatalogResult catalog =
-                        platformResourceCatalog.build(dto.getMessage(), moduleIdOf(dto));
+                        platformResourceCatalog.build(dto.getMessage(), contextPreparer.moduleId(dto));
                 platformResources = catalog.payload();
                 if (platformResources != null && !platformResources.isEmpty()) {
                     dto.getContext().getExtra().put("platformResources", platformResources);
                 }
                 enrichWarnings.addAll(catalog.warnings());
-                fillAndEnrichComponentCatalog(dto);
-                referencePages = referencePageClient.fetch(dto.getMessage(), moduleIdOf(dto), 3);
+                contextPreparer.fillComponentCatalog(dto);
+                referencePages = referencePageClient.fetch(dto.getMessage(), contextPreparer.moduleId(dto), 3);
                 if (referencePages != null && !referencePages.isEmpty()) {
                     dto.getContext().getExtra().put("referencePages", referencePages);
                 }
@@ -880,99 +882,6 @@ public class AiChatServiceImpl implements AiChatService {
         emitter.onTimeout(() -> abort(state));
     }
 
-    private ContextInfo validateContext(ChatStreamDTO dto, AiSceneHandler scene) {
-        JsonNode schema = dto.getContext().getPageSchema();
-        if (scene.requiresPageSchema() && (schema == null || schema.isNull() || !schema.isObject())) {
-            throw new BusinessException(ResultCode.PARAM_ERROR, "context.pageSchema 必须是 JSON 对象");
-        }
-        int maxInputChars = properties.getLimits().getMaxInputChars();
-        if (maxInputChars > 0 && dto.getMessage().length() > maxInputChars) {
-            throw new BusinessException(ResultCode.PARAM_ERROR, "message 超过长度上限");
-        }
-        byte[] contextBytes = aiJson.writeBytes(dto.getContext());
-        if (contextBytes.length > properties.getLimits().getMaxContextBytes()) {
-            throw new BusinessException(ResultCode.PARAM_ERROR,
-                    "上下文超过 " + properties.getLimits().getMaxContextBytes() + " 字节上限");
-        }
-        int schemaBytes = schema != null && schema.isObject() ? aiJson.writeBytes(schema).length : 0;
-        return new ContextInfo(contextBytes.length, schemaBytes);
-    }
-
-    /** 补齐组件目录，并注入真实 prop 名 / 可绑定字段；失败不影响生成 */
-    private void fillAndEnrichComponentCatalog(ChatStreamDTO dto) {
-        if (dto.getContext() == null) {
-            return;
-        }
-        JsonNode catalog = dto.getContext().getComponentCatalog();
-        if (catalog == null || catalog.isNull() || catalog.isEmpty()) {
-            try {
-                JsonNode fetched = componentCatalogProvider.fetchCatalog();
-                if (fetched != null && !fetched.isEmpty()) {
-                    dto.getContext().setComponentCatalog(fetched);
-                    catalog = fetched;
-                }
-            } catch (RuntimeException e) {
-                log.debug("组件目录补齐失败，跳过 prop 注入: {}", e.getMessage());
-                return;
-            }
-        }
-        componentCatalogEnricher.enrich(catalog);
-    }
-
-    /** 从 context.extra 或 pageSchema 上取 moduleId，用于筛选指标 / 资源目录 */
-    private Long moduleIdOf(ChatStreamDTO dto) {
-        if (dto.getContext() == null) {
-            return null;
-        }
-        Long fromExtra = parseLong(dto.getContext().getExtra().get("moduleId"));
-        if (fromExtra != null) {
-            return fromExtra;
-        }
-        JsonNode schema = dto.getContext().getPageSchema();
-        return schema != null && schema.isObject() ? parseLong(schema.get("moduleId")) : null;
-    }
-
-    private Long parseLong(JsonNode node) {
-        if (node == null || node.isNull()) {
-            return null;
-        }
-        if (node.isNumber()) {
-            return node.asLong();
-        }
-        if (node.isTextual()) {
-            try {
-                return Long.parseLong(node.asText().trim());
-            } catch (NumberFormatException e) {
-                return null;
-            }
-        }
-        return null;
-    }
-
-    private String resolvePageId(ChatStreamDTO dto) {
-        if (StringUtils.hasText(dto.getPageId())) {
-            return dto.getPageId().trim();
-        }
-        JsonNode schema = dto.getContext().getPageSchema();
-        if (schema == null || !schema.isObject()) {
-            return null;
-        }
-        JsonNode pageId = schema.get("pageId");
-        if (pageId == null || pageId.isNull()) {
-            return null;
-        }
-        return pageId.isTextual() || pageId.isNumber() ? pageId.asText() : null;
-    }
-
-    /**
-     * 允许从已有页面会话继续「按规划生成」：规划接口本身不新建会话，
-     * 前端通常复用同一个 page_generate 会话。
-     */
-    private boolean compatibleScene(String requested, String existing) {
-        return "page_generate_from_plan".equals(requested)
-                && ("page_plan".equals(existing) || "page_generate".equals(existing));
-    }
-
     private void ensureConfigured() {
         if (!properties.isEnabled()) {
             throw new BusinessException(ResultCode.BUSINESS_ERROR, "AI 功能已禁用");
@@ -1011,9 +920,6 @@ public class AiChatServiceImpl implements AiChatService {
 
     private long durationToMillis(Duration value) {
         return value != null ? value.toMillis() : 0L;
-    }
-
-    private record ContextInfo(int contextBytes, int schemaBytes) {
     }
 
     private record UsageNumbers(int promptTokens, int completionTokens, int totalTokens, boolean estimated) {
