@@ -60,6 +60,8 @@ knowledge:
   internal:
     # /internal/** 调用凭证；为空时内部接口拒绝所有请求（默认安全）。
     token: ${KNOWLEDGE_INTERNAL_TOKEN:}
+    # 调用 free-system /internal/** 的凭证；必须与 free-system 的 internal.token 一致。
+    token-for-system: ${INTERNAL_TOKEN:}
   upload:
     # 文件上传：容器层 multipart 限制之外的业务兜底。
     max-file-bytes: ${KNOWLEDGE_UPLOAD_MAX_BYTES:52428800}

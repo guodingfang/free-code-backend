@@ -5,6 +5,7 @@ import com.free.common.constant.ResultCode;
 import com.free.common.exception.BusinessException;
 import com.free.common.security.UserContext;
 import com.free.page.client.system.UserRoleClient;
+import com.free.page.client.system.AuditClient;
 import com.free.page.mapper.PgPageAclMapper;
 import com.free.page.mapper.PgPageMapper;
 import com.free.page.model.dto.PageAclGrantDTO;
@@ -37,6 +38,7 @@ public class PageAclService {
     private final PgPageAclMapper aclMapper;
     private final PgPageMapper pageMapper;
     private final UserRoleClient userRoleClient;
+    private final AuditClient auditClient;
 
     public List<PgPageAcl> list(Long pageId) {
         PageAclContext context = context(pageId);
@@ -73,6 +75,8 @@ public class PageAclService {
         acl.setPermission(permission);
         acl.setCreatedBy(UserContext.getUsername());
         aclMapper.insert(acl);
+        auditClient.record("PAGE_ACL_GRANT", "授予页面权限", "page", dto.getPageId(),
+                subjectType + ":" + dto.getSubjectId() + " -> " + permission);
         return acl;
     }
 
@@ -83,6 +87,8 @@ public class PageAclService {
         }
         assertOwnerOrAdmin(context(acl.getPageId()));
         aclMapper.deleteById(id);
+        auditClient.record("PAGE_ACL_REVOKE", "撤销页面权限", "page", acl.getPageId(),
+                acl.getSubjectType() + ":" + acl.getSubjectId() + " -> " + acl.getPermission());
     }
 
     public void assertView(Long pageId) {

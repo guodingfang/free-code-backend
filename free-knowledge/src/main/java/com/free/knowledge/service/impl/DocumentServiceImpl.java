@@ -8,6 +8,7 @@ import com.free.common.constant.ResultCode;
 import com.free.common.core.PageResult;
 import com.free.common.exception.BusinessException;
 import com.free.knowledge.client.qdrant.QdrantClient;
+import com.free.knowledge.client.system.AuditClient;
 import com.free.knowledge.config.KnowledgeProperties;
 import com.free.knowledge.convert.DocumentConverter;
 import com.free.knowledge.mapper.RqChunkMapper;
@@ -85,6 +86,7 @@ public class DocumentServiceImpl implements DocumentService {
     private final MetricLinkSuggester metricLinkSuggester;
     private final MetricSuggestionService metricSuggestionService;
     private final DocumentAclService documentAclService;
+    private final AuditClient auditClient;
 
     @Override
     public PageResult<DocumentVO> list(DocumentListDTO dto) {
@@ -259,6 +261,8 @@ public class DocumentServiceImpl implements DocumentService {
             ImportResultVO result = documentConverter.toImportResult(document, documentVersion);
             result.setUnchanged(false);
             fillSourceResult(result, document);
+            auditClient.record("DOCUMENT_IMPORT", "导入文档", "document",
+                    document.getId(), document.getTitle());
             return result;
         } catch (RuntimeException e) {
             jobService.fail(jobId, "INGEST_FAILED", errorMessage(e),
@@ -449,6 +453,8 @@ public class DocumentServiceImpl implements DocumentService {
                     null, "status"));
         }
         documentMapper.updateById(document);
+        auditClient.record("DOCUMENT_UPDATE", "更新文档", "document",
+                document.getId(), document.getTitle());
         return documentConverter.toVO(document, findVersion(document.getId(), document.getCurrentVersion()));
     }
 
@@ -464,6 +470,7 @@ public class DocumentServiceImpl implements DocumentService {
         documentMapper.deleteById(id);
         // 派生索引清理是 fail-open：Qdrant 不可用时旧 point 会被检索回表复核丢弃
         qdrantClient.deleteByDocumentId(id);
+        auditClient.record("DOCUMENT_DELETE", "删除文档", "document", id, null);
     }
 
     @Override

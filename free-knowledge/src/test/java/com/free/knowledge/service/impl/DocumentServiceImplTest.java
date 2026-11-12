@@ -3,6 +3,7 @@ package com.free.knowledge.service.impl;
 import com.baomidou.mybatisplus.core.MybatisConfiguration;
 import com.baomidou.mybatisplus.core.metadata.TableInfoHelper;
 import com.free.knowledge.client.qdrant.QdrantClient;
+import com.free.knowledge.client.system.AuditClient;
 import com.free.knowledge.config.KnowledgeProperties;
 import com.free.knowledge.convert.DocumentConverter;
 import com.free.knowledge.mapper.RqChunkMapper;
@@ -57,6 +58,7 @@ class DocumentServiceImplTest {
     private final MetricLinkSuggester metricLinkSuggester = mock(MetricLinkSuggester.class);
     private final MetricSuggestionService metricSuggestionService = mock(MetricSuggestionService.class);
     private final DocumentAclService documentAclService = mock(DocumentAclService.class);
+    private final AuditClient auditClient = mock(AuditClient.class);
     private final KnowledgeProperties properties = new KnowledgeProperties();
     private final ChunkTypeClassifier classifier = new ChunkTypeClassifier();
     private final MarkdownParser markdownParser = new MarkdownParser();
@@ -67,7 +69,7 @@ class DocumentServiceImplTest {
             documentMapper, versionMapper, chunkMapper, contentRepository,
             markdownParser, chunker, classifier, properties, jobService,
             docLinkService, converter, qdrantClient, metricLinkSuggester, metricSuggestionService,
-            documentAclService);
+            documentAclService, auditClient);
     {
         when(documentAclService.canRead(any())).thenReturn(true);
     }

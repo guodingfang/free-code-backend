@@ -30,7 +30,7 @@ public class UserRoleClient {
     private final RestTemplate loadBalancedRestTemplate;
     private final Map<Long, CacheEntry> cache = new ConcurrentHashMap<>();
 
-    @Value("${internal.token:${INTERNAL_TOKEN:}}")
+    @Value("${internal.token-for-system:${INTERNAL_TOKEN:}}")
     private String internalToken;
 
     public Set<Long> roleIds(Long userId) {

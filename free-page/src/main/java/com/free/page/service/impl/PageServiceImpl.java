@@ -9,6 +9,7 @@ import com.free.common.exception.BusinessException;
 import com.free.page.client.knowledge.KnowledgeIndexClient;
 import com.free.page.client.system.UserNameClient;
 import com.free.page.client.system.UserRoleClient;
+import com.free.page.client.system.AuditClient;
 import com.free.page.convert.PageConverter;
 import com.free.page.mapper.PgPageEnvMapper;
 import com.free.page.mapper.PgPageMapper;
@@ -78,6 +79,7 @@ public class PageServiceImpl implements PageService {
     private final PageConverter pageConverter;
     private final PageAclService pageAclService;
     private final UserRoleClient userRoleClient;
+    private final AuditClient auditClient;
 
     @Override
     public PageResult<PageMetaVO> list(Integer page, Integer pageSize, String keyword, String status,
@@ -155,6 +157,7 @@ public class PageServiceImpl implements PageService {
         schema.setUpdatedAt(LocalDateTime.now());
         schemaRepository.save(schema);
 
+        auditClient.record("PAGE_CREATE", "新建页面", "page", page.getId(), page.getName());
         return pageConverter.toMetaVO(page);
     }
 
@@ -363,6 +366,7 @@ public class PageServiceImpl implements PageService {
         }
         pageMapper.updateById(page);
 
+        auditClient.record("PAGE_UPDATE", "保存页面", "page", id, page.getName());
         return pageConverter.toMetaVO(page);
     }
 
@@ -373,6 +377,7 @@ public class PageServiceImpl implements PageService {
             throw new BusinessException(ResultCode.NOT_FOUND, "页面不存在");
         }
         pageMapper.deleteById(id); // 逻辑删除
+        auditClient.record("PAGE_DELETE", "删除页面", "page", id, page.getName());
     }
 
     @Override
@@ -422,6 +427,8 @@ public class PageServiceImpl implements PageService {
             schedulePageIndex(id, page.getName(), page.getModuleId(), schema, newVersion);
         }
 
+        auditClient.record("PAGE_PUBLISH", "发布页面", "page", id,
+                page.getName() + " -> " + targetEnv + " v" + newVersion);
         return pageConverter.toMetaVO(page);
     }
 

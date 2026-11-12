@@ -3,6 +3,7 @@ package com.free.system.aspect;
 import com.free.system.mapper.SysLogMapper;
 import com.free.system.model.entity.SysLog;
 import com.free.common.security.UserContext;
+import com.free.system.security.SensitiveTextMasker;
 import jakarta.servlet.http.HttpServletRequest;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -48,7 +49,7 @@ public class AuditAspect {
 
             EvaluationContext ctx = buildContext(joinPoint, result);
             sysLog.setTargetId(resolve(ctx, auditLog.targetId(), 64));
-            sysLog.setDetail(resolve(ctx, auditLog.detail(), 500));
+            sysLog.setDetail(SensitiveTextMasker.mask(resolve(ctx, auditLog.detail(), 500)));
 
             logMapper.insert(sysLog);
         } catch (Exception e) {

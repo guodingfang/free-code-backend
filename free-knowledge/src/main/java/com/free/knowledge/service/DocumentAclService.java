@@ -4,6 +4,7 @@ import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.free.common.constant.ResultCode;
 import com.free.common.exception.BusinessException;
 import com.free.common.security.UserContext;
+import com.free.knowledge.client.system.AuditClient;
 import com.free.knowledge.client.system.UserRoleClient;
 import com.free.knowledge.mapper.RqDocumentAclMapper;
 import com.free.knowledge.mapper.RqDocumentMapper;
@@ -36,6 +37,7 @@ public class DocumentAclService {
     private final RqDocumentMapper documentMapper;
     private final RqDocumentAclMapper aclMapper;
     private final UserRoleClient userRoleClient;
+    private final AuditClient auditClient;
 
     public List<RqDocumentAcl> list(Long documentId) {
         RqDocument document = document(documentId);
@@ -71,6 +73,8 @@ public class DocumentAclService {
         acl.setPermission(permission);
         acl.setCreatedBy(UserContext.getUsername());
         aclMapper.insert(acl);
+        auditClient.record("DOCUMENT_ACL_GRANT", "授予文档权限", "document",
+                dto.getDocumentId(), subjectType + ":" + dto.getSubjectId() + " -> " + permission);
         return acl;
     }
 
@@ -81,6 +85,9 @@ public class DocumentAclService {
         }
         assertManage(document(acl.getDocumentId()));
         aclMapper.deleteById(id);
+        auditClient.record("DOCUMENT_ACL_REVOKE", "撤销文档权限", "document",
+                acl.getDocumentId(), acl.getSubjectType() + ":" + acl.getSubjectId()
+                        + " -> " + acl.getPermission());
     }
 
     public boolean canRead(RqDocument document) {
