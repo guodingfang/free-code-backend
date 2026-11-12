@@ -35,6 +35,7 @@ import com.free.knowledge.model.vo.SourceDocumentRef;
 import com.free.knowledge.repository.DocumentContentRepository;
 import com.free.knowledge.service.DocLinkService;
 import com.free.knowledge.service.DocumentService;
+import com.free.knowledge.service.DocumentAclService;
 import com.free.knowledge.service.JobService;
 import com.free.knowledge.service.MetricSuggestionService;
 import com.free.knowledge.service.support.ChunkTypeClassifier;
@@ -83,6 +84,7 @@ public class DocumentServiceImpl implements DocumentService {
     private final QdrantClient qdrantClient;
     private final MetricLinkSuggester metricLinkSuggester;
     private final MetricSuggestionService metricSuggestionService;
+    private final DocumentAclService documentAclService;
 
     @Override
     public PageResult<DocumentVO> list(DocumentListDTO dto) {
@@ -114,6 +116,7 @@ public class DocumentServiceImpl implements DocumentService {
         Page<RqDocument> result = documentMapper.selectPage(new Page<>(pageNo, pageSize), wrapper);
         Map<Long, RqDocumentVersion> currentVersions = loadCurrentVersions(result.getRecords());
         List<DocumentVO> list = result.getRecords().stream()
+                .filter(documentAclService::canRead)
                 .map(document -> documentConverter.toVO(document, currentVersions.get(document.getId())))
                 .toList();
         return PageResult.of(list, result.getTotal());
@@ -327,6 +330,7 @@ public class DocumentServiceImpl implements DocumentService {
 
     @Override
     public DocumentDetailVO detail(Long id) {
+        documentAclService.assertRead(id);
         RqDocument document = requireDocument(id);
         List<RqDocumentVersion> versions = versionMapper.selectList(
                 new LambdaQueryWrapper<RqDocumentVersion>()
@@ -377,6 +381,7 @@ public class DocumentServiceImpl implements DocumentService {
 
     @Override
     public PageResult<ChunkVO> listChunks(DocumentChunkListDTO dto) {
+        documentAclService.assertRead(dto.getDocumentId());
         RqDocument document = requireDocument(dto.getDocumentId());
         int version = dto.getVersion() != null
                 ? dto.getVersion()
@@ -398,6 +403,7 @@ public class DocumentServiceImpl implements DocumentService {
 
     @Override
     public PageResult<DocumentVersionVO> listVersions(DocumentVersionListDTO dto) {
+        documentAclService.assertRead(dto.getDocumentId());
         requireDocument(dto.getDocumentId());
         int pageNo = dto.getPage() != null && dto.getPage() > 0 ? dto.getPage() : 1;
         int pageSize = dto.getPageSize() != null ? Math.min(Math.max(dto.getPageSize(), 1), 100) : 20;
@@ -412,6 +418,7 @@ public class DocumentServiceImpl implements DocumentService {
     @Override
     @Transactional
     public DocumentVO update(DocumentUpdateDTO dto) {
+        documentAclService.assertEdit(dto.getId());
         RqDocument document = requireDocument(dto.getId());
         if (dto.getTitle() != null) {
             String title = dto.getTitle().trim();
@@ -448,6 +455,7 @@ public class DocumentServiceImpl implements DocumentService {
     @Override
     @Transactional
     public void delete(Long id) {
+        documentAclService.assertEdit(id);
         requireDocument(id);
         chunkMapper.delete(new LambdaQueryWrapper<RqChunk>()
                 .eq(RqChunk::getDocumentId, id));

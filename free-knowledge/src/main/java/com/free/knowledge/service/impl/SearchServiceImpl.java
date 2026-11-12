@@ -22,6 +22,7 @@ import com.free.knowledge.model.vo.RetrieveChunkVO;
 import com.free.knowledge.model.vo.SearchHitVO;
 import com.free.knowledge.model.vo.SearchResultVO;
 import com.free.knowledge.service.SearchService;
+import com.free.knowledge.service.DocumentAclService;
 import com.free.knowledge.service.support.KnowledgeConstants;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -76,6 +77,7 @@ public class SearchServiceImpl implements SearchService {
     private final EmbeddingClient embeddingClient;
     private final QdrantClient qdrantClient;
     private final KnowledgeProperties properties;
+    private final DocumentAclService documentAclService;
 
     @Override
     public SearchResultVO search(KnowledgeSearchDTO dto) {
@@ -216,8 +218,9 @@ public class SearchServiceImpl implements SearchService {
             RqDocument document = documentMap.get(chunk.getDocumentId());
             if (document == null
                     || !Objects.equals(chunk.getVersion(), document.getCurrentVersion())
-                    || !statusSet.contains(document.getStatus())) {
-                // 检索与回表之间文档被删除 / 发布新版本时直接丢弃，避免返回悬空引用
+                    || !statusSet.contains(document.getStatus())
+                    || !documentAclService.canRead(document)) {
+                // 检索与回表之间文档被删除 / 发布新版本 / 权限变化时直接丢弃
                 continue;
             }
             result.getList().add(toSearchHit(chunk, document, hit.getScore(), query));
@@ -351,7 +354,8 @@ public class SearchServiceImpl implements SearchService {
             return false;
         }
         if (!filters.statuses().contains(document.getStatus())
-                || !filters.sensitivities().contains(document.getSensitivity())) {
+                || !filters.sensitivities().contains(document.getSensitivity())
+                || !documentAclService.canRead(document)) {
             return false;
         }
         if (filters.moduleId() != null && !filters.moduleId().equals(document.getModuleId())) {

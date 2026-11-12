@@ -14,6 +14,8 @@ import com.free.knowledge.model.entity.RqChunk;
 import com.free.knowledge.model.entity.RqDocument;
 import com.free.knowledge.model.projection.ChunkSearchHit;
 import com.free.knowledge.model.vo.SearchResultVO;
+import com.free.knowledge.service.DocumentAclService;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.ArgumentCaptor;
@@ -30,6 +32,7 @@ import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyList;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
@@ -52,8 +55,16 @@ class SearchServiceImplTest {
     @Mock
     private QdrantClient qdrantClient;
 
+    @Mock
+    private DocumentAclService documentAclService;
+
     @InjectMocks
     private SearchServiceImpl searchService;
+
+    @BeforeEach
+    void allowDocuments() {
+        lenient().when(documentAclService.canRead(any())).thenReturn(true);
+    }
 
     @Test
     void appliesSafeDefaultsAndClampsTopK() {

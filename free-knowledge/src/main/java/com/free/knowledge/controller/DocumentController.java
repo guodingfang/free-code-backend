@@ -3,6 +3,7 @@ package com.free.knowledge.controller;
 import com.free.common.core.PageResult;
 import com.free.common.core.R;
 import com.free.common.dto.IdDTO;
+import com.free.common.security.RequirePerm;
 import com.free.common.security.UserContext;
 import com.free.knowledge.model.dto.ConfluenceImportDTO;
 import com.free.knowledge.model.dto.ConfluenceSyncDTO;
@@ -59,6 +60,7 @@ public class DocumentController {
     @Operation(summary = "上传文档文件",
             description = "multipart 上传 .md/.markdown/.txt/.pdf/.docx，解析为 Markdown 后走统一入库；"
                     + "documentId 为空表示新建文档")
+    @RequirePerm("knowledge:doc:upload")
     @PostMapping(value = "/upload", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
     public R<ImportResultVO> upload(@RequestParam("file") MultipartFile file,
                                     @ModelAttribute DocumentUploadDTO dto) {
@@ -68,6 +70,7 @@ public class DocumentController {
 
     @Operation(summary = "导入 Markdown 文档",
             description = "解析、切块并落库。documentId 为空表示新建文档；相同内容重复导入返回已有版本")
+    @RequirePerm("knowledge:doc:upload")
     @PostMapping("/import")
     public R<ImportResultVO> importDocument(@Valid @RequestBody DocumentImportDTO dto) {
         return R.ok(documentService.importDocument(dto, UserContext.getUserId(),
@@ -127,12 +130,14 @@ public class DocumentController {
     }
 
     @Operation(summary = "更新文档元数据", description = "只更新标题 / 归属 / 类型 / 标签 / 密级 / 状态，不更新正文")
+    @RequirePerm("knowledge:doc:update")
     @PostMapping("/update")
     public R<DocumentVO> update(@Valid @RequestBody DocumentUpdateDTO dto) {
         return R.ok(documentService.update(dto));
     }
 
     @Operation(summary = "删除文档", description = "软删除文档、版本与切块")
+    @RequirePerm("knowledge:doc:delete")
     @PostMapping("/delete")
     public R<Void> delete(@Valid @RequestBody IdDTO dto) {
         documentService.delete(dto.getId());
@@ -141,6 +146,7 @@ public class DocumentController {
 
     @Operation(summary = "重建索引",
             description = "按指定版本（缺省当前版本）重新解析 Mongo 原文并重建切块；不产生新版本")
+    @RequirePerm("knowledge:doc:update")
     @PostMapping("/reindex")
     public R<ReindexResultVO> reindex(@Valid @RequestBody DocumentReindexDTO dto) {
         return R.ok(documentService.reindex(dto, UserContext.getUserId(),
