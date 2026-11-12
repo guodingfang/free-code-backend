@@ -34,6 +34,7 @@ import com.free.page.repository.PageSchemaVersionRepository;
 import com.free.page.repository.TemplateSchemaRepository;
 import com.free.page.service.PageService;
 import com.free.page.service.PageAclService;
+import com.free.page.service.PageVersionQueryService;
 import com.free.page.service.TemplateService;
 import com.free.page.util.PageEnvSupport;
 import lombok.RequiredArgsConstructor;
@@ -80,6 +81,7 @@ public class PageServiceImpl implements PageService {
     private final PageAclService pageAclService;
     private final UserRoleClient userRoleClient;
     private final AuditClient auditClient;
+    private final PageVersionQueryService pageVersionQueryService;
 
     @Override
     public PageResult<PageMetaVO> list(Integer page, Integer pageSize, String keyword, String status,
@@ -684,44 +686,7 @@ public class PageServiceImpl implements PageService {
 
     @Override
     public List<PageVersionVO> versions(Long id) {
-        List<PgPageVersion> versions = pageVersionMapper.selectList(
-                new LambdaQueryWrapper<PgPageVersion>()
-                        .eq(PgPageVersion::getPageId, id)
-                        .orderByDesc(PgPageVersion::getVersion)
-        );
-
-        // 版本与环境是多对一：一次查完当前部署指针，避免逐版本查询
-        Map<Integer, List<String>> envsByVersion = pageEnvMapper.selectList(
-                        new LambdaQueryWrapper<PgPageEnv>().eq(PgPageEnv::getPageId, id))
-                .stream()
-                .collect(Collectors.groupingBy(PgPageEnv::getVersion,
-                        Collectors.mapping(PgPageEnv::getEnv, Collectors.toList())));
-
-        return versions.stream().map(v -> {
-            PageVersionVO vo = pageConverter.toVersionVO(v);
-            vo.setEnvs(orderEnvs(envsByVersion.get(v.getVersion())));
-            return vo;
-        }).collect(Collectors.toList());
-    }
-
-    /**
-     * 环境展示顺序固定为 test、pre、prod；未知值忽略（dev 读工作副本，不参与部署）。
-     */
-    private List<String> orderEnvs(List<String> envs) {
-        List<String> ordered = new ArrayList<>();
-        if (envs == null) {
-            return ordered;
-        }
-        if (envs.contains(ENV_TEST)) {
-            ordered.add(ENV_TEST);
-        }
-        if (envs.contains(ENV_PRE)) {
-            ordered.add(ENV_PRE);
-        }
-        if (envs.contains(ENV_PROD)) {
-            ordered.add(ENV_PROD);
-        }
-        return ordered;
+        return pageVersionQueryService.versions(id);
     }
 
     /**
