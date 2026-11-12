@@ -28,6 +28,7 @@ import com.free.knowledge.model.vo.LinkItemVO;
 import com.free.knowledge.model.vo.LinkListResultVO;
 import com.free.knowledge.service.DocLinkService;
 import com.free.knowledge.service.support.KnowledgeConstants;
+import com.free.knowledge.service.support.LinkPageResolver;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.dao.DuplicateKeyException;
@@ -70,6 +71,8 @@ public class DocLinkServiceImpl implements DocLinkService {
     private final PageMetaClient pageMetaClient;
     private final DataSourceMetaClient dataSourceMetaClient;
     private final LinkConverter linkConverter;
+    private final DocLinkQueryService queryService;
+    private final LinkPageResolver pageResolver;
 
     @Override
     @Transactional
@@ -344,28 +347,7 @@ public class DocLinkServiceImpl implements DocLinkService {
 
     @Override
     public LinkListResultVO listLinks(LinkListDTO dto) {
-        String sourceType = normalizeNodeType(dto.getSourceType(), "sourceType");
-        if (sourceType == null) {
-            throw new BusinessException(ResultCode.PARAM_ERROR, "sourceType 不能为空");
-        }
-        String targetType = normalizeNodeType(dto.getTargetType(), "targetType");
-        String linkType = trimToNull(dto.getLinkType());
-        List<LinkItemVO> items = switch (sourceType) {
-            case KnowledgeConstants.NODE_DOCUMENT ->
-                    linksFromDocument(dto.getSourceId(), targetType, linkType);
-            case KnowledgeConstants.NODE_PAGE ->
-                    linksFromPage(dto.getSourceId(), targetType, linkType);
-            case KnowledgeConstants.NODE_METRIC ->
-                    linksFromMetric(dto.getSourceId(), targetType, linkType);
-            case KnowledgeConstants.NODE_DATA_SOURCE ->
-                    linksFromDataSource(dto.getSourceId(), targetType, linkType);
-            default -> List.of();
-        };
-        items.sort(Comparator.comparing(LinkItemVO::getCreatedAt,
-                Comparator.nullsLast(Comparator.reverseOrder())));
-        LinkListResultVO result = new LinkListResultVO();
-        result.setList(items);
-        return result;
+        return queryService.listLinks(dto);
     }
 
     @Override
@@ -387,251 +369,13 @@ public class DocLinkServiceImpl implements DocLinkService {
         throw new BusinessException(ResultCode.NOT_FOUND, "关联记录不存在: " + linkId);
     }
 
-    private List<LinkItemVO> linksFromDocument(Long documentId, String targetType, String linkType) {
-        Long id = requireId(documentId, "sourceId");
-        RqDocument document = requireDocument(id);
-        List<LinkItemVO> items = new ArrayList<>();
-
-        if (targetType == null || KnowledgeConstants.NODE_PAGE.equals(targetType)) {
-            Map<Long, PageName> pageNames = new HashMap<>();
-            List<RqDocPageLink> links = pageLinkMapper.selectList(
-                    new LambdaQueryWrapper<RqDocPageLink>()
-                            .eq(RqDocPageLink::getDocumentId, id)
-                            .orderByDesc(RqDocPageLink::getCreatedAt));
-            for (RqDocPageLink link : links) {
-                if (linkType != null && !linkType.equals(link.getRelationType())) {
-                    continue;
-                }
-                PageName page = resolvePageName(link.getPageId(), pageNames);
-                LinkItemVO item = item(link.getId(),
-                        KnowledgeConstants.NODE_DOCUMENT, id, document.getTitle(),
-                        KnowledgeConstants.NODE_PAGE, link.getPageId(), page.name(),
-                        link.getRelationType());
-                item.setStale(page.stale());
-                item.setStaleReason(page.staleReason());
-                item.setCreatedAt(link.getCreatedAt());
-                items.add(item);
-            }
-        }
-
-        if (targetType == null || KnowledgeConstants.NODE_METRIC.equals(targetType)) {
-            List<RqDocMetricLink> links = metricLinkMapper.selectList(
-                    new LambdaQueryWrapper<RqDocMetricLink>()
-                            .eq(RqDocMetricLink::getDocumentId, id)
-                            .orderByDesc(RqDocMetricLink::getCreatedAt));
-            Map<Long, RqMetric> metrics = loadMetrics(links.stream()
-                    .map(RqDocMetricLink::getMetricId).toList());
-            for (RqDocMetricLink link : links) {
-                if (linkType != null && !linkType.equals(link.getRelationType())) {
-                    continue;
-                }
-                RqMetric metric = metrics.get(link.getMetricId());
-                LinkItemVO item = item(link.getId(),
-                        KnowledgeConstants.NODE_DOCUMENT, id, document.getTitle(),
-                        KnowledgeConstants.NODE_METRIC, link.getMetricId(),
-                        metric == null ? null : metric.getName(), link.getRelationType());
-                item.setEvidenceChunkId(link.getEvidenceChunkId());
-                item.setConfidence(link.getConfidence());
-                item.setSource(link.getSource());
-                item.setStatus(link.getStatus());
-                item.setStale(metric == null);
-                item.setStaleReason(metric == null ? STALE_MISSING : null);
-                item.setCreatedAt(link.getCreatedAt());
-                items.add(item);
-            }
-        }
-        return items;
-    }
-
-    private List<LinkItemVO> linksFromPage(Long pageId, String targetType, String linkType) {
-        Long id = requireId(pageId, "sourceId");
-        if (targetType != null && !KnowledgeConstants.NODE_DOCUMENT.equals(targetType)) {
-            return List.of();
-        }
-        PageName page = resolvePageName(id, new HashMap<>());
-        List<RqDocPageLink> links = pageLinkMapper.selectList(new LambdaQueryWrapper<RqDocPageLink>()
-                .eq(RqDocPageLink::getPageId, id)
-                .orderByDesc(RqDocPageLink::getCreatedAt));
-        Map<Long, RqDocument> documents = loadDocuments(links.stream()
-                .map(RqDocPageLink::getDocumentId).toList());
-        List<LinkItemVO> items = new ArrayList<>();
-        for (RqDocPageLink link : links) {
-            if (linkType != null && !linkType.equals(link.getRelationType())) {
-                continue;
-            }
-            RqDocument document = documents.get(link.getDocumentId());
-            LinkItemVO item = item(link.getId(),
-                    KnowledgeConstants.NODE_PAGE, id, page.name(),
-                    KnowledgeConstants.NODE_DOCUMENT, link.getDocumentId(),
-                    document == null ? null : document.getTitle(), link.getRelationType());
-            String staleReason = page.staleReason();
-            if (staleReason == null && document == null) {
-                staleReason = STALE_MISSING;
-            }
-            item.setStale(staleReason != null);
-            item.setStaleReason(staleReason);
-            item.setCreatedAt(link.getCreatedAt());
-            items.add(item);
-        }
-        return items;
-    }
-
-    private List<LinkItemVO> linksFromMetric(Long metricId, String targetType, String linkType) {
-        Long id = requireId(metricId, "sourceId");
-        RqMetric metric = requireMetric(id);
-        List<LinkItemVO> items = new ArrayList<>();
-
-        if (targetType == null || KnowledgeConstants.NODE_DOCUMENT.equals(targetType)) {
-            List<RqDocMetricLink> links = metricLinkMapper.selectList(
-                    new LambdaQueryWrapper<RqDocMetricLink>()
-                            .eq(RqDocMetricLink::getMetricId, id)
-                            .orderByDesc(RqDocMetricLink::getCreatedAt));
-            Map<Long, RqDocument> documents = loadDocuments(links.stream()
-                    .map(RqDocMetricLink::getDocumentId).toList());
-            for (RqDocMetricLink link : links) {
-                if (linkType != null && !linkType.equals(link.getRelationType())) {
-                    continue;
-                }
-                RqDocument document = documents.get(link.getDocumentId());
-                LinkItemVO item = item(link.getId(),
-                        KnowledgeConstants.NODE_METRIC, id, metric.getName(),
-                        KnowledgeConstants.NODE_DOCUMENT, link.getDocumentId(),
-                        document == null ? null : document.getTitle(), link.getRelationType());
-                item.setEvidenceChunkId(link.getEvidenceChunkId());
-                item.setConfidence(link.getConfidence());
-                item.setSource(link.getSource());
-                item.setStatus(link.getStatus());
-                item.setStale(document == null);
-                item.setStaleReason(document == null ? STALE_MISSING : null);
-                item.setCreatedAt(link.getCreatedAt());
-                items.add(item);
-            }
-        }
-
-        if (targetType == null || KnowledgeConstants.NODE_DATA_SOURCE.equals(targetType)) {
-            if (linkType != null && !LINK_TYPE_USES.equals(linkType)) {
-                return items;
-            }
-            List<RqMetricDataSource> links = metricDataSourceMapper.selectList(
-                    new LambdaQueryWrapper<RqMetricDataSource>()
-                            .eq(RqMetricDataSource::getMetricId, id)
-                            .orderByAsc(RqMetricDataSource::getPriority));
-            Map<Long, MetaResolution<DataSourceMetaClient.FetchedDataSource>> cache = new HashMap<>();
-            for (RqMetricDataSource link : links) {
-                MetaResolution<DataSourceMetaClient.FetchedDataSource> resolved = cache.computeIfAbsent(
-                        link.getDataSourceId(), dataSourceMetaClient::resolve);
-                DataSourceMetaClient.FetchedDataSource dataSource = resolved.value();
-                LinkItemVO item = item(link.getId(),
-                        KnowledgeConstants.NODE_METRIC, id, metric.getName(),
-                        KnowledgeConstants.NODE_DATA_SOURCE, link.getDataSourceId(),
-                        dataSource == null ? null : dataSource.name(), LINK_TYPE_USES);
-                item.setEnv(link.getEnv());
-                item.setPriority(link.getPriority());
-                item.setFieldMappings(link.getFieldMappings());
-                String staleReason = staleReasonOf(resolved);
-                item.setStale(staleReason != null);
-                item.setStaleReason(staleReason);
-                item.setCreatedAt(link.getCreatedAt());
-                items.add(item);
-            }
-        }
-        return items;
-    }
-
-    private List<LinkItemVO> linksFromDataSource(Long dataSourceId, String targetType, String linkType) {
-        Long id = requireId(dataSourceId, "sourceId");
-        if (targetType != null && !KnowledgeConstants.NODE_METRIC.equals(targetType)) {
-            return List.of();
-        }
-        if (linkType != null && !LINK_TYPE_USES.equals(linkType)) {
-            return List.of();
-        }
-        MetaResolution<DataSourceMetaClient.FetchedDataSource> resolved =
-                dataSourceMetaClient.resolve(id);
-        DataSourceMetaClient.FetchedDataSource dataSource = resolved.value();
-        String dataSourceStaleReason = staleReasonOf(resolved);
-        List<RqMetricDataSource> links = metricDataSourceMapper.selectList(
-                new LambdaQueryWrapper<RqMetricDataSource>()
-                        .eq(RqMetricDataSource::getDataSourceId, id)
-                        .orderByAsc(RqMetricDataSource::getPriority));
-        Map<Long, RqMetric> metrics = loadMetrics(links.stream()
-                .map(RqMetricDataSource::getMetricId).toList());
-        List<LinkItemVO> items = new ArrayList<>();
-        for (RqMetricDataSource link : links) {
-            RqMetric metric = metrics.get(link.getMetricId());
-            LinkItemVO item = item(link.getId(),
-                    KnowledgeConstants.NODE_DATA_SOURCE, id,
-                    dataSource == null ? null : dataSource.name(),
-                    KnowledgeConstants.NODE_METRIC, link.getMetricId(),
-                    metric == null ? null : metric.getName(), LINK_TYPE_USES);
-            item.setEnv(link.getEnv());
-            item.setPriority(link.getPriority());
-            item.setFieldMappings(link.getFieldMappings());
-            String staleReason = metric == null ? STALE_MISSING : dataSourceStaleReason;
-            item.setStale(staleReason != null);
-            item.setStaleReason(staleReason);
-            item.setCreatedAt(link.getCreatedAt());
-            items.add(item);
-        }
-        return items;
-    }
-
-    private Map<Long, RqMetric> loadMetrics(List<Long> metricIds) {
-        List<Long> ids = metricIds.stream().filter(Objects::nonNull).distinct().toList();
-        if (ids.isEmpty()) {
-            return Map.of();
-        }
-        return metricMapper.selectBatchIds(ids).stream()
-                .collect(Collectors.toMap(RqMetric::getId, Function.identity()));
-    }
-
-    private Map<Long, RqDocument> loadDocuments(List<Long> documentIds) {
-        List<Long> ids = documentIds.stream().filter(Objects::nonNull).distinct().toList();
-        if (ids.isEmpty()) {
-            return Map.of();
-        }
-        return documentMapper.selectBatchIds(ids).stream()
-                .collect(Collectors.toMap(RqDocument::getId, Function.identity()));
+    private String trimToNull(String value) {
+        return value == null || value.isBlank() ? null : value.trim();
     }
 
     private PageName resolvePageName(Long pageId, Map<Long, PageName> cache) {
-        return cache.computeIfAbsent(pageId, key -> {
-            MetaResolution<PageMetaClient.FetchedPage> resolved =
-                    pageMetaClient.resolvePublished(key, "dev");
-            if (resolved.ok()) {
-                return new PageName(resolved.value().pageName(), null);
-            }
-            return new PageName(null, staleReasonOf(resolved));
-        });
-    }
-
-    /**
-     * 只有对方服务不可达时才标 unreachable；业务错误（1100 / 空 page）都视为目标已不存在。
-     */
-    private String staleReasonOf(MetaResolution<?> resolution) {
-        if (resolution.ok()) {
-            return null;
-        }
-        return resolution.status() == MetaResolution.Status.UNAVAILABLE
-                ? STALE_UNREACHABLE : STALE_MISSING;
-    }
-
-    private LinkItemVO item(Long linkId, String sourceType, Long sourceId, String sourceName,
-                            String targetType, Long targetId, String targetName, String linkType) {
-        LinkItemVO item = new LinkItemVO();
-        item.setId(linkId);
-        item.setSourceType(sourceType);
-        item.setSourceId(sourceId);
-        item.setSourceName(sourceName);
-        item.setTargetType(targetType);
-        item.setTargetId(targetId);
-        item.setTargetName(targetName);
-        item.setLinkType(linkType);
-        return item;
-    }
-
-    private String trimToNull(String value) {
-        return value == null || value.isBlank() ? null : value.trim();
+        LinkPageResolver.PageName resolved = pageResolver.resolve(pageId, new HashMap<>());
+        return new PageName(resolved.name(), resolved.staleReason());
     }
 
     /** 前端契约用 linkType，内部与旧调用方用 relationType；以 relationType 为准 */
