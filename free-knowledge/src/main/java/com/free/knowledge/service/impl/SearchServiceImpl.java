@@ -24,6 +24,7 @@ import com.free.knowledge.model.vo.SearchResultVO;
 import com.free.knowledge.service.SearchService;
 import com.free.knowledge.service.DocumentAclService;
 import com.free.knowledge.service.support.KnowledgeConstants;
+import com.free.knowledge.service.support.SearchSnippetHighlighter;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
@@ -50,11 +51,9 @@ public class SearchServiceImpl implements SearchService {
     private static final int DEFAULT_PAGE_SIZE = 12;
     private static final int MAX_PAGE_SIZE = 50;
     private static final int MAX_QUERY_CHARS = 200;
-    private static final int SNIPPET_CHARS = 300;
     private static final int MAX_METRIC_CODES = 20;
     private static final int MAX_TAGS = 10;
     private static final int MAX_TAG_CHARS = 50;
-    private static final int MAX_HIGHLIGHTS = 10;
     /** 混合检索两路各取多少候选 */
     private static final int HYBRID_CANDIDATES = 50;
     /** RRF 常数；论文默认 60 */
@@ -455,9 +454,9 @@ public class SearchServiceImpl implements SearchService {
         vo.setChunkNo(chunk.getChunkNo());
         vo.setChunkType(chunk.getChunkType());
         vo.setHeadingPath(chunk.getHeadingPath());
-        String snippet = snippet(chunk.getText());
+        String snippet = SearchSnippetHighlighter.snippet(chunk.getText());
         vo.setSnippet(snippet);
-        vo.setHighlights(highlights(snippet, query));
+        vo.setHighlights(SearchSnippetHighlighter.highlights(snippet, query));
         vo.setTextLen(chunk.getTextLen());
         vo.setMetricCodes(chunk.getMetricCodes() == null ? List.of() : chunk.getMetricCodes());
         vo.setSensitivity(chunk.getSensitivity());
@@ -472,19 +471,9 @@ public class SearchServiceImpl implements SearchService {
         vo.setDocumentTitle(document.getTitle());
         vo.setVersion(chunk.getVersion());
         vo.setHeadingPath(chunk.getHeadingPath());
-        vo.setSnippet(snippet(chunk.getText()));
+        vo.setSnippet(SearchSnippetHighlighter.snippet(chunk.getText()));
         vo.setScore(score);
         return vo;
-    }
-
-    private String snippet(String text) {
-        if (text == null || text.isBlank()) {
-            return "";
-        }
-        String oneLine = text.replaceAll("\\s+", " ").trim();
-        return oneLine.length() <= SNIPPET_CHARS
-                ? oneLine
-                : oneLine.substring(0, SNIPPET_CHARS) + "…";
     }
 
     private int resolvePageSize(KnowledgeSearchDTO dto) {
@@ -562,35 +551,6 @@ public class SearchServiceImpl implements SearchService {
     /**
      * 在纯文本 snippet 中找出查询词。中文整句通常不会连续命中，
      * 因此先按空白/标点切词，再用查询串的 2–4 字子串兜底；只返回词，不返回 HTML。
-     */
-    private List<String> highlights(String snippet, String query) {
-        if (snippet == null || snippet.isEmpty() || query == null || query.isBlank()) {
-            return List.of();
-        }
-        LinkedHashSet<String> result = new LinkedHashSet<>();
-        for (String token : query.trim().split("[\\s,，、;；。.!！?？]+")) {
-            addHighlight(result, snippet, token);
-        }
-        int maxGram = Math.min(4, query.length());
-        for (int len = maxGram; len >= 2 && result.size() < MAX_HIGHLIGHTS; len--) {
-            for (int i = 0; i + len <= query.length() && result.size() < MAX_HIGHLIGHTS; i++) {
-                addHighlight(result, snippet, query.substring(i, i + len));
-            }
-        }
-        return new ArrayList<>(result);
-    }
-
-    private void addHighlight(Set<String> result, String snippet, String term) {
-        if (result.size() >= MAX_HIGHLIGHTS) {
-            return;
-        }
-        if (term != null && term.length() >= 2 && snippet.contains(term)) {
-            result.add(term);
-        }
-    }
-
-    /**
-     * 校验并小写化枚举过滤值；空列表表示不限制。
      */
     private List<String> normalizeEnums(List<String> values, Set<String> allowed, String field) {
         if (values == null || values.isEmpty()) {

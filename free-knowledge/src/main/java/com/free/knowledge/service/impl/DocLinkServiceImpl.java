@@ -668,7 +668,8 @@ public class DocLinkServiceImpl implements DocLinkService {
         }
     }
 
-    private List<DocMetricLinkVO> toMetricVOs(List<RqDocMetricLink> links) {        if (links.isEmpty()) {
+    private List<DocMetricLinkVO> toMetricVOs(List<RqDocMetricLink> links) {
+        if (links.isEmpty()) {
             return List.of();
         }
         List<Long> metricIds = links.stream()
