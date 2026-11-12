@@ -549,7 +549,8 @@ public class DocumentServiceImpl implements DocumentService {
     }
 
     private void insertChunks(RqDocument document, int version,
-                              List<MarkdownChunker.ChunkDraft> drafts, List<String> tags) {        for (MarkdownChunker.ChunkDraft draft : drafts) {
+                              List<MarkdownChunker.ChunkDraft> drafts, List<String> tags) {
+        for (MarkdownChunker.ChunkDraft draft : drafts) {
             RqChunk chunk = new RqChunk();
             chunk.setDocumentId(document.getId());
             chunk.setVersion(version);

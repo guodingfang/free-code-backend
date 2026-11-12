@@ -2,6 +2,11 @@
 
 > 目的：在进入 P2-3 之前，能快速把 free-ai / free-knowledge 的主链路、契约和边界过一遍。  
 > 建议阅读顺序：先看调用链，再看关键类，最后跑反例。
+>
+> 2026-11 结构更新：free-ai 的 service 已统一为接口 + `service/impl`，读实现时以 `*Impl` 为准。
+> 新拆分：`ReferenceApiNormalizer`、`ComponentPropsChecker`、`PagePlanResourceBuilder`、
+> `ChatContextPreparer`、`SearchSnippetHighlighter`、`DocumentSourceFields`、
+> `PageVersionQueryService`、`MetricResolveService`。
 
 ---
 
@@ -58,7 +63,7 @@ JWT → @RequirePerm → 页面/文档 ACL
 
 核心编排：
 
-[AiChatService.java](free-ai/src/main/java/com/free/ai/service/AiChatService.java)
+[AiChatServiceImpl.java](free-ai/src/main/java/com/free/ai/service/impl/AiChatServiceImpl.java)
 
 关键方法：
 
@@ -73,7 +78,7 @@ private ValidationOutcome validateAndRepair(...)
 
 文件：
 
-[AiChatService.java#L478-L535](free-ai/src/main/java/com/free/ai/service/AiChatService.java#L478-L535)
+[AiChatServiceImpl.java#L478-L535](free-ai/src/main/java/com/free/ai/service/impl/AiChatServiceImpl.java#L478-L535)
 
 ```java
 List<String> treeWarnings = schemaTreeNormalizer.normalize(

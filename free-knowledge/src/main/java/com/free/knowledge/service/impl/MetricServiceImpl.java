@@ -432,7 +432,8 @@ public class MetricServiceImpl implements MetricService {
         return result;
     }
 
-    private int normalizeStatus(Integer status) {        if (status == null) {
+    private int normalizeStatus(Integer status) {
+        if (status == null) {
             return 1;
         }
         if (status != 0 && status != 1) {

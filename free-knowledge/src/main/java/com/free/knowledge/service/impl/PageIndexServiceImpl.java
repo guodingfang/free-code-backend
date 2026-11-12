@@ -214,7 +214,8 @@ public class PageIndexServiceImpl implements PageIndexService {
         return value.length() <= max ? value : value.substring(0, max);
     }
 
-    private String firstNonBlank(String... values) {        for (String value : values) {
+    private String firstNonBlank(String... values) {
+        for (String value : values) {
             if (value != null && !value.isBlank()) {
                 return value;
             }
