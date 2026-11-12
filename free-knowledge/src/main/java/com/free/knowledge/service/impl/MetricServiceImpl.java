@@ -61,6 +61,7 @@ public class MetricServiceImpl implements MetricService {
     private final RqMetricDataSourceMapper metricDataSourceMapper;
     private final DataSourceMetaClient dataSourceMetaClient;
     private final MetricConverter metricConverter;
+    private final MetricResolveService metricResolveService;
 
     @Override
     public PageResult<MetricVO> list(MetricListDTO dto) {
@@ -461,93 +462,7 @@ public class MetricServiceImpl implements MetricService {
 
     @Override
     public List<MetricResolveVO> resolve(MetricResolveDTO dto) {
-        int limit = dto == null || dto.getLimit() == null
-                ? 10 : Math.min(Math.max(dto.getLimit(), 1), 50);
-        List<String> codes = normalizeResolveCodes(dto == null ? null : dto.getCodes());
-        String query = dto == null ? null : trimToNull(dto.getQuery());
-        Long moduleId = dto == null ? null : dto.getModuleId();
-
-        LambdaQueryWrapper<RqMetric> wrapper = new LambdaQueryWrapper<RqMetric>()
-                .eq(RqMetric::getStatus, KnowledgeConstants.METRIC_ACTIVE)
-                .eq(moduleId != null, RqMetric::getModuleId, moduleId)
-                .orderByDesc(RqMetric::getUpdatedAt)
-                .last("LIMIT " + limit);
-        if (!codes.isEmpty()) {
-            wrapper.in(RqMetric::getCode, codes);
-        } else if (query != null) {
-            String keyword = query.length() > 100 ? query.substring(0, 100) : query;
-            wrapper.and(w -> w.like(RqMetric::getName, keyword)
-                    .or()
-                    .like(RqMetric::getDefinition, keyword));
-        }
-        List<RqMetric> metrics = metricMapper.selectList(wrapper);
-        if (metrics.isEmpty()) {
-            return List.of();
-        }
-        Map<Long, List<String>> dataSourceCodes = loadResolveDataSourceCodes(
-                metrics.stream().map(RqMetric::getId).toList());
-        List<MetricResolveVO> result = new ArrayList<>(metrics.size());
-        for (RqMetric metric : metrics) {
-            MetricResolveVO vo = new MetricResolveVO();
-            vo.setId(metric.getId());
-            vo.setCode(metric.getCode());
-            vo.setName(metric.getName());
-            String definition = metric.getDefinition();
-            if (definition != null && definition.length() > 300) {
-                definition = definition.substring(0, 300) + "…";
-            }
-            vo.setDefinition(definition);
-            vo.setUnit(metric.getUnit());
-            vo.setCalcMode(metric.getCalcMode());
-            vo.setGranularity(metric.getGranularity());
-            vo.setDimensions(metric.getDimensions() == null ? List.of() : metric.getDimensions());
-            vo.setDataSourceCodes(dataSourceCodes.getOrDefault(metric.getId(), List.of()));
-            result.add(vo);
-        }
-        return result;
-    }
-
-    private List<String> normalizeResolveCodes(List<String> codes) {
-        if (codes == null || codes.isEmpty()) {
-            return List.of();
-        }
-        LinkedHashSet<String> result = new LinkedHashSet<>();
-        for (String raw : codes) {
-            if (raw == null || raw.isBlank()) {
-                continue;
-            }
-            String code = raw.trim().toUpperCase(Locale.ROOT);
-            if (!CODE_PATTERN.matcher(code).matches()) {
-                continue;
-            }
-            result.add(code);
-            if (result.size() >= 20) {
-                break;
-            }
-        }
-        return new ArrayList<>(result);
-    }
-
-    private Map<Long, List<String>> loadResolveDataSourceCodes(List<Long> metricIds) {
-        if (metricIds.isEmpty()) {
-            return Map.of();
-        }
-        Map<Long, List<String>> result = new HashMap<>();
-        List<RqMetricDataSource> links = metricDataSourceMapper.selectList(
-                new LambdaQueryWrapper<RqMetricDataSource>()
-                        .in(RqMetricDataSource::getMetricId, metricIds)
-                        .eq(RqMetricDataSource::getStatus, 1)
-                        .orderByAsc(RqMetricDataSource::getPriority));
-        for (RqMetricDataSource link : links) {
-            String code = trimToNull(link.getDataSourceCode());
-            if (code == null && link.getDataSourceId() != null) {
-                code = String.valueOf(link.getDataSourceId());
-            }
-            if (code != null) {
-                result.computeIfAbsent(link.getMetricId(), key -> new ArrayList<>()).add(code);
-            }
-        }
-        return result;
+        return metricResolveService.resolve(dto);
     }
 
     private String trimToNull(String value) {

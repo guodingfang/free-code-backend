@@ -39,4 +39,17 @@ class SseEventWriterTest {
         assertThat(writer.delta("x")).isFalse();
         assertThat(writer.isClosed()).isTrue();
     }
+
+    @Test
+    void completeWithErrorIsIdempotentAndClosesWriter() throws Exception {
+        SseEmitter emitter = mock(SseEmitter.class);
+        SseEventWriter writer = new SseEventWriter(emitter, new AiJson());
+
+        writer.completeWithError(new IllegalStateException("upstream"));
+        writer.completeWithError(new IllegalStateException("again"));
+
+        verify(emitter, times(1)).completeWithError(any(Throwable.class));
+        assertThat(writer.isClosed()).isTrue();
+        assertThat(writer.event("done", Map.of("ok", true))).isFalse();
+    }
 }
