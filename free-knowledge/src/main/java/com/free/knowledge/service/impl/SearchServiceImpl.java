@@ -36,7 +36,15 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
+import java.util.HashSet;
+import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
+import com.free.knowledge.model.entity.RqDocumentAcl;
 import java.util.function.Function;
 import java.util.regex.Pattern;
 import java.util.stream.Collectors;
@@ -209,6 +217,8 @@ public class SearchServiceImpl implements SearchService {
         Map<Long, RqDocument> documentMap = loadDocuments(chunkMap.values().stream()
                 .map(RqChunk::getDocumentId).toList());
         Set<String> statusSet = Set.copyOf(filters.statuses());
+        Map<Long, List<RqDocumentAcl>> aclMap = documentAclService.aclsByDocumentIds(documentMap.keySet());
+        Set<Long> roleIds = new HashSet<>(documentAclService.currentRoleIds());
         for (ChunkSearchHit hit : hits) {
             RqChunk chunk = chunkMap.get(hit.getChunkId());
             if (chunk == null) {
@@ -218,7 +228,7 @@ public class SearchServiceImpl implements SearchService {
             if (document == null
                     || !Objects.equals(chunk.getVersion(), document.getCurrentVersion())
                     || !statusSet.contains(document.getStatus())
-                    || !documentAclService.canRead(document)) {
+                    || !documentAclService.canRead(document, aclMap, roleIds)) {
                 // 检索与回表之间文档被删除 / 发布新版本 / 权限变化时直接丢弃
                 continue;
             }
@@ -284,11 +294,13 @@ public class SearchServiceImpl implements SearchService {
                 ? Set.of()
                 : loadPageDocumentIds(documentMap.keySet(), filters.pageId());
 
+        Map<Long, List<RqDocumentAcl>> aclMap = documentAclService.aclsByDocumentIds(documentMap.keySet());
+        Set<Long> roleIds = new HashSet<>(documentAclService.currentRoleIds());
         List<Matched> matched = new ArrayList<>();
         for (Long id : orderedIds) {
             RqChunk chunk = chunkMap.get(id);
             RqDocument document = chunk == null ? null : documentMap.get(chunk.getDocumentId());
-            if (matches(chunk, document, filters, pageDocumentIds)) {
+            if (matches(chunk, document, filters, pageDocumentIds, aclMap, roleIds)) {
                 matched.add(new Matched(chunk, document, fused.getOrDefault(id, 0D)));
             }
         }
@@ -345,7 +357,8 @@ public class SearchServiceImpl implements SearchService {
      * 以 MySQL 当前值为准，与 keyword 的 SQL 过滤语义保持一致。
      */
     private boolean matches(RqChunk chunk, RqDocument document, Filters filters,
-                            Set<Long> pageDocumentIds) {
+                            Set<Long> pageDocumentIds, Map<Long, List<RqDocumentAcl>> aclMap,
+                            Set<Long> roleIds) {
         if (chunk == null || document == null) {
             return false;
         }
@@ -354,7 +367,7 @@ public class SearchServiceImpl implements SearchService {
         }
         if (!filters.statuses().contains(document.getStatus())
                 || !filters.sensitivities().contains(document.getSensitivity())
-                || !documentAclService.canRead(document)) {
+                || !documentAclService.canRead(document, aclMap, roleIds)) {
             return false;
         }
         if (filters.moduleId() != null && !filters.moduleId().equals(document.getModuleId())) {

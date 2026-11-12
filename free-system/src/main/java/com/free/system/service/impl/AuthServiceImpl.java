@@ -205,8 +205,10 @@ public class AuthServiceImpl implements AuthService {
         }
 
         List<Long> roleIds = getUserRoleIds(userId);
-        List<String> permissions = getUserPermissions(userId, roleIds);
-        List<String> actionPermissions = getActionPermissions(roleIds);
+        List<SysMenu> menus = getUserMenus(roleIds);
+        boolean admin = isAdmin(roleIds);
+        List<String> permissions = admin ? List.of("*") : permissionCodes(menus, false);
+        List<String> actionPermissions = admin ? List.of("*") : permissionCodes(menus, true);
 
         // 缓存权限码到 Redis
         cachePermissions(userId, permissions);
@@ -325,25 +327,12 @@ public class AuthServiceImpl implements AuthService {
         if (isAdmin(roleIds)) {
             return List.of("*");
         }
-        return getUserMenus(roleIds).stream()
-                .map(SysMenu::getCode)
-                .filter(code -> code != null && !code.isEmpty())
-                .distinct()
-                .collect(Collectors.toList());
+        return permissionCodes(getUserMenus(roleIds), false);
     }
 
-    /**
-     * 只返回 type=button 的权限码，供前端按钮显隐使用。
-     */
-    private List<String> getActionPermissions(List<Long> roleIds) {
-        if (roleIds == null || roleIds.isEmpty()) {
-            return List.of();
-        }
-        if (isAdmin(roleIds)) {
-            return List.of("*");
-        }
-        return getUserMenus(roleIds).stream()
-                .filter(menu -> "button".equals(menu.getType()))
+    private List<String> permissionCodes(List<SysMenu> menus, boolean buttonsOnly) {
+        return menus.stream()
+                .filter(menu -> !buttonsOnly || "button".equals(menu.getType()))
                 .map(SysMenu::getCode)
                 .filter(code -> code != null && !code.isEmpty())
                 .distinct()

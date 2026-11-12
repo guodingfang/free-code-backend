@@ -24,6 +24,7 @@ import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 
 import java.util.List;
+import java.util.Map;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -63,7 +64,9 @@ class SearchServiceImplTest {
 
     @BeforeEach
     void allowDocuments() {
-        lenient().when(documentAclService.canRead(any())).thenReturn(true);
+        lenient().when(documentAclService.canRead(any(), any(), any())).thenReturn(true);
+        lenient().when(documentAclService.aclsByDocumentIds(any())).thenReturn(Map.of());
+        lenient().when(documentAclService.currentRoleIds()).thenReturn(List.of());
     }
 
     @Test

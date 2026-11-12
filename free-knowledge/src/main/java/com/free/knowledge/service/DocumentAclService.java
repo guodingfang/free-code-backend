@@ -16,8 +16,11 @@ import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 import org.springframework.util.StringUtils;
 
+import java.util.Collection;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
+import java.util.stream.Collectors;
 
 /**
  * 知识文档 ACL 与密级。
@@ -91,11 +94,28 @@ public class DocumentAclService {
     }
 
     public boolean canRead(RqDocument document) {
-        return canAccess(document, "view");
+        return canAccess(document, "view", null, null);
+    }
+
+    public boolean canRead(RqDocument document, Map<Long, List<RqDocumentAcl>> aclsByDocument,
+                           Set<Long> roleIds) {
+        return canAccess(document, "view", aclsByDocument, roleIds);
     }
 
     public boolean canEdit(RqDocument document) {
-        return canAccess(document, "edit");
+        return canAccess(document, "edit", null, null);
+    }
+
+    /**
+     * 批量加载 ACL，供列表/检索回表时避免逐文档查询。
+     */
+    public Map<Long, List<RqDocumentAcl>> aclsByDocumentIds(Collection<Long> documentIds) {
+        if (documentIds == null || documentIds.isEmpty()) {
+            return Map.of();
+        }
+        List<RqDocumentAcl> rows = aclMapper.selectList(new LambdaQueryWrapper<RqDocumentAcl>()
+                .in(RqDocumentAcl::getDocumentId, documentIds));
+        return rows.stream().collect(Collectors.groupingBy(RqDocumentAcl::getDocumentId));
     }
 
     public void assertRead(Long documentId) {
@@ -110,7 +130,9 @@ public class DocumentAclService {
         }
     }
 
-    private boolean canAccess(RqDocument document, String required) {
+    private boolean canAccess(RqDocument document, String required,
+                              Map<Long, List<RqDocumentAcl>> aclsByDocument,
+                              Set<Long> roleIds) {
         if (document == null) {
             return false;
         }
@@ -121,30 +143,22 @@ public class DocumentAclService {
         if (userId != null && userId.equals(document.getOwnerId())) {
             return true;
         }
-        List<RqDocumentAcl> acls = aclMapper.selectList(new LambdaQueryWrapper<RqDocumentAcl>()
-                .eq(RqDocumentAcl::getDocumentId, document.getId()));
+        List<RqDocumentAcl> acls = aclsByDocument == null
+                ? aclMapper.selectList(new LambdaQueryWrapper<RqDocumentAcl>()
+                        .eq(RqDocumentAcl::getDocumentId, document.getId()))
+                : aclsByDocument.getOrDefault(document.getId(), List.of());
         if (acls.isEmpty()) {
-            if (KnowledgeConstants.SENSITIVITY_CONFIDENTIAL.equals(document.getSensitivity())) {
-                return false;
-            }
-            return true;
+            return !KnowledgeConstants.SENSITIVITY_CONFIDENTIAL.equals(document.getSensitivity());
         }
         if (userId == null) {
             return false;
         }
-        Set<Long> roleIds = null;
+        Set<Long> effectiveRoles = roleIds == null ? userRoleClient.roleIds(userId) : roleIds;
         for (RqDocumentAcl acl : acls) {
-            if (roleIds == null && "role".equals(acl.getSubjectType())) {
-                roleIds = userRoleClient.roleIds(userId);
-            }
-            if ("user".equals(acl.getSubjectType()) && userId.equals(acl.getSubjectId())
-                    && (required.equals(acl.getPermission())
-                    || ("view".equals(required) && "edit".equals(acl.getPermission())))) {
-                return true;
-            }
-            if ("role".equals(acl.getSubjectType()) && roleIds != null
-                    && roleIds.contains(acl.getSubjectId())
-                    && (required.equals(acl.getPermission())
+            boolean subjectMatches = "user".equals(acl.getSubjectType())
+                    ? userId.equals(acl.getSubjectId())
+                    : "role".equals(acl.getSubjectType()) && effectiveRoles.contains(acl.getSubjectId());
+            if (subjectMatches && (required.equals(acl.getPermission())
                     || ("view".equals(required) && "edit".equals(acl.getPermission())))) {
                 return true;
             }
@@ -160,9 +174,17 @@ public class DocumentAclService {
         throw new BusinessException(ResultCode.FORBIDDEN, "只有文档所有者或管理员可以管理权限");
     }
 
-    private boolean isAdmin() {
+    public boolean isAdmin() {
         String username = UserContext.getUsername();
         return StringUtils.hasText(username) && "admin".equalsIgnoreCase(username);
+    }
+
+    public List<Long> currentRoleIds() {
+        Long userId = UserContext.getUserId();
+        if (userId == null) {
+            return List.of();
+        }
+        return List.copyOf(userRoleClient.roleIds(userId));
     }
 
     private RqDocument document(Long id) {

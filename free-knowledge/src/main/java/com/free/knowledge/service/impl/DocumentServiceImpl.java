@@ -116,10 +116,18 @@ public class DocumentServiceImpl implements DocumentService {
                 .eq(sensitivity != null, RqDocument::getSensitivity, sensitivity)
                 .orderByDesc(RqDocument::getUpdatedAt);
 
-        Page<RqDocument> result = documentMapper.selectPage(new Page<>(pageNo, pageSize), wrapper);
+        Page<RqDocument> result;
+        Long userId = com.free.common.security.UserContext.getUserId();
+        if (documentAclService.isAdmin()) {
+            result = documentMapper.selectPage(new Page<>(pageNo, pageSize), wrapper);
+        } else {
+            result = new Page<>(pageNo, pageSize);
+            documentMapper.selectVisiblePage(result, dto.getKeyword(), tag, docType,
+                    dto.getModuleId(), status, sourceType, sensitivity, dto.getOwnerId(),
+                    userId, documentAclService.currentRoleIds());
+        }
         Map<Long, RqDocumentVersion> currentVersions = loadCurrentVersions(result.getRecords());
         List<DocumentVO> list = result.getRecords().stream()
-                .filter(documentAclService::canRead)
                 .map(document -> documentConverter.toVO(document, currentVersions.get(document.getId())))
                 .toList();
         return PageResult.of(list, result.getTotal());
