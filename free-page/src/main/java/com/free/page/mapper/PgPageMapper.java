@@ -8,6 +8,8 @@ import org.apache.ibatis.annotations.Param;
 import org.apache.ibatis.annotations.Select;
 import org.apache.ibatis.annotations.Update;
 
+import java.util.List;
+
 @Mapper
 public interface PgPageMapper extends BaseMapper<PgPage> {
 
@@ -37,6 +39,51 @@ public interface PgPageMapper extends BaseMapper<PgPage> {
                                     @Param("keyword") String keyword,
                                     @Param("status") String status,
                                     @Param("moduleId") Long moduleId);
+
+    /**
+     * 普通页面列表，按页面 ACL 过滤。
+     * 无 ACL 的页面保持原行为（所有登录用户可见）；有 ACL 时只返回 owner / user / role 可见页面。
+     */
+    @Select("""
+            <script>
+            SELECT p.* FROM pg_page p
+            WHERE p.deleted = 0
+            <if test="keyword != null and keyword != ''">
+                AND p.name LIKE CONCAT('%', #{keyword}, '%')
+            </if>
+            <if test="status != null and status != ''">
+                AND p.status = #{status}
+            </if>
+            <if test="moduleId != null">
+                AND p.module_id = #{moduleId}
+            </if>
+            AND (
+                NOT EXISTS (SELECT 1 FROM pg_page_acl a WHERE a.page_id = p.id)
+                OR p.author_id = #{userId}
+                OR EXISTS (
+                    SELECT 1 FROM pg_page_acl a
+                    WHERE a.page_id = p.id AND a.subject_type = 'user' AND a.subject_id = #{userId}
+                )
+                <if test="roleIds != null and roleIds.size() > 0">
+                    OR EXISTS (
+                        SELECT 1 FROM pg_page_acl a
+                        WHERE a.page_id = p.id AND a.subject_type = 'role'
+                          AND a.subject_id IN
+                          <foreach collection="roleIds" item="roleId" open="(" separator="," close=")">
+                              #{roleId}
+                          </foreach>
+                    )
+                </if>
+            )
+            ORDER BY p.updated_at DESC
+            </script>
+            """)
+    IPage<PgPage> selectVisiblePage(IPage<PgPage> page,
+                                    @Param("keyword") String keyword,
+                                    @Param("status") String status,
+                                    @Param("moduleId") Long moduleId,
+                                    @Param("userId") Long userId,
+                                    @Param("roleIds") List<Long> roleIds);
 
     /**
      * 按 id 查询（含已逻辑删除的行）。

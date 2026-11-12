@@ -8,12 +8,14 @@ import com.free.common.core.PageResult;
 import com.free.common.exception.BusinessException;
 import com.free.page.client.knowledge.KnowledgeIndexClient;
 import com.free.page.client.system.UserNameClient;
+import com.free.page.client.system.UserRoleClient;
 import com.free.page.convert.PageConverter;
 import com.free.page.mapper.PgPageEnvMapper;
 import com.free.page.mapper.PgPageMapper;
 import com.free.page.mapper.PgPageVersionMapper;
 import com.free.page.mapper.PgModuleMapper;
 import com.free.page.mapper.PgTemplateMapper;
+import com.free.page.mapper.PgVariableMapper;
 import com.free.page.model.document.PageSchemaDoc;
 import com.free.page.model.document.PageSchemaVersionDoc;
 import com.free.page.model.document.TemplateSchemaDoc;
@@ -30,6 +32,7 @@ import com.free.page.repository.PageSchemaRepository;
 import com.free.page.repository.PageSchemaVersionRepository;
 import com.free.page.repository.TemplateSchemaRepository;
 import com.free.page.service.PageService;
+import com.free.page.service.PageAclService;
 import com.free.page.service.TemplateService;
 import com.free.page.util.PageEnvSupport;
 import lombok.RequiredArgsConstructor;
@@ -73,6 +76,8 @@ public class PageServiceImpl implements PageService {
     private final UserNameClient userNameClient;
     private final KnowledgeIndexClient knowledgeIndexClient;
     private final PageConverter pageConverter;
+    private final PageAclService pageAclService;
+    private final UserRoleClient userRoleClient;
 
     @Override
     public PageResult<PageMetaVO> list(Integer page, Integer pageSize, String keyword, String status,
@@ -92,7 +97,14 @@ public class PageServiceImpl implements PageService {
                     .eq(StringUtils.hasText(status), PgPage::getStatus, status)
                     .eq(moduleId != null, PgPage::getModuleId, moduleId)
                     .orderByDesc(PgPage::getUpdatedAt);
-            result = pageMapper.selectPage(pageParam, wrapper);
+            Long userId = com.free.common.security.UserContext.getUserId();
+            if (userId == null || pageAclService.isAdmin()) {
+                result = pageMapper.selectPage(pageParam, wrapper);
+            } else {
+                result = pageParam;
+                pageMapper.selectVisiblePage(pageParam, keyword, status, moduleId,
+                        userId, new ArrayList<>(userRoleClient.roleIds(userId)));
+            }
         }
 
         // 批量查模块名，避免逐行查询（N+1）

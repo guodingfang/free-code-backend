@@ -101,6 +101,11 @@ public class PageAclService {
         assertPermission(pageId, "delete");
     }
 
+    public boolean isAdmin() {
+        String username = UserContext.getUsername();
+        return StringUtils.hasText(username) && "admin".equalsIgnoreCase(username);
+    }
+
     /**
      * 当前用户对页面的有效权限，前端用于按钮显隐。
      * 页面没有 ACL 时保持原行为，四项都为 true。
