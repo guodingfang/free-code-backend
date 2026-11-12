@@ -1,4 +1,5 @@
 package com.free.ai.service;
+import com.free.ai.service.impl.EvalDriftServiceImpl;
 
 import com.free.ai.support.AiJson;
 import org.junit.jupiter.api.Test;
@@ -23,7 +24,7 @@ class EvalDriftServiceTest {
         writeRun(run1, 1, 1, 0, 0.1);
         writeRun(run2, 1, 1, 1, 0.4);
 
-        EvalDriftService service = new EvalDriftService(new AiJson(), temp.toString());
+        EvalDriftService service = new EvalDriftServiceImpl(new AiJson(), temp.toString());
 
         List<Map<String, Object>> runs = service.runs(20);
         assertThat(runs).hasSize(2);
@@ -50,7 +51,7 @@ class EvalDriftServiceTest {
 
     @Test
     void rejectsPathTraversalAndMissingData() {
-        EvalDriftService service = new EvalDriftService(new AiJson(), temp.toString());
+        EvalDriftService service = new EvalDriftServiceImpl(new AiJson(), temp.toString());
         assertThat(service.latest()).isNull();
         assertThat(service.runs(20)).isEmpty();
         assertThat(service.detail("../x", "P2-G01")).isNull();

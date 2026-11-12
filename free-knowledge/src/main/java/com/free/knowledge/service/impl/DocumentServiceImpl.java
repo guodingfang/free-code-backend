@@ -41,6 +41,7 @@ import com.free.knowledge.service.JobService;
 import com.free.knowledge.service.MetricSuggestionService;
 import com.free.knowledge.service.support.ChunkTypeClassifier;
 import com.free.knowledge.service.support.ContentHash;
+import com.free.knowledge.service.support.DocumentSourceFields;
 import com.free.knowledge.service.support.KnowledgeConstants;
 import com.free.knowledge.service.support.MarkdownChunker;
 import com.free.knowledge.service.support.MarkdownParser;
@@ -163,9 +164,9 @@ public class DocumentServiceImpl implements DocumentService {
             document.setId(documentId);
             document.setCode("DOC-" + documentId);
             document.setSourceType(sourceType);
-            document.setSourceRef(trimToNull(command.sourceRef()));
-            document.setSourceSpace(trimToNull(command.sourceSpace()));
-            document.setSourceVersion(trimToNull(command.sourceVersion()));
+            document.setSourceRef(DocumentSourceFields.trimToNull(command.sourceRef()));
+            document.setSourceSpace(DocumentSourceFields.trimToNull(command.sourceSpace()));
+            document.setSourceVersion(DocumentSourceFields.trimToNull(command.sourceVersion()));
             document.setStatus(KnowledgeConstants.STATUS_ACTIVE);
             document.setOwnerId(userId);
             document.setOwnerName(username);
@@ -183,12 +184,12 @@ public class DocumentServiceImpl implements DocumentService {
             if (existing != null) {
                 // 相同内容重复导入：更新标题与来源追踪，不建版本、不重复切块
                 document.setTitle(title);
-                applySourceTracking(document, command, sourceType);
-                reactivateIfArchived(document);
+                DocumentSourceFields.applyTracking(document, command, sourceType);
+                DocumentSourceFields.reactivateIfArchived(document);
                 documentMapper.updateById(document);
                 ImportResultVO unchanged = documentConverter.toImportResult(document, existing);
                 unchanged.setUnchanged(true);
-                fillSourceResult(unchanged, document);
+                DocumentSourceFields.fillResult(unchanged, document);
                 return unchanged;
             }
             document.setTitle(title);
@@ -204,8 +205,8 @@ public class DocumentServiceImpl implements DocumentService {
             if (command.tags() != null) {
                 document.setTags(tags);
             }
-            applySourceTracking(document, command, sourceType);
-            reactivateIfArchived(document);
+            DocumentSourceFields.applyTracking(document, command, sourceType);
+            DocumentSourceFields.reactivateIfArchived(document);
             version = safeInt(document.getCurrentVersion()) + 1;
         }
 
@@ -260,7 +261,7 @@ public class DocumentServiceImpl implements DocumentService {
                     System.currentTimeMillis() - start);
             ImportResultVO result = documentConverter.toImportResult(document, documentVersion);
             result.setUnchanged(false);
-            fillSourceResult(result, document);
+            DocumentSourceFields.fillResult(result, document);
             auditClient.record("DOCUMENT_IMPORT", "导入文档", "document",
                     document.getId(), document.getTitle());
             return result;
@@ -286,7 +287,7 @@ public class DocumentServiceImpl implements DocumentService {
                 .eq(RqDocument::getSourceRef, sourceRef.trim())
                 .orderByDesc(RqDocument::getUpdatedAt)
                 .last("LIMIT 1"));
-        return document == null ? null : toSourceRef(document);
+        return document == null ? null : DocumentSourceFields.toRef(document);
     }
 
     @Override
@@ -299,7 +300,7 @@ public class DocumentServiceImpl implements DocumentService {
                         .eq(RqDocument::getSourceSpace, sourceSpace.trim())
                         .orderByDesc(RqDocument::getUpdatedAt))
                 .stream()
-                .map(this::toSourceRef)
+                .map(DocumentSourceFields::toRef)
                 .toList();
     }
 
@@ -607,69 +608,6 @@ public class DocumentServiceImpl implements DocumentService {
             return KnowledgeConstants.SOURCE_MANUAL;
         }
         return normalizeEnum(value, KnowledgeConstants.SOURCE_TYPES, null, "sourceType");
-    }
-
-    /**
-     * 来源追踪只允许「同来源」更新：manual 不覆盖 upload/confluence，
-     * 不同非 manual 来源之间也不互相覆盖。
-     */
-    /**
-     * 归档文档再次导入新版本（或来源内容未变但重新出现）时恢复为 active。
-     * 元数据更新接口不触发该逻辑，只有正文导入链路会复活文档。
-     */
-    private void reactivateIfArchived(RqDocument document) {
-        if (KnowledgeConstants.STATUS_ARCHIVED.equals(document.getStatus())) {
-            document.setStatus(KnowledgeConstants.STATUS_ACTIVE);
-        }
-    }
-
-    private void applySourceTracking(RqDocument document, DocumentImportCommand command,
-                                     String sourceType) {        if (KnowledgeConstants.SOURCE_MANUAL.equals(sourceType)) {
-            return;
-        }
-        String existing = document.getSourceType();
-        if (!isBlank(existing)
-                && !KnowledgeConstants.SOURCE_MANUAL.equals(existing)
-                && !existing.equals(sourceType)) {
-            return;
-        }
-        document.setSourceType(sourceType);
-        if (command.sourceRef() != null) {
-            document.setSourceRef(truncate(trimToNull(command.sourceRef()), 255));
-        }
-        if (command.sourceSpace() != null) {
-            document.setSourceSpace(truncate(trimToNull(command.sourceSpace()), 64));
-        }
-        if (command.sourceVersion() != null) {
-            document.setSourceVersion(truncate(trimToNull(command.sourceVersion()), 64));
-        }
-    }
-
-    private void fillSourceResult(ImportResultVO result, RqDocument document) {
-        result.setSourceType(document.getSourceType());
-        result.setSourceRef(document.getSourceRef());
-        result.setSourceSpace(document.getSourceSpace());
-        result.setSourceVersion(document.getSourceVersion());
-    }
-
-    private SourceDocumentRef toSourceRef(RqDocument document) {
-        return new SourceDocumentRef(
-                document.getId(),
-                document.getCode(),
-                document.getTitle(),
-                document.getSourceType(),
-                document.getSourceRef(),
-                document.getSourceSpace(),
-                document.getSourceVersion(),
-                document.getCurrentVersion(),
-                document.getStatus());
-    }
-
-    private String trimToNull(String value) {
-        if (value == null || value.isBlank()) {
-            return null;
-        }
-        return value.trim();
     }
 
     private boolean isBlank(String value) {

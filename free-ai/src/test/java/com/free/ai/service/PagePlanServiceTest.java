@@ -1,4 +1,6 @@
 package com.free.ai.service;
+import com.free.ai.service.impl.PagePlanServiceImpl;
+import com.free.ai.service.support.PagePlanResourceBuilder;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.free.ai.client.chat.ChatCompletion;
@@ -64,10 +66,11 @@ class PagePlanServiceTest {
         properties.getProvider().setApiKey("test-key");
         properties.getScenes().put("page_plan", new AiProperties.SceneOptions());
 
-        service = new PagePlanService(properties, planScene, chatProvider, conversationService,
-                new HistoryBuilder(), knowledgeClient, catalogProvider, metricsClient,
-                referencePageClient, resourceClient, draftRepository, aiJson,
-                new UpstreamErrorMapper());
+        service = new PagePlanServiceImpl(properties, planScene, chatProvider, conversationService,
+                new HistoryBuilder(), knowledgeClient, catalogProvider,
+                referencePageClient, draftRepository, aiJson,
+                new UpstreamErrorMapper(),
+                new PagePlanResourceBuilder(aiJson, properties, metricsClient, resourceClient));
 
         when(catalogProvider.fetchCatalog()).thenReturn(aiJson.read("[{\"type\":\"line-chart\"}]"));
         when(resourceClient.snapshot()).thenReturn(new PageResourceClient.ResourceSnapshot(

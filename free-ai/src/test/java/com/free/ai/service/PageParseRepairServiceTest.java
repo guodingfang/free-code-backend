@@ -1,4 +1,5 @@
 package com.free.ai.service;
+import com.free.ai.service.impl.PageParseRepairServiceImpl;
 
 import com.free.ai.client.chat.ChatCompletion;
 import com.free.ai.client.chat.ChatMessage;
@@ -30,7 +31,7 @@ class PageParseRepairServiceTest {
                 .build());
 
         AiJson aiJson = new AiJson();
-        PageParseRepairService service = new PageParseRepairService(
+        PageParseRepairServiceImpl service = new PageParseRepairServiceImpl(
                 properties, provider, new ResultParser(aiJson), aiJson);
 
         PageParseRepairService.RepairOutcome outcome = service.repair("这不是 JSON", List.of("bad"));
@@ -55,7 +56,7 @@ class PageParseRepairServiceTest {
                         .build());
 
         AiJson aiJson = new AiJson();
-        PageParseRepairService service = new PageParseRepairService(
+        PageParseRepairServiceImpl service = new PageParseRepairServiceImpl(
                 properties, provider, new ResultParser(aiJson), aiJson);
 
         PageParseRepairService.RepairOutcome outcome = service.repair(
@@ -76,7 +77,7 @@ class PageParseRepairServiceTest {
         when(provider.complete(any())).thenReturn(ChatCompletion.builder().content("还是不是 JSON").build());
 
         AiJson aiJson = new AiJson();
-        PageParseRepairService service = new PageParseRepairService(
+        PageParseRepairServiceImpl service = new PageParseRepairServiceImpl(
                 properties, provider, new ResultParser(aiJson), aiJson);
 
         assertThat(service.repair("这不是 JSON", List.of())).isNull();
