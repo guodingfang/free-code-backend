@@ -387,44 +387,8 @@ public class ConfluenceStorageConverter {
     }
 
     private String renderTable(Element table, List<String> warnings) {
-        List<List<String>> rows = new ArrayList<>();
-        int columns = 0;
-        for (Element row : table.getElementsByTag("tr")) {
-            List<String> cells = new ArrayList<>();
-            for (Element cell : row.children()) {
-                String cellTag = tag(cell);
-                if (!"td".equals(cellTag) && !"th".equals(cellTag)) {
-                    continue;
-                }
-                String text = normalizeInline(renderInlineChildren(cell, warnings))
-                        .replace('\n', ' ')
-                        .replace("|", "\\|");
-                cells.add(text);
-            }
-            if (!cells.isEmpty()) {
-                columns = Math.max(columns, cells.size());
-                rows.add(cells);
-            }
-        }
-        if (rows.isEmpty() || columns == 0) {
-            return "";
-        }
-        StringBuilder result = new StringBuilder();
-        for (int i = 0; i < rows.size(); i++) {
-            List<String> cells = new ArrayList<>(rows.get(i));
-            while (cells.size() < columns) {
-                cells.add("");
-            }
-            result.append('|').append(String.join("|", cells)).append("|\n");
-            if (i == 0) {
-                result.append('|');
-                for (int c = 0; c < columns; c++) {
-                    result.append(" --- |");
-                }
-                result.append('\n');
-            }
-        }
-        return result.toString().strip();
+        return ConfluenceTableRenderer.render(table,
+                cell -> renderInlineChildren(cell, warnings), this::normalizeInline);
     }
 
     private String renderInlineChildren(Element parent, List<String> warnings) {
