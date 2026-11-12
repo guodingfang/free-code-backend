@@ -7,6 +7,7 @@ import com.free.common.exception.BusinessException;
 import com.free.system.aspect.AuditLog;
 import com.free.system.convert.AuthConverter;
 import com.free.system.mapper.SysMenuMapper;
+import com.free.system.mapper.SysRoleMapper;
 import com.free.system.mapper.SysRoleMenuMapper;
 import com.free.system.mapper.SysUserMapper;
 import com.free.system.mapper.SysUserRoleMapper;
@@ -14,6 +15,7 @@ import com.free.system.model.dto.ExchangeDTO;
 import com.free.system.model.dto.LoginDTO;
 import com.free.system.model.dto.TicketDTO;
 import com.free.system.model.entity.SysMenu;
+import com.free.system.model.entity.SysRole;
 import com.free.system.model.entity.SysRoleMenu;
 import com.free.system.model.entity.SysUser;
 import com.free.system.model.entity.SysUserRole;
@@ -44,6 +46,7 @@ public class AuthServiceImpl implements AuthService {
     private final SysUserRoleMapper userRoleMapper;
     private final SysRoleMenuMapper roleMenuMapper;
     private final SysMenuMapper menuMapper;
+    private final SysRoleMapper roleMapper;
     private final JwtService jwtService;
     private final SessionService sessionService;
     private final StringRedisTemplate redisTemplate;
@@ -78,6 +81,10 @@ public class AuthServiceImpl implements AuthService {
 
         // 查询角色ID列表
         List<Long> roleIds = getUserRoleIds(user.getId());
+
+        // 登录时同步刷新权限缓存，避免第一次 @RequirePerm 因缓存未命中被拒绝
+        List<String> permissions = getUserPermissions(user.getId(), roleIds);
+        cachePermissions(user.getId(), permissions);
 
         // 生成 JWT
         String token = jwtService.generateToken(user.getId(), user.getUsername());
@@ -199,6 +206,7 @@ public class AuthServiceImpl implements AuthService {
 
         List<Long> roleIds = getUserRoleIds(userId);
         List<String> permissions = getUserPermissions(userId, roleIds);
+        List<String> actionPermissions = getActionPermissions(roleIds);
 
         // 缓存权限码到 Redis
         cachePermissions(userId, permissions);
@@ -206,6 +214,7 @@ public class AuthServiceImpl implements AuthService {
         return MeVO.builder()
                 .user(authConverter.toMeUserInfo(user, roleIds))
                 .permissions(permissions)
+                .actionPermissions(actionPermissions)
                 .build();
     }
 
@@ -313,29 +322,56 @@ public class AuthServiceImpl implements AuthService {
         if (roleIds == null || roleIds.isEmpty()) {
             return List.of();
         }
-
-        // 查询角色关联的菜单ID
-        List<SysRoleMenu> roleMenus = roleMenuMapper.selectList(
-                new LambdaQueryWrapper<SysRoleMenu>()
-                        .in(SysRoleMenu::getRoleId, roleIds)
-        );
-
-        if (roleMenus.isEmpty()) {
-            return List.of();
+        if (isAdmin(roleIds)) {
+            return List.of("*");
         }
-
-        List<Long> menuIds = roleMenus.stream()
-                .map(SysRoleMenu::getMenuId)
-                .distinct()
-                .collect(Collectors.toList());
-
-        // 查询菜单获取权限码
-        List<SysMenu> menus = menuMapper.selectBatchIds(menuIds);
-        return menus.stream()
+        return getUserMenus(roleIds).stream()
                 .map(SysMenu::getCode)
                 .filter(code -> code != null && !code.isEmpty())
                 .distinct()
                 .collect(Collectors.toList());
+    }
+
+    /**
+     * 只返回 type=button 的权限码，供前端按钮显隐使用。
+     */
+    private List<String> getActionPermissions(List<Long> roleIds) {
+        if (roleIds == null || roleIds.isEmpty()) {
+            return List.of();
+        }
+        if (isAdmin(roleIds)) {
+            return List.of("*");
+        }
+        return getUserMenus(roleIds).stream()
+                .filter(menu -> "button".equals(menu.getType()))
+                .map(SysMenu::getCode)
+                .filter(code -> code != null && !code.isEmpty())
+                .distinct()
+                .collect(Collectors.toList());
+    }
+
+    private boolean isAdmin(List<Long> roleIds) {
+        if (roleIds == null || roleIds.isEmpty()) {
+            return false;
+        }
+        return roleMapper.selectBatchIds(roleIds).stream()
+                .map(SysRole::getCode)
+                .anyMatch(code -> "admin".equalsIgnoreCase(code));
+    }
+
+    private List<SysMenu> getUserMenus(List<Long> roleIds) {
+        List<SysRoleMenu> roleMenus = roleMenuMapper.selectList(
+                new LambdaQueryWrapper<SysRoleMenu>()
+                        .in(SysRoleMenu::getRoleId, roleIds)
+        );
+        if (roleMenus.isEmpty()) {
+            return List.of();
+        }
+        List<Long> menuIds = roleMenus.stream()
+                .map(SysRoleMenu::getMenuId)
+                .distinct()
+                .collect(Collectors.toList());
+        return menuMapper.selectBatchIds(menuIds);
     }
 
     /**

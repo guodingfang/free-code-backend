@@ -3,6 +3,7 @@ package com.free.page.controller;
 import com.free.common.core.PageResult;
 import com.free.common.core.R;
 import com.free.common.dto.IdDTO;
+import com.free.common.security.RequirePerm;
 import com.free.common.security.UserContext;
 import com.free.page.model.dto.PageActionDTO;
 import com.free.page.model.dto.PageCopyDTO;
@@ -57,6 +58,7 @@ public class PageController {
     }
 
     @Operation(summary = "新建页面", description = "创建新页面，同时初始化空 schema 文档")
+    @RequirePerm("page:create")
     @PostMapping("/create")
     public R<PageMetaVO> create(@Valid @RequestBody PageCreateDTO dto) {
         return R.ok(pageService.create(dto, UserContext.getUserId(), UserContext.getUsername()));
@@ -89,6 +91,7 @@ public class PageController {
     }
 
     @Operation(summary = "保存页面", description = "保存编辑器工作副本到 MongoDB，不产生版本快照")
+    @RequirePerm("page:update")
     @PostMapping("/update")
     public R<PageMetaVO> saveSchema(@Valid @RequestBody PageUpdateDTO dto) {
         pageAclService.assertEdit(dto.getId());
@@ -96,6 +99,7 @@ public class PageController {
     }
 
     @Operation(summary = "删除页面", description = "逻辑删除页面")
+    @RequirePerm("page:delete")
     @PostMapping("/delete")
     public R<Void> delete(@Valid @RequestBody PageActionDTO dto) {
         pageAclService.assertDelete(dto.getId());
@@ -104,6 +108,7 @@ public class PageController {
     }
 
     @Operation(summary = "发布页面", description = "生成新版本快照并部署到目标环境（env 缺省 prod）")
+    @RequirePerm("page:publish")
     @PostMapping("/publish")
     public R<PageMetaVO> publish(@Valid @RequestBody PageActionDTO dto) {
         pageAclService.assertPublish(dto.getId());
@@ -112,6 +117,7 @@ public class PageController {
     }
 
     @Operation(summary = "下线页面", description = "env 为空时下线全部环境；指定 env 时只移除该环境部署指针")
+    @RequirePerm("page:publish")
     @PostMapping("/offline")
     public R<PageMetaVO> offline(@Valid @RequestBody PageActionDTO dto) {
         pageAclService.assertPublish(dto.getId());
@@ -119,6 +125,7 @@ public class PageController {
     }
 
     @Operation(summary = "部署版本到环境", description = "把已有版本绑定到 test / pre / prod，不产生新版本")
+    @RequirePerm("page:publish")
     @PostMapping("/deploy")
     public R<PageEnvVO> deploy(@Valid @RequestBody PageDeployDTO dto) {
         pageAclService.assertPublish(dto.getId());
@@ -134,6 +141,7 @@ public class PageController {
     }
 
     @Operation(summary = "回滚版本", description = "从指定版本快照恢复 schema 到工作副本")
+    @RequirePerm("page:rollback")
     @PostMapping("/rollback")
     public R<Map<String, Object>> rollback(@Valid @RequestBody PageRollbackDTO dto) {
         pageAclService.assertEdit(dto.getId());
@@ -141,6 +149,7 @@ public class PageController {
     }
 
     @Operation(summary = "复制页面", description = "深拷贝页面及其 schema，生成新页面")
+    @RequirePerm("page:create")
     @PostMapping("/copy")
     public R<PageMetaVO> copy(@Valid @RequestBody PageCopyDTO dto) {
         pageAclService.assertView(dto.getId());
@@ -149,6 +158,7 @@ public class PageController {
     }
 
     @Operation(summary = "存为模板", description = "将页面保存为可复用模板")
+    @RequirePerm("page:update")
     @PostMapping("/template")
     public R<Map<String, Object>> saveAsTemplate(@Valid @RequestBody PageTemplateDTO dto) {
         pageAclService.assertEdit(dto.getId());
@@ -157,6 +167,7 @@ public class PageController {
     }
 
     @Operation(summary = "设置模块", description = "将页面归属到指定模块")
+    @RequirePerm("page:update")
     @PostMapping("/module")
     public R<PageMetaVO> setModule(@Valid @RequestBody PageModuleDTO dto) {
         pageAclService.assertEdit(dto.getId());

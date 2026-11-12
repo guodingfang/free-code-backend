@@ -1,6 +1,7 @@
 package com.free.page.controller;
 
 import com.free.common.core.R;
+import com.free.common.security.RequirePerm;
 import com.free.page.model.dto.PageAclGrantDTO;
 import com.free.page.model.dto.PageAclListDTO;
 import com.free.page.model.dto.PageAclRevokeDTO;
@@ -29,18 +30,21 @@ public class PageAclController {
     private final PageAclService pageAclService;
 
     @Operation(summary = "页面权限列表")
+    @RequirePerm("page:acl")
     @PostMapping("/list")
     public R<List<PgPageAcl>> list(@Valid @RequestBody PageAclListDTO dto) {
         return R.ok(pageAclService.list(dto.getPageId()));
     }
 
     @Operation(summary = "授予页面权限")
+    @RequirePerm("page:acl")
     @PostMapping("/grant")
     public R<PgPageAcl> grant(@Valid @RequestBody PageAclGrantDTO dto) {
         return R.ok(pageAclService.grant(dto));
     }
 
     @Operation(summary = "撤销页面权限")
+    @RequirePerm("page:acl")
     @PostMapping("/revoke")
     public R<Void> revoke(@Valid @RequestBody PageAclRevokeDTO dto) {
         pageAclService.revoke(dto.getId());

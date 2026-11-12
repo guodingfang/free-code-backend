@@ -17,6 +17,9 @@ public class MeVO {
     @Schema(description = "权限码列表，* 表示全量权限")
     private List<String> permissions;
 
+    @Schema(description = "按钮权限码列表（sys_menu.type=button），* 表示全量权限")
+    private List<String> actionPermissions;
+
     @Data
     @Builder
     public static class UserInfo {

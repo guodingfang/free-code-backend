@@ -4,6 +4,7 @@ import com.auth0.jwt.interfaces.DecodedJWT;
 import com.free.common.exception.BusinessException;
 import com.free.system.convert.AuthConverter;
 import com.free.system.mapper.SysMenuMapper;
+import com.free.system.mapper.SysRoleMapper;
 import com.free.system.mapper.SysRoleMenuMapper;
 import com.free.system.mapper.SysUserMapper;
 import com.free.system.mapper.SysUserRoleMapper;
@@ -33,6 +34,7 @@ class AuthServiceImplTest {
     @Mock private SysUserRoleMapper userRoleMapper;
     @Mock private SysRoleMenuMapper roleMenuMapper;
     @Mock private SysMenuMapper menuMapper;
+    @Mock private SysRoleMapper roleMapper;
     @Mock private JwtService jwtService;
     @Mock private SessionService sessionService;
     @Mock private StringRedisTemplate redisTemplate;
