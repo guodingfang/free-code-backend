@@ -187,6 +187,8 @@ CI workflow：[`../../.github/workflows/p2-live-eval.yml`](../../.github/workflo
 
 需要 self-hosted runner 上已有服务与编辑器；`schedule` 每天 02:00 北京时间。
 
+跑完可以加 `--alert`，调用 free-ai 的 `/api/ai/eval/alert/run` 发飞书/Webhook 告警；需要先配置 `AI_EVAL_ALERT_WEBHOOK`。
+
 ## 8. 下一步
 
 1. 前端修 `class` / `dicts` / ECharts / DataEngine；

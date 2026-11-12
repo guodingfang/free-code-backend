@@ -36,6 +36,7 @@ const baselineDir = args.get('baseline-dir')
   ? path.resolve(args.get('baseline-dir'))
   : null;
 const driftFailOn = args.get('drift-fail-on') || 'none';
+const alert = args.get('alert') === 'true';
 const driftPolicyPath = args.get('drift-policy')
   ? path.resolve(args.get('drift-policy'))
   : path.join(here, 'p2-drift-policy.json');
@@ -230,6 +231,21 @@ async function main() {
       '--out=' + path.join(outDir, 'gate-report.json')
     ]);
     console.log('\nGATE_EXIT=' + gateExit);
+    if (alert) {
+      try {
+        const runId = path.basename(outDir);
+        const response = await fetch(`${ai}/api/ai/eval/alert/run`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', 'X-User-Id': '1', 'X-Username': 'live-gate' },
+          body: JSON.stringify({ runId }),
+          signal: AbortSignal.timeout(8000)
+        });
+        const payload = await response.json();
+        console.log('[alert] ' + JSON.stringify(payload.data || payload));
+      } catch (error) {
+        console.warn('[alert] 发送失败: ' + error.message);
+      }
+    }
     const driftExit = driftFailOn !== 'none' && driftBreaking > 0 ? 1 : 0;
     process.exit(gateExit || driftExit);
   }

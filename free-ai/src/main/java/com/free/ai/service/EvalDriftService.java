@@ -74,6 +74,17 @@ public class EvalDriftService {
         return null;
     }
 
+    public Map<String, Object> run(String runId) {
+        if (!safe(runId)) {
+            return null;
+        }
+        Path dir = liveRoot.resolve(runId).normalize();
+        if (!dir.startsWith(liveRoot) || !Files.isDirectory(dir)) {
+            return null;
+        }
+        return readRun(dir, true);
+    }
+
     public Map<String, Object> detail(String runId, String caseId) {
         if (!safe(runId) || !safe(caseId)) {
             return null;
