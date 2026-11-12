@@ -2,7 +2,10 @@ package com.free.system.controller;
 
 import com.free.common.core.R;
 import com.free.system.model.dto.UserNamesDTO;
+import com.free.system.model.dto.UserRolesDTO;
 import com.free.system.model.vo.UserNameVO;
+import com.free.system.model.vo.UserRolesVO;
+import com.free.system.service.UserRoleQueryService;
 import com.free.system.service.UserService;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
@@ -28,10 +31,17 @@ import java.util.List;
 public class InternalUserController {
 
     private final UserService userService;
+    private final UserRoleQueryService userRoleQueryService;
 
     @Operation(summary = "批量查询用户名", description = "按用户 ID 批量返回 username / nickname，已删除用户不返回")
     @PostMapping("/names")
     public R<List<UserNameVO>> names(@Valid @RequestBody UserNamesDTO dto) {
         return R.ok(userService.namesByIds(dto.getIds()));
+    }
+
+    @Operation(summary = "查询用户角色", description = "供 free-page 做页面 ACL 的 role 判定，返回 roleIds / roleCodes")
+    @PostMapping("/roles")
+    public R<UserRolesVO> roles(@Valid @RequestBody UserRolesDTO dto) {
+        return R.ok(userRoleQueryService.get(dto.getUserId()));
     }
 }

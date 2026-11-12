@@ -4,6 +4,7 @@ import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.free.common.constant.ResultCode;
 import com.free.common.exception.BusinessException;
 import com.free.common.security.UserContext;
+import com.free.page.client.system.UserRoleClient;
 import com.free.page.mapper.PgPageAclMapper;
 import com.free.page.mapper.PgPageMapper;
 import com.free.page.model.dto.PageAclGrantDTO;
@@ -13,15 +14,18 @@ import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 import org.springframework.util.StringUtils;
 
+import java.util.Collections;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 
 /**
  * 页面级 ACL。
  * <p>
  * 兼容策略：页面没有任何 ACL 记录时保持原有行为（登录用户可访问）；
- * 一旦配置 ACL，只允许 owner/admin/被授权的 user 访问。
- * role 记录会保存，但当前 free-page 没有用户角色上下文，暂不参与判定。
+ * 一旦配置 ACL，只允许 owner/admin/被授权的 user/role 访问。
+ * role 通过 free-system 内部接口解析，失败时按无角色处理。
  */
 @Service
 @RequiredArgsConstructor
@@ -32,6 +36,7 @@ public class PageAclService {
 
     private final PgPageAclMapper aclMapper;
     private final PgPageMapper pageMapper;
+    private final UserRoleClient userRoleClient;
 
     public List<PgPageAcl> list(Long pageId) {
         PageAclContext context = context(pageId);
@@ -96,6 +101,41 @@ public class PageAclService {
         assertPermission(pageId, "delete");
     }
 
+    /**
+     * 当前用户对页面的有效权限，前端用于按钮显隐。
+     * 页面没有 ACL 时保持原行为，四项都为 true。
+     */
+    public Map<String, Boolean> effectivePermissions(Long pageId) {
+        PageAclContext context = context(pageId);
+        List<PgPageAcl> acls = aclMapper.selectList(new LambdaQueryWrapper<PgPageAcl>()
+                .eq(PgPageAcl::getPageId, pageId));
+        Map<String, Boolean> result = new LinkedHashMap<>();
+        if (acls.isEmpty() || isOwnerOrAdmin(context)) {
+            result.put("view", true);
+            result.put("edit", true);
+            result.put("publish", true);
+            result.put("delete", true);
+            return result;
+        }
+        Set<Long> roleIds = null;
+        Long userId = context.userId();
+        for (PgPageAcl acl : acls) {
+            if (roleIds == null && "role".equals(acl.getSubjectType())) {
+                roleIds = userRoleClient.roleIds(userId);
+            }
+            if (!matches(acl, userId, roleIds == null ? Collections.emptySet() : roleIds)) {
+                continue;
+            }
+            result.put("view", true);
+            result.put(acl.getPermission(), true);
+        }
+        result.putIfAbsent("view", false);
+        result.putIfAbsent("edit", false);
+        result.putIfAbsent("publish", false);
+        result.putIfAbsent("delete", false);
+        return result;
+    }
+
     private void assertPermission(Long pageId, String required) {
         PageAclContext context = context(pageId);
         List<PgPageAcl> acls = aclMapper.selectList(new LambdaQueryWrapper<PgPageAcl>()
@@ -107,8 +147,12 @@ public class PageAclService {
         if (userId == null) {
             throw new BusinessException(ResultCode.UNAUTHORIZED, "未认证");
         }
+        Set<Long> roleIds = null;
         for (PgPageAcl acl : acls) {
-            if (!"user".equals(acl.getSubjectType()) || !userId.equals(acl.getSubjectId())) {
+            if (roleIds == null && "role".equals(acl.getSubjectType())) {
+                roleIds = userRoleClient.roleIds(userId);
+            }
+            if (!matches(acl, userId, roleIds == null ? Collections.emptySet() : roleIds)) {
                 continue;
             }
             if ("view".equals(required) || required.equals(acl.getPermission())) {
@@ -116,6 +160,14 @@ public class PageAclService {
             }
         }
         throw new BusinessException(ResultCode.FORBIDDEN, "没有页面权限: " + required);
+    }
+
+    private boolean matches(PgPageAcl acl, Long userId, Set<Long> roleIds) {
+        if ("user".equals(acl.getSubjectType())) {
+            return userId != null && userId.equals(acl.getSubjectId());
+        }
+        return "role".equals(acl.getSubjectType())
+                && acl.getSubjectId() != null && roleIds.contains(acl.getSubjectId());
     }
 
     private PageAclContext context(Long pageId) {
