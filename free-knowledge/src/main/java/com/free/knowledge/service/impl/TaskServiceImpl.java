@@ -196,6 +196,14 @@ public class TaskServiceImpl implements TaskService {
 
     @Override
     public TaskStatsVO stats() {
+        LocalDateTime now = LocalDateTime.now();
+        RqTask oldest = taskMapper.selectOne(new LambdaQueryWrapper<RqTask>()
+                .eq(RqTask::getStatus, RqTask.STATUS_QUEUED)
+                .orderByAsc(RqTask::getNextRunAt)
+                .last("LIMIT 1"));
+        long succeeded24h = countSince(RqTask.STATUS_SUCCEEDED, now.minusHours(24));
+        long failed24h = countSince(RqTask.STATUS_FAILED, now.minusHours(24));
+        long finished = succeeded24h + failed24h;
         return TaskStatsVO.builder()
                 .total(taskMapper.selectCount(null))
                 .queued(count(RqTask.STATUS_QUEUED))
@@ -203,6 +211,12 @@ public class TaskServiceImpl implements TaskService {
                 .succeeded(count(RqTask.STATUS_SUCCEEDED))
                 .failed(count(RqTask.STATUS_FAILED))
                 .cancelled(count(RqTask.STATUS_CANCELLED))
+                .oldestQueuedAt(oldest == null ? null : oldest.getNextRunAt())
+                .oldestQueuedWaitSeconds(oldest == null ? 0
+                        : Math.max(0, java.time.Duration.between(oldest.getNextRunAt(), now).getSeconds()))
+                .succeeded24h(succeeded24h)
+                .failed24h(failed24h)
+                .failureRate24h(finished == 0 ? 0 : failed24h * 100.0 / finished)
                 .build();
     }
 
@@ -219,6 +233,12 @@ public class TaskServiceImpl implements TaskService {
     private long count(String status) {
         return taskMapper.selectCount(new LambdaQueryWrapper<RqTask>()
                 .eq(RqTask::getStatus, status));
+    }
+
+    private long countSince(String status, LocalDateTime since) {
+        return taskMapper.selectCount(new LambdaQueryWrapper<RqTask>()
+                .eq(RqTask::getStatus, status)
+                .ge(RqTask::getFinishedAt, since));
     }
 
     @Override

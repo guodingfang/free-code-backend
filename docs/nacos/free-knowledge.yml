@@ -49,6 +49,18 @@ knowledge:
     # /internal/** 调用凭证；为空时内部接口拒绝所有请求。
     # 生产通过环境变量 KNOWLEDGE_INTERNAL_TOKEN 注入，不要写进仓库。
     token: ${KNOWLEDGE_INTERNAL_TOKEN:}
+  task:
+    worker-enabled: ${KNOWLEDGE_TASK_WORKER_ENABLED:true}
+    worker-interval-ms: ${KNOWLEDGE_TASK_WORKER_INTERVAL_MS:5000}
+    lease-seconds: ${KNOWLEDGE_TASK_LEASE_SECONDS:300}
+    cleanup-enabled: ${KNOWLEDGE_TASK_CLEANUP_ENABLED:true}
+    retention-days: ${KNOWLEDGE_TASK_RETENTION_DAYS:7}
+    cleanup-cron: ${KNOWLEDGE_TASK_CLEANUP_CRON:0 0 3 * * ?}
+    monitor-enabled: ${KNOWLEDGE_TASK_MONITOR_ENABLED:true}
+    alert-interval-ms: ${KNOWLEDGE_TASK_ALERT_INTERVAL_MS:60000}
+    alert-queued-threshold: ${KNOWLEDGE_TASK_ALERT_QUEUED:100}
+    alert-oldest-wait-seconds: ${KNOWLEDGE_TASK_ALERT_OLDEST_WAIT:600}
+    alert-failure-rate: ${KNOWLEDGE_TASK_ALERT_FAILURE_RATE:20}
   upload:
     # 文件上传：容器层 multipart 限制之外的业务兜底。
     max-file-bytes: ${KNOWLEDGE_UPLOAD_MAX_BYTES:52428800}
