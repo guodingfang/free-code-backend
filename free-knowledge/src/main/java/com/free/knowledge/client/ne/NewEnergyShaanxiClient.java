@@ -12,6 +12,7 @@ import org.springframework.stereotype.Component;
 import org.springframework.web.client.RestTemplate;
 
 import java.time.LocalDate;
+import java.util.Base64;
 import java.util.LinkedHashMap;
 import java.util.Map;
 
@@ -46,6 +47,43 @@ public class NewEnergyShaanxiClient {
         factory.setConnectTimeout(3000);
         factory.setReadTimeout(10000);
         this.restTemplate = new RestTemplate(factory);
+    }
+
+    public boolean isConfigured() {
+        return token != null && !token.isBlank();
+    }
+
+    public Long tokenExpireAtMillis() {
+        if (!isConfigured()) {
+            return null;
+        }
+        try {
+            String[] parts = token.split("\\.");
+            if (parts.length < 2) {
+                return null;
+            }
+            String payload = new String(Base64.getUrlDecoder().decode(parts[1]));
+            JsonNode node = objectMapper.readTree(payload);
+            JsonNode expire = node.get("expire_time");
+            return expire == null || expire.isNull() ? null : expire.asLong();
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
+    public boolean isTokenExpired() {
+        Long expireAt = tokenExpireAtMillis();
+        return expireAt != null && expireAt < System.currentTimeMillis();
+    }
+
+    public boolean probe() {
+        try {
+            fetchHome(LocalDate.now().minusDays(1).toString());
+            return true;
+        } catch (Exception e) {
+            log.warn("newEnergyShaanxi 健康探测失败: {}", e.getMessage());
+            return false;
+        }
     }
 
     public HomeMetrics fetchHome(String nowSubDate) {

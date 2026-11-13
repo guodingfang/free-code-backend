@@ -2,6 +2,7 @@ package com.free.knowledge.controller;
 
 import com.free.common.core.R;
 import com.free.knowledge.model.dto.MetricValuesDTO;
+import com.free.knowledge.model.vo.MetricValueHealthVO;
 import com.free.knowledge.model.vo.MetricValueVO;
 import com.free.knowledge.service.MetricValueService;
 import io.swagger.v3.oas.annotations.Operation;
@@ -11,6 +12,7 @@ import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
+import org.springframework.web.bind.annotation.GetMapping;
 
 import java.util.List;
 
@@ -27,5 +29,12 @@ public class MetricValueController {
     @PostMapping("/values")
     public R<List<MetricValueVO>> values(@RequestBody MetricValuesDTO dto) {
         return R.ok(metricValueService.values(dto));
+    }
+
+    @Operation(summary = "指标源健康状态",
+            description = "返回 token 配置/过期、上游可用性；不返回 token 本身")
+    @GetMapping("/health")
+    public R<MetricValueHealthVO> health() {
+        return R.ok(metricValueService.health());
     }
 }
