@@ -321,45 +321,23 @@ public class ConfluenceStorageConverter {
     }
 
     private String renderList(Element list, int indent, List<String> warnings) {
-        boolean ordered = "ol".equals(tag(list));
-        StringBuilder result = new StringBuilder();
-        int index = 1;
-        for (Element item : list.children()) {
-            if (!"li".equals(tag(item))) {
-                continue;
-            }
-            StringBuilder inline = new StringBuilder();
-            List<Element> nested = new ArrayList<>();
-            for (Node node : item.childNodes()) {
-                if (node instanceof TextNode textNode) {
-                    inline.append(escapeInlineText(textNode.text()));
-                } else if (node instanceof Element element) {
-                    String childTag = tag(element);
-                    if ("ul".equals(childTag) || "ol".equals(childTag) || "ac:task-list".equals(childTag)) {
-                        nested.add(element);
-                    } else if ("p".equals(childTag)) {
-                        inline.append(renderInlineChildren(element, warnings));
-                    } else {
-                        inline.append(renderInline(element, warnings));
+        return ConfluenceListRenderer.render(list, indent, warnings,
+                new ConfluenceListRenderer.Delegate() {
+                    public String tag(Element element) { return ConfluenceStorageConverter.this.tag(element); }
+                    public String escapeInlineText(String text) { return ConfluenceStorageConverter.this.escapeInlineText(text); }
+                    public String renderInline(Element element, List<String> warnings) {
+                        return ConfluenceStorageConverter.this.renderInline(element, warnings);
                     }
-                }
-            }
-            String text = normalizeInline(inline.toString()).replace('\n', ' ');
-            String prefix = "  ".repeat(indent) + (ordered ? index++ + ". " : "- ");
-            if (!result.isEmpty()) {
-                result.append('\n');
-            }
-            result.append(prefix).append(text);
-            for (Element child : nested) {
-                result.append('\n');
-                if ("ac:task-list".equals(tag(child))) {
-                    result.append(renderTaskList(child, indent + 1, warnings));
-                } else {
-                    result.append(renderList(child, indent + 1, warnings));
-                }
-            }
-        }
-        return result.toString();
+                    public String renderInlineChildren(Element element, List<String> warnings) {
+                        return ConfluenceStorageConverter.this.renderInlineChildren(element, warnings);
+                    }
+                    public String normalizeInline(String value) {
+                        return ConfluenceStorageConverter.this.normalizeInline(value);
+                    }
+                    public String renderTaskList(Element taskList, int indent, List<String> warnings) {
+                        return ConfluenceStorageConverter.this.renderTaskList(taskList, indent, warnings);
+                    }
+                });
     }
 
     private String renderTaskList(Element taskList, int indent, List<String> warnings) {
