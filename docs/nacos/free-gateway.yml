@@ -19,6 +19,10 @@ jwt:
   secret: ${JWT_SECRET:free-code-default-secret-key-2024}
   # 网关不需要配置 token 有效期：验签时 JWTVerifier 自行校验 exp
 
+# Python Agent 服务地址；compose 使用 http://free-agent:8085
+agent:
+  uri: ${AGENT_SERVICE_URI:http://127.0.0.1:8085}
+
 logging:
   level:
     com.free.gateway: INFO

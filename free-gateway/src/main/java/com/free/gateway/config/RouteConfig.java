@@ -1,5 +1,6 @@
 package com.free.gateway.config;
 
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.cloud.gateway.route.RouteLocator;
 import org.springframework.cloud.gateway.route.builder.RouteLocatorBuilder;
 import org.springframework.context.annotation.Bean;
@@ -13,6 +14,9 @@ import java.util.Map;
  */
 @Configuration
 public class RouteConfig {
+
+    @Value("${agent.uri:http://127.0.0.1:8085}")
+    private String agentUri;
 
     @Bean
     public RouteLocator customRoutes(RouteLocatorBuilder builder) {
@@ -134,6 +138,13 @@ public class RouteConfig {
                         .filters(f -> f.stripPrefix(0))
                         .metadata(Map.of("response-timeout", 240_000))
                         .uri("lb://free-ai"))
+
+                // 19. /api/agent/** → free-agent（Python，独立部署；不加入白名单）
+                .route("agent", r -> r
+                        .path("/api/agent/**")
+                        .filters(f -> f.stripPrefix(0))
+                        .metadata(Map.of("response-timeout", 240_000))
+                        .uri(agentUri))
 
                 .build();
     }
