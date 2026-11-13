@@ -59,6 +59,8 @@ public class TaskServiceImpl implements TaskService {
         task.setPriority(dto.getPriority() == null ? 0 : dto.getPriority());
         task.setAttempts(0);
         task.setMaxAttempts(dto.getMaxAttempts() == null ? 3 : Math.max(1, dto.getMaxAttempts()));
+        task.setProgress(0);
+        task.setCancelRequested(0);
         task.setNextRunAt(LocalDateTime.now());
         task.setIdempotencyKey(key);
         task.setCreatedBy(userId);
@@ -123,8 +125,13 @@ public class TaskServiceImpl implements TaskService {
     @Transactional
     public TaskVO cancel(Long id) {
         RqTask task = require(id);
+        if (RqTask.STATUS_RUNNING.equals(task.getStatus())) {
+            task.setCancelRequested(1);
+            taskMapper.updateById(task);
+            return toVO(task);
+        }
         if (!RqTask.STATUS_QUEUED.equals(task.getStatus())) {
-            throw new BusinessException(ResultCode.CONFLICT, "只有排队中的任务可以取消");
+            throw new BusinessException(ResultCode.CONFLICT, "只有排队中/运行中的任务可以取消");
         }
         task.setStatus(RqTask.STATUS_CANCELLED);
         task.setFinishedAt(LocalDateTime.now());
@@ -142,6 +149,8 @@ public class TaskServiceImpl implements TaskService {
             return null;
         }
         task.setStatus(RqTask.STATUS_RUNNING);
+        task.setStage("running");
+        task.setProgress(1);
         task.setAttempts((task.getAttempts() == null ? 0 : task.getAttempts()) + 1);
         task.setLeaseOwner(owner);
         task.setLeaseUntil(now.plus(lease));
@@ -152,10 +161,35 @@ public class TaskServiceImpl implements TaskService {
     @Override
     public void markSucceeded(Long id) {
         RqTask task = require(id);
+        if (Integer.valueOf(1).equals(task.getCancelRequested())) {
+            markCancelled(id);
+            return;
+        }
         task.setStatus(RqTask.STATUS_SUCCEEDED);
+        task.setProgress(100);
+        task.setStage("done");
         task.setLeaseOwner(null);
         task.setLeaseUntil(null);
         task.setFinishedAt(LocalDateTime.now());
+        taskMapper.updateById(task);
+    }
+
+    @Override
+    public void markCancelled(Long id) {
+        RqTask task = require(id);
+        task.setStatus(RqTask.STATUS_CANCELLED);
+        task.setStage("cancelled");
+        task.setLeaseOwner(null);
+        task.setLeaseUntil(null);
+        task.setFinishedAt(LocalDateTime.now());
+        taskMapper.updateById(task);
+    }
+
+    @Override
+    public void updateProgress(Long id, int progress, String stage) {
+        RqTask task = require(id);
+        task.setProgress(Math.min(100, Math.max(0, progress)));
+        task.setStage(stage);
         taskMapper.updateById(task);
     }
 
@@ -196,6 +230,9 @@ public class TaskServiceImpl implements TaskService {
         vo.setPriority(task.getPriority());
         vo.setAttempts(task.getAttempts());
         vo.setMaxAttempts(task.getMaxAttempts());
+        vo.setProgress(task.getProgress());
+        vo.setStage(task.getStage());
+        vo.setCancelRequested(Integer.valueOf(1).equals(task.getCancelRequested()));
         vo.setNextRunAt(task.getNextRunAt());
         vo.setLastError(task.getLastError());
         vo.setCreatedBy(task.getCreatedBy());

@@ -19,6 +19,9 @@ public class TaskVO {
     private Integer priority;
     private Integer attempts;
     private Integer maxAttempts;
+    private Integer progress;
+    private String stage;
+    private Boolean cancelRequested;
     private LocalDateTime nextRunAt;
     private String lastError;
     private Long createdBy;

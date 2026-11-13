@@ -28,4 +28,8 @@ public interface TaskService {
     void markSucceeded(Long id);
 
     void markFailed(Long id, String error);
+
+    void markCancelled(Long id);
+
+    void updateProgress(Long id, int progress, String stage);
 }

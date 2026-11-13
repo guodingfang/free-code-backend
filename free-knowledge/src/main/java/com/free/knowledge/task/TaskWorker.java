@@ -45,6 +45,10 @@ public class TaskWorker {
         if (task == null) {
             return;
         }
+        if (Integer.valueOf(1).equals(task.getCancelRequested())) {
+            taskService.markCancelled(task.getId());
+            return;
+        }
         TaskHandler handler = byType.get(task.getTaskType());
         if (handler == null) {
             taskService.markFailed(task.getId(), "没有任务处理器: " + task.getTaskType());

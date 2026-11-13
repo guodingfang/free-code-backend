@@ -35,6 +35,9 @@ public class RqTask extends BaseEntity {
     private String leaseOwner;
     private LocalDateTime leaseUntil;
     private String lastError;
+    private Integer progress;
+    private String stage;
+    private Integer cancelRequested;
     private String idempotencyKey;
     private Long createdBy;
     private String operator;

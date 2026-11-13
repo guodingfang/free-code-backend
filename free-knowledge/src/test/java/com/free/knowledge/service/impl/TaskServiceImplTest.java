@@ -81,6 +81,32 @@ class TaskServiceImplTest {
     }
 
     @Test
+    void runningCancelIsCooperativeAndWinsBeforeSuccess() {
+        RqTask running = task(RqTask.STATUS_RUNNING, 1);
+        when(taskMapper.selectById(1L)).thenReturn(running);
+        TaskServiceImpl service = new TaskServiceImpl(taskMapper, objectMapper);
+
+        var cancelled = service.cancel(1L);
+        assertThat(cancelled.getStatus()).isEqualTo(RqTask.STATUS_RUNNING);
+        assertThat(cancelled.getCancelRequested()).isTrue();
+
+        service.markSucceeded(1L);
+        assertThat(running.getStatus()).isEqualTo(RqTask.STATUS_CANCELLED);
+    }
+
+    @Test
+    void progressIsClamped() {
+        RqTask running = task(RqTask.STATUS_RUNNING, 1);
+        when(taskMapper.selectById(1L)).thenReturn(running);
+        TaskServiceImpl service = new TaskServiceImpl(taskMapper, objectMapper);
+
+        service.updateProgress(1L, 150, "embedding");
+
+        assertThat(running.getProgress()).isEqualTo(100);
+        assertThat(running.getStage()).isEqualTo("embedding");
+    }
+
+    @Test
     void failedTaskIsRequeuedUntilMaxAttempts() {
         RqTask first = task(RqTask.STATUS_RUNNING, 1);
         RqTask last = task(RqTask.STATUS_RUNNING, 3);
