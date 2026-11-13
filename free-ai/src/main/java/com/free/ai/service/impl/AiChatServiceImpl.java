@@ -1,5 +1,7 @@
 package com.free.ai.service.impl;
 import com.free.ai.service.StructuredWarnings;
+import com.free.ai.service.support.AiStreamPayloadBuilder;
+import com.free.ai.service.support.AiStreamSnapshot;
 import com.free.ai.service.support.AiUsageCalculator;
 import com.free.ai.service.support.ChatContextPreparer;
 import com.free.ai.service.ResultParser;
@@ -84,6 +86,7 @@ public class AiChatServiceImpl implements AiChatService {
     private final PageParseRepairService pageParseRepairService;
     private final SemanticContextEnricher semanticContextEnricher;
     private final ChatContextPreparer contextPreparer;
+    private final AiStreamPayloadBuilder payloadBuilder;
     private final PlatformResourceCatalog platformResourceCatalog;
     private final ComponentCatalogEnricher componentCatalogEnricher;
     private final ComponentCatalogProvider componentCatalogProvider;
@@ -268,7 +271,7 @@ public class AiChatServiceImpl implements AiChatService {
                 : null;
 
         registerCallbacks(emitter, state);
-        if (!writer.event("meta", metaPayload(state))) {
+        if (!writer.event("meta", payloadBuilder.meta(snapshot(state)))) {
             abort(state);
             return emitter;
         }
@@ -467,7 +470,7 @@ public class AiChatServiceImpl implements AiChatService {
         }
 
         long durationMs = System.currentTimeMillis() - state.startedAt;
-        boolean sent = state.writer.event("done", donePayload(state, content, parsed, usage,
+        boolean sent = state.writer.event("done", payloadBuilder.done(snapshot(state), content, parsed, usage,
                 truncated, truncatedMessage, durationMs));
         state.writer.complete();
         release(state, usage.totalTokens());
@@ -722,45 +725,13 @@ public class AiChatServiceImpl implements AiChatService {
         return message;
     }
 
-    private Map<String, Object> metaPayload(StreamState state) {
-        Map<String, Object> meta = new LinkedHashMap<>();
-        meta.put("conversationId", state.conversationId);
-        meta.put("userMessageId", state.userMessageId);
-        meta.put("assistantMessageId", state.assistantMessageId);
-        meta.put("scene", state.sceneCode);
-        meta.put("model", state.requestedModel);
-        meta.put("promptVersion", state.promptVersion);
-        meta.put("startedAt", Instant.ofEpochMilli(state.startedAt).toString());
-        meta.put("resultTrusted", false);
-        return meta;
+    private AiStreamSnapshot snapshot(StreamState state) {
+        return new AiStreamSnapshot(state.conversationId, state.userMessageId,
+                state.assistantMessageId, state.sceneCode, state.requestedModel,
+                state.promptVersion, state.startedAt, state.finishReason, state.upstreamModel,
+                state.repairRounds, state.parseRepairRounds, state.reasoning.length());
     }
 
-    private Map<String, Object> donePayload(StreamState state, String content, ParsedResult parsed,
-                                            AiUsageCalculator.Usage usage, boolean truncated,
-                                            String truncatedMessage, long durationMs) {
-        Map<String, Object> done = new LinkedHashMap<>();
-        done.put("conversationId", state.conversationId);
-        done.put("messageId", state.assistantMessageId);
-        done.put("finishReason", state.finishReason != null ? state.finishReason : "stop");
-        done.put("content", content);
-        ObjectNode result = parsed.toJson(aiJson);
-        result.put("repairRounds", state.repairRounds);
-        result.put("parseRepairRounds", state.parseRepairRounds);
-        result.set("structuredWarnings",
-                StructuredWarnings.build(aiJson.mapper().getNodeFactory(), parsed.getWarnings()));
-        done.put("result", result);
-        done.put("usage", AiUsageCalculator.payload(usage));
-        done.put("durationMs", durationMs);
-        done.put("truncated", truncated);
-        // 截断时给前端一句可直接展示的提示；未截断为 null
-        done.put("truncatedMessage", truncatedMessage);
-        done.put("reasoningChars", state.reasoning.length());
-        done.put("model", state.requestedModel);
-        done.put("upstreamModel", state.upstreamModel);
-        return done;
-    }
-
-    /** 输出被 max_tokens 截断时给用户的提示文案（前端可直接展示） */
     private AiUsageCalculator.Usage usage(StreamState state, String content, String reasoning) {
         return AiUsageCalculator.calculate(state.usage, state.repairPromptTokens,
                 state.repairCompletionTokens, content, reasoning);
