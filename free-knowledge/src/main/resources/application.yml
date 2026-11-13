@@ -62,6 +62,11 @@ knowledge:
     token: ${KNOWLEDGE_INTERNAL_TOKEN:}
     # 调用 free-system /internal/** 的凭证；必须与 free-system 的 internal.token 一致。
     token-for-system: ${INTERNAL_TOKEN:}
+  task:
+    # P2-3 任务 Worker；表由 V17 建。
+    worker-enabled: ${KNOWLEDGE_TASK_WORKER_ENABLED:true}
+    worker-interval-ms: ${KNOWLEDGE_TASK_WORKER_INTERVAL_MS:5000}
+    lease-seconds: ${KNOWLEDGE_TASK_LEASE_SECONDS:300}
   upload:
     # 文件上传：容器层 multipart 限制之外的业务兜底。
     max-file-bytes: ${KNOWLEDGE_UPLOAD_MAX_BYTES:52428800}

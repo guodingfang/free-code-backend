@@ -1,0 +1,206 @@
+package com.free.knowledge.service.impl;
+
+import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.free.common.constant.ResultCode;
+import com.free.common.core.PageResult;
+import com.free.common.exception.BusinessException;
+import com.free.knowledge.mapper.RqTaskMapper;
+import com.free.knowledge.model.dto.TaskEnqueueDTO;
+import com.free.knowledge.model.dto.TaskListDTO;
+import com.free.knowledge.model.entity.RqTask;
+import com.free.knowledge.model.vo.TaskVO;
+import com.free.knowledge.service.TaskService;
+import com.free.knowledge.service.support.TaskTypes;
+import com.free.knowledge.util.HashUtils;
+import lombok.RequiredArgsConstructor;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+
+import java.time.Duration;
+import java.time.LocalDateTime;
+import java.util.List;
+
+@Service
+@RequiredArgsConstructor
+public class TaskServiceImpl implements TaskService {
+
+    private final RqTaskMapper taskMapper;
+    private final ObjectMapper objectMapper;
+
+    @Override
+    @Transactional
+    public TaskVO enqueue(TaskEnqueueDTO dto, Long userId, String username) {
+        String type = dto.getTaskType() == null ? "" : dto.getTaskType().trim();
+        if (!TaskTypes.ALL.contains(type)) {
+            throw new BusinessException(ResultCode.PARAM_ERROR, "不支持的任务类型: " + type);
+        }
+        if (dto.getBizId() == null) {
+            throw new BusinessException(ResultCode.PARAM_ERROR, "bizId 不能为空");
+        }
+        String payloadJson = dto.getPayload() == null ? null : dto.getPayload().toString();
+        String key = dto.getIdempotencyKey();
+        if (key == null || key.isBlank()) {
+            key = type + ":" + dto.getBizId() + ":" + HashUtils.sha256(payloadJson == null ? "" : payloadJson);
+        }
+        RqTask existing = taskMapper.selectOne(new LambdaQueryWrapper<RqTask>()
+                .eq(RqTask::getIdempotencyKey, key));
+        if (existing != null) {
+            return toVO(existing);
+        }
+        RqTask task = new RqTask();
+        task.setTaskType(type);
+        task.setBizId(dto.getBizId());
+        task.setModuleId(dto.getModuleId());
+        task.setPayloadJson(payloadJson);
+        task.setStatus(RqTask.STATUS_QUEUED);
+        task.setPriority(dto.getPriority() == null ? 0 : dto.getPriority());
+        task.setAttempts(0);
+        task.setMaxAttempts(dto.getMaxAttempts() == null ? 3 : Math.max(1, dto.getMaxAttempts()));
+        task.setNextRunAt(LocalDateTime.now());
+        task.setIdempotencyKey(key);
+        task.setCreatedBy(userId);
+        task.setOperator(username);
+        taskMapper.insert(task);
+        return toVO(task);
+    }
+
+    @Override
+    public PageResult<TaskVO> list(TaskListDTO dto) {
+        int pageNo = dto.getPage() == null || dto.getPage() < 1 ? 1 : dto.getPage();
+        int pageSize = dto.getPageSize() == null ? 20 : Math.min(Math.max(dto.getPageSize(), 1), 100);
+        LambdaQueryWrapper<RqTask> wrapper = new LambdaQueryWrapper<RqTask>()
+                .eq(dto.getTaskType() != null && !dto.getTaskType().isBlank(),
+                        RqTask::getTaskType, dto.getTaskType())
+                .eq(dto.getStatus() != null && !dto.getStatus().isBlank(),
+                        RqTask::getStatus, dto.getStatus())
+                .eq(dto.getBizId() != null, RqTask::getBizId, dto.getBizId())
+                .orderByDesc(RqTask::getCreatedAt);
+        Page<RqTask> result = taskMapper.selectPage(new Page<>(pageNo, pageSize), wrapper);
+        List<TaskVO> list = result.getRecords().stream().map(this::toVO).toList();
+        return PageResult.of(list, result.getTotal());
+    }
+
+    @Override
+    public TaskVO detail(Long id) {
+        return toVO(require(id));
+    }
+
+    @Override
+    @Transactional
+    public TaskVO retry(Long id, Long userId, String username) {
+        RqTask task = require(id);
+        if (!RqTask.STATUS_FAILED.equals(task.getStatus())
+                && !RqTask.STATUS_CANCELLED.equals(task.getStatus())) {
+            throw new BusinessException(ResultCode.CONFLICT, "只有失败/已取消任务可以重试");
+        }
+        task.setStatus(RqTask.STATUS_QUEUED);
+        task.setNextRunAt(LocalDateTime.now());
+        task.setAttempts(0);
+        task.setLeaseOwner(null);
+        task.setLeaseUntil(null);
+        task.setLastError(null);
+        task.setFinishedAt(null);
+        task.setCreatedBy(userId);
+        task.setOperator(username);
+        taskMapper.updateById(task);
+        return toVO(task);
+    }
+
+    @Override
+    @Transactional
+    public TaskVO cancel(Long id) {
+        RqTask task = require(id);
+        if (!RqTask.STATUS_QUEUED.equals(task.getStatus())) {
+            throw new BusinessException(ResultCode.CONFLICT, "只有排队中的任务可以取消");
+        }
+        task.setStatus(RqTask.STATUS_CANCELLED);
+        task.setFinishedAt(LocalDateTime.now());
+        taskMapper.updateById(task);
+        return toVO(task);
+    }
+
+    @Override
+    @Transactional
+    public RqTask claim(String owner, Duration lease) {
+        LocalDateTime now = LocalDateTime.now();
+        taskMapper.recoverExpired(now);
+        RqTask task = taskMapper.claimOne(now);
+        if (task == null) {
+            return null;
+        }
+        task.setStatus(RqTask.STATUS_RUNNING);
+        task.setAttempts((task.getAttempts() == null ? 0 : task.getAttempts()) + 1);
+        task.setLeaseOwner(owner);
+        task.setLeaseUntil(now.plus(lease));
+        taskMapper.updateById(task);
+        return task;
+    }
+
+    @Override
+    public void markSucceeded(Long id) {
+        RqTask task = require(id);
+        task.setStatus(RqTask.STATUS_SUCCEEDED);
+        task.setLeaseOwner(null);
+        task.setLeaseUntil(null);
+        task.setFinishedAt(LocalDateTime.now());
+        taskMapper.updateById(task);
+    }
+
+    @Override
+    public void markFailed(Long id, String error) {
+        RqTask task = require(id);
+        String message = error == null ? "unknown error" : error;
+        task.setLastError(message.length() > 500 ? message.substring(0, 500) : message);
+        task.setLeaseOwner(null);
+        task.setLeaseUntil(null);
+        int attempts = task.getAttempts() == null ? 1 : task.getAttempts();
+        int max = task.getMaxAttempts() == null ? 3 : task.getMaxAttempts();
+        if (attempts < max) {
+            task.setStatus(RqTask.STATUS_QUEUED);
+            task.setNextRunAt(LocalDateTime.now().plusSeconds(Math.min(300L, 10L * attempts)));
+        } else {
+            task.setStatus(RqTask.STATUS_FAILED);
+            task.setFinishedAt(LocalDateTime.now());
+        }
+        taskMapper.updateById(task);
+    }
+
+    private RqTask require(Long id) {
+        RqTask task = taskMapper.selectById(id);
+        if (task == null) {
+            throw new BusinessException(ResultCode.NOT_FOUND, "任务不存在: " + id);
+        }
+        return task;
+    }
+
+    private TaskVO toVO(RqTask task) {
+        TaskVO vo = new TaskVO();
+        vo.setId(task.getId());
+        vo.setTaskType(task.getTaskType());
+        vo.setBizId(task.getBizId());
+        vo.setModuleId(task.getModuleId());
+        vo.setStatus(task.getStatus());
+        vo.setPriority(task.getPriority());
+        vo.setAttempts(task.getAttempts());
+        vo.setMaxAttempts(task.getMaxAttempts());
+        vo.setNextRunAt(task.getNextRunAt());
+        vo.setLastError(task.getLastError());
+        vo.setCreatedBy(task.getCreatedBy());
+        vo.setOperator(task.getOperator());
+        vo.setCreatedAt(task.getCreatedAt());
+        vo.setUpdatedAt(task.getUpdatedAt());
+        vo.setFinishedAt(task.getFinishedAt());
+        if (task.getPayloadJson() != null && !task.getPayloadJson().isBlank()) {
+            try {
+                JsonNode payload = objectMapper.readTree(task.getPayloadJson());
+                vo.setPayload(payload);
+            } catch (Exception ignored) {
+                // 非法历史 payload 不阻塞列表
+            }
+        }
+        return vo;
+    }
+}

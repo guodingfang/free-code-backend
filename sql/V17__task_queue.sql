@@ -1,0 +1,27 @@
+-- V17: knowledge task queue (ASCII-only migration)
+CREATE TABLE IF NOT EXISTS `rq_task` (
+  `id` BIGINT NOT NULL,
+  `task_type` VARCHAR(64) NOT NULL,
+  `biz_id` BIGINT DEFAULT NULL,
+  `module_id` BIGINT DEFAULT NULL,
+  `payload_json` LONGTEXT DEFAULT NULL,
+  `status` VARCHAR(20) NOT NULL DEFAULT 'queued',
+  `priority` INT NOT NULL DEFAULT 0,
+  `attempts` INT NOT NULL DEFAULT 0,
+  `max_attempts` INT NOT NULL DEFAULT 3,
+  `next_run_at` DATETIME NOT NULL,
+  `lease_owner` VARCHAR(64) DEFAULT NULL,
+  `lease_until` DATETIME DEFAULT NULL,
+  `last_error` VARCHAR(500) DEFAULT NULL,
+  `idempotency_key` VARCHAR(128) NOT NULL,
+  `created_by` BIGINT DEFAULT NULL,
+  `operator` VARCHAR(64) DEFAULT NULL,
+  `created_at` DATETIME DEFAULT NULL,
+  `updated_at` DATETIME DEFAULT NULL,
+  `finished_at` DATETIME DEFAULT NULL,
+  PRIMARY KEY (`id`),
+  UNIQUE KEY `uk_rq_task_idempotency` (`idempotency_key`),
+  KEY `idx_rq_task_claim` (`status`, `next_run_at`, `priority`),
+  KEY `idx_rq_task_biz` (`task_type`, `biz_id`),
+  KEY `idx_rq_task_lease` (`status`, `lease_until`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
