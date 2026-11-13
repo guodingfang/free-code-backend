@@ -275,37 +275,27 @@ public class ConfluenceStorageConverter {
     }
 
     private String renderLink(Element link, List<String> warnings) {
-        Element linkBody = findDescendant(link, "ac:link-body");
-        Element plainBody = findDescendant(link, "ac:plain-text-link-body");
-        String text;
-        if (linkBody != null) {
-            text = renderInlineChildren(linkBody, warnings);
-        } else if (plainBody != null) {
-            text = escapeInlineText(plainBody.wholeText().strip());
-        } else {
-            text = renderLinkText(link, warnings);
-        }
-
-        Element url = findDescendant(link, "ri:url");
-        if (url != null && !attribute(url, "ri:value").isBlank()) {
-            return "[" + defaultIfBlank(text, escapeInlineText(attribute(url, "ri:value")))
-                    + "](" + attribute(url, "ri:value") + ")";
-        }
-        Element page = findDescendant(link, "ri:page");
-        if (page != null) {
-            return defaultIfBlank(text, escapeInlineText(attribute(page, "ri:content-title")));
-        }
-        Element attachment = findDescendant(link, "ri:attachment");
-        if (attachment != null) {
-            String filename = attribute(attachment, "ri:filename");
-            return defaultIfBlank(text, escapeInlineText(filename));
-        }
-        Element user = findDescendant(link, "ri:user");
-        if (user != null) {
-            String username = attribute(user, "ri:username");
-            return defaultIfBlank(text, username.isBlank() ? "" : "@" + escapeInlineText(username));
-        }
-        return text;
+        return ConfluenceLinkRenderer.render(link, warnings,
+                new ConfluenceLinkRenderer.Delegate() {
+                    public Element findDescendant(Element root, String targetTag) {
+                        return ConfluenceStorageConverter.this.findDescendant(root, targetTag);
+                    }
+                    public String attribute(Element element, String name) {
+                        return ConfluenceStorageConverter.this.attribute(element, name);
+                    }
+                    public String renderInlineChildren(Element parent, List<String> warnings) {
+                        return ConfluenceStorageConverter.this.renderInlineChildren(parent, warnings);
+                    }
+                    public String escapeInlineText(String text) {
+                        return ConfluenceStorageConverter.this.escapeInlineText(text);
+                    }
+                    public String renderLinkText(Element link, List<String> warnings) {
+                        return ConfluenceStorageConverter.this.renderLinkText(link, warnings);
+                    }
+                    public String defaultIfBlank(String value, String fallback) {
+                        return ConfluenceStorageConverter.this.defaultIfBlank(value, fallback);
+                    }
+                });
     }
 
     private String renderLinkText(Element link, List<String> warnings) {
