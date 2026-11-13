@@ -1,6 +1,7 @@
 package com.free.ai.service.impl;
 import com.free.ai.service.StructuredWarnings;
 import com.free.ai.service.support.AiStreamPayloadBuilder;
+import com.free.ai.service.support.AiStreamLifecycle;
 import com.free.ai.service.support.AiStreamSnapshot;
 import com.free.ai.service.support.AiUsageCalculator;
 import com.free.ai.service.support.ChatContextPreparer;
