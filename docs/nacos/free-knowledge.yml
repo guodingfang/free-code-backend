@@ -37,14 +37,6 @@ mybatis-plus:
     map-underscore-to-camel-case: true
 
 knowledge:
-  new-energy-shaanxi:
-    # P2-5 陕西新能源首页指标源；token 只从环境/Nacos 注入，禁止提交。
-    base-url: ${NEW_ENERGY_SHAANXI_BASE_URL:http://1.71.160.244:892}
-    token: ${NEW_ENERGY_SHAANXI_TOKEN:}
-    tenant-id: ${NEW_ENERGY_SHAANXI_TENANT_ID:}
-    tenant-id-list: ${NEW_ENERGY_SHAANXI_TENANT_ID_LIST:}
-    app-id: ${NEW_ENERGY_SHAANXI_APP_ID:}
-    tenant-type: ${NEW_ENERGY_SHAANXI_TENANT_TYPE:2}
   ingest:
     max-content-chars: 2000000
   chunk:
