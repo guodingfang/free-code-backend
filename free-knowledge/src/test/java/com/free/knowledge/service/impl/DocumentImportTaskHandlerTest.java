@@ -4,6 +4,8 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.free.knowledge.model.dto.DocumentImportDTO;
 import com.free.knowledge.model.entity.RqTask;
 import com.free.knowledge.service.DocumentService;
+import com.free.knowledge.service.TaskService;
+import com.free.knowledge.service.TaskService;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
 
@@ -18,7 +20,7 @@ class DocumentImportTaskHandlerTest {
     @Test
     void convertsPayloadAndDelegatesImport() throws Exception {
         DocumentService documentService = mock(DocumentService.class);
-        DocumentImportTaskHandler handler = new DocumentImportTaskHandler(documentService, new ObjectMapper());
+        DocumentImportTaskHandler handler = new DocumentImportTaskHandler(documentService, new ObjectMapper(), mock(TaskService.class));
         RqTask task = new RqTask();
         task.setBizId(10L);
         task.setCreatedBy(2L);
@@ -35,7 +37,7 @@ class DocumentImportTaskHandlerTest {
 
     @Test
     void rejectsMissingPayload() {
-        DocumentImportTaskHandler handler = new DocumentImportTaskHandler(mock(DocumentService.class), new ObjectMapper());
+        DocumentImportTaskHandler handler = new DocumentImportTaskHandler(mock(DocumentService.class), new ObjectMapper(), mock(TaskService.class));
         RqTask task = new RqTask();
 
         org.assertj.core.api.Assertions.assertThatThrownBy(() -> handler.execute(task))

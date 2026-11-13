@@ -12,6 +12,7 @@ import com.free.knowledge.model.dto.TaskEnqueueDTO;
 import com.free.knowledge.model.dto.TaskListDTO;
 import com.free.knowledge.model.entity.RqTask;
 import com.free.knowledge.model.vo.TaskVO;
+import com.free.knowledge.model.vo.TaskStatsVO;
 import com.free.knowledge.service.TaskService;
 import com.free.knowledge.service.support.TaskTypes;
 import com.free.knowledge.util.HashUtils;
@@ -191,6 +192,33 @@ public class TaskServiceImpl implements TaskService {
         task.setProgress(Math.min(100, Math.max(0, progress)));
         task.setStage(stage);
         taskMapper.updateById(task);
+    }
+
+    @Override
+    public TaskStatsVO stats() {
+        return TaskStatsVO.builder()
+                .total(taskMapper.selectCount(null))
+                .queued(count(RqTask.STATUS_QUEUED))
+                .running(count(RqTask.STATUS_RUNNING))
+                .succeeded(count(RqTask.STATUS_SUCCEEDED))
+                .failed(count(RqTask.STATUS_FAILED))
+                .cancelled(count(RqTask.STATUS_CANCELLED))
+                .build();
+    }
+
+    @Override
+    public int cleanupFinished(int days) {
+        int keepDays = Math.max(1, days);
+        LocalDateTime cutoff = LocalDateTime.now().minusDays(keepDays);
+        return taskMapper.delete(new LambdaQueryWrapper<RqTask>()
+                .in(RqTask::getStatus, RqTask.STATUS_SUCCEEDED, RqTask.STATUS_CANCELLED)
+                .isNotNull(RqTask::getFinishedAt)
+                .lt(RqTask::getFinishedAt, cutoff));
+    }
+
+    private long count(String status) {
+        return taskMapper.selectCount(new LambdaQueryWrapper<RqTask>()
+                .eq(RqTask::getStatus, status));
     }
 
     @Override

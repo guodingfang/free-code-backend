@@ -5,6 +5,7 @@ import com.free.knowledge.model.dto.TaskEnqueueDTO;
 import com.free.knowledge.model.dto.TaskListDTO;
 import com.free.knowledge.model.entity.RqTask;
 import com.free.knowledge.model.vo.TaskVO;
+import com.free.knowledge.model.vo.TaskStatsVO;
 
 import java.time.Duration;
 
@@ -32,4 +33,11 @@ public interface TaskService {
     void markCancelled(Long id);
 
     void updateProgress(Long id, int progress, String stage);
+
+    TaskStatsVO stats();
+
+    /**
+     * 删除已完成/已取消任务；days 为保留天数，最小 1。
+     */
+    int cleanupFinished(int days);
 }

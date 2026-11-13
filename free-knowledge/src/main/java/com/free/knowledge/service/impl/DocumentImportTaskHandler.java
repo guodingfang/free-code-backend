@@ -5,6 +5,7 @@ import com.free.knowledge.model.dto.DocumentImportDTO;
 import com.free.knowledge.model.entity.RqTask;
 import com.free.knowledge.service.DocumentService;
 import com.free.knowledge.service.TaskHandler;
+import com.free.knowledge.service.TaskService;
 import com.free.knowledge.service.support.TaskTypes;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Component;
@@ -15,6 +16,7 @@ public class DocumentImportTaskHandler implements TaskHandler {
 
     private final DocumentService documentService;
     private final ObjectMapper objectMapper;
+    private final TaskService taskService;
 
     @Override
     public String taskType() {
@@ -30,6 +32,8 @@ public class DocumentImportTaskHandler implements TaskHandler {
         if (task.getBizId() != null && task.getBizId() > 0 && dto.getDocumentId() == null) {
             dto.setDocumentId(task.getBizId());
         }
+        taskService.updateProgress(task.getId(), 10, "importing");
         documentService.importDocument(dto, task.getCreatedBy(), task.getOperator());
+        taskService.updateProgress(task.getId(), 90, "finalizing");
     }
 }

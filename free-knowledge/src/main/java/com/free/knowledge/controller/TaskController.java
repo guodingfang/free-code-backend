@@ -7,6 +7,7 @@ import com.free.common.security.UserContext;
 import com.free.knowledge.model.dto.TaskEnqueueDTO;
 import com.free.knowledge.model.dto.TaskListDTO;
 import com.free.knowledge.model.vo.TaskVO;
+import com.free.knowledge.model.vo.TaskStatsVO;
 import com.free.knowledge.service.TaskService;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
@@ -43,6 +44,18 @@ public class TaskController {
     @GetMapping("/detail")
     public R<TaskVO> detail(@RequestParam Long id) {
         return R.ok(taskService.detail(id));
+    }
+
+    @Operation(summary = "任务统计")
+    @GetMapping("/stats")
+    public R<TaskStatsVO> stats() {
+        return R.ok(taskService.stats());
+    }
+
+    @Operation(summary = "清理已完成/已取消任务")
+    @PostMapping("/cleanup")
+    public R<Integer> cleanup(@RequestParam(defaultValue = "7") int days) {
+        return R.ok(taskService.cleanupFinished(days));
     }
 
     @Operation(summary = "重试任务", description = "仅失败/已取消任务可重试")
