@@ -1,7 +1,9 @@
 package com.free.knowledge.controller;
 
 import com.free.common.core.R;
+import com.free.knowledge.model.dto.MetricTrendDTO;
 import com.free.knowledge.model.dto.MetricValuesDTO;
+import com.free.knowledge.model.vo.MetricTrendVO;
 import com.free.knowledge.model.vo.MetricValueHealthVO;
 import com.free.knowledge.model.vo.MetricValueVO;
 import com.free.knowledge.service.MetricValueService;
@@ -36,5 +38,12 @@ public class MetricValueController {
     @GetMapping("/health")
     public R<MetricValueHealthVO> health() {
         return R.ok(metricValueService.health());
+    }
+
+    @Operation(summary = "最近10天营收趋势",
+            description = "当前接入陕西新能源首页：totalRevenue / mediumLongRevenue / spotGoodsRevenue")
+    @PostMapping("/trend")
+    public R<MetricTrendVO> trend(@RequestBody MetricTrendDTO dto) {
+        return R.ok(metricValueService.trend(dto));
     }
 }

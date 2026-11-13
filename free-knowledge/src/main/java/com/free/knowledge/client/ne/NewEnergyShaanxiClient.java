@@ -87,6 +87,28 @@ public class NewEnergyShaanxiClient {
     }
 
     public HomeMetrics fetchHome(String nowSubDate) {
+        JsonNode data = postData("/api/newEnergyShaanxi/neHomePage/neYearAndMonthRevenue", nowSubDate);
+        return new HomeMetrics(
+                text(data, "yearSum"), text(data, "monthSum"),
+                text(data, "monthElectric"), text(data, "monthPrice"),
+                text(data, "yearSub"), text(data, "monthSub"),
+                text(data, "monthElectricSub"), text(data, "monthPriceSub"));
+    }
+
+    public java.util.List<RevenuePoint> fetchRevenueTrend(String nowSubDate) {
+        JsonNode data = postData("/api/newEnergyShaanxi/neHomePage/reRevenueLastTenDays", nowSubDate);
+        if (!data.isArray()) {
+            throw new IllegalStateException("newEnergyShaanxi 营收趋势返回非数组");
+        }
+        java.util.List<RevenuePoint> points = new java.util.ArrayList<>();
+        for (JsonNode node : data) {
+            points.add(new RevenuePoint(text(node, "date"), text(node, "totalRevenue"),
+                    text(node, "mediumLongRevenue"), text(node, "spotGoodsRevenue")));
+        }
+        return points;
+    }
+
+    private JsonNode postData(String path, String nowSubDate) {
         if (token == null || token.isBlank()) {
             throw new IllegalStateException("newEnergyShaanxi token 未配置");
         }
@@ -105,8 +127,7 @@ public class NewEnergyShaanxiClient {
         String response;
         try {
             response = restTemplate.postForObject(
-                    baseUrl + "/api/newEnergyShaanxi/neHomePage/neYearAndMonthRevenue",
-                    new HttpEntity<>(body, headers), String.class);
+                    baseUrl + path, new HttpEntity<>(body, headers), String.class);
         } catch (Exception e) {
             throw new IllegalStateException("newEnergyShaanxi 请求失败: " + e.getMessage(), e);
         }
@@ -117,12 +138,7 @@ public class NewEnergyShaanxiClient {
                 throw new IllegalStateException("newEnergyShaanxi 返回 status=" + status
                         + ", message=" + root.path("message").asText(""));
             }
-            JsonNode data = root.path("data");
-            return new HomeMetrics(
-                    text(data, "yearSum"), text(data, "monthSum"),
-                    text(data, "monthElectric"), text(data, "monthPrice"),
-                    text(data, "yearSub"), text(data, "monthSub"),
-                    text(data, "monthElectricSub"), text(data, "monthPriceSub"));
+            return root.path("data");
         } catch (IllegalStateException e) {
             throw e;
         } catch (Exception e) {
@@ -139,5 +155,9 @@ public class NewEnergyShaanxiClient {
                               String monthElectric, String monthPrice,
                               String yearSub, String monthSub,
                               String monthElectricSub, String monthPriceSub) {
+    }
+
+    public record RevenuePoint(String date, String totalRevenue,
+                               String mediumLongRevenue, String spotGoodsRevenue) {
     }
 }

@@ -5,7 +5,9 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.free.common.constant.ResultCode;
 import com.free.common.exception.BusinessException;
 import com.free.knowledge.client.ne.NewEnergyShaanxiClient;
+import com.free.knowledge.model.dto.MetricTrendDTO;
 import com.free.knowledge.model.dto.MetricValuesDTO;
+import com.free.knowledge.model.vo.MetricTrendVO;
 import com.free.knowledge.model.vo.MetricValueHealthVO;
 import com.free.knowledge.model.vo.MetricValueVO;
 import com.free.knowledge.service.MetricValueService;
@@ -65,6 +67,43 @@ public class MetricValueServiceImpl implements MetricValueService {
                 return stale;
             }
             throw new BusinessException(ResultCode.BUSINESS_ERROR, "指标取数失败: " + e.getMessage());
+        }
+    }
+
+    @Override
+    public MetricTrendVO trend(MetricTrendDTO dto) {
+        if (dto.getCode() != null && !dto.getCode().isBlank()
+                && !"NE_REVENUE_TREND".equals(dto.getCode())) {
+            throw new BusinessException(ResultCode.PARAM_ERROR, "不支持的趋势 code: " + dto.getCode());
+        }
+        String nowSubDate = resolveDate(dto.getNowSubDate());
+        String key = trendKey(nowSubDate);
+        MetricTrendVO cached = readTrend(key, false);
+        if (cached != null) {
+            return cached;
+        }
+        try {
+            List<MetricTrendVO.Point> points = client.fetchRevenueTrend(nowSubDate).stream()
+                    .map(p -> MetricTrendVO.Point.builder()
+                            .date(p.date())
+                            .totalRevenue(p.totalRevenue())
+                            .mediumLongRevenue(p.mediumLongRevenue())
+                            .spotGoodsRevenue(p.spotGoodsRevenue())
+                            .build())
+                    .toList();
+            MetricTrendVO result = MetricTrendVO.builder()
+                    .code("NE_REVENUE_TREND").name("最近10天营收").unit("元")
+                    .points(points).stale(false).asOf(LocalDateTime.now())
+                    .build();
+            writeTrend(key, result);
+            return result;
+        } catch (Exception e) {
+            log.warn("newEnergyShaanxi 营收趋势取数失败，尝试 stale: {}", e.getMessage());
+            MetricTrendVO stale = readTrend(staleKey(key), true);
+            if (stale != null) {
+                return stale;
+            }
+            throw new BusinessException(ResultCode.BUSINESS_ERROR, "营收趋势取数失败: " + e.getMessage());
         }
     }
 
@@ -147,6 +186,35 @@ public class MetricValueServiceImpl implements MetricValueService {
         }
     }
 
+    private MetricTrendVO readTrend(String key, boolean stale) {
+        try {
+            String json = redis.opsForValue().get(key);
+            if (json == null || json.isBlank()) {
+                return null;
+            }
+            MetricTrendVO value = objectMapper.readValue(json, MetricTrendVO.class);
+            if (stale) {
+                value.setStale(true);
+            }
+            return value;
+        } catch (Exception e) {
+            log.warn("营收趋势缓存读取失败 key={}: {}", key, e.getMessage());
+            safeDelete(key);
+            return null;
+        }
+    }
+
+    private void writeTrend(String key, MetricTrendVO value) {
+        try {
+            String json = objectMapper.writeValueAsString(value);
+            ValueOperations<String, String> ops = redis.opsForValue();
+            ops.set(key, json, FRESH_TTL);
+            ops.set(staleKey(key), json, STALE_TTL);
+        } catch (Exception e) {
+            log.warn("营收趋势缓存写入失败 key={}: {}", key, e.getMessage());
+        }
+    }
+
     private void safeDelete(String key) {
         try {
             redis.delete(key);
@@ -162,6 +230,10 @@ public class MetricValueServiceImpl implements MetricValueService {
 
     private String key(String nowSubDate, List<String> codes) {
         return KEY_PREFIX + nowSubDate + ":" + String.join(",", codes);
+    }
+
+    private String trendKey(String nowSubDate) {
+        return KEY_PREFIX + "trend:" + nowSubDate;
     }
 
     private String staleKey(String key) {
