@@ -16,6 +16,7 @@ import com.free.knowledge.service.TaskService;
 import com.free.knowledge.service.support.TaskTypes;
 import com.free.knowledge.util.HashUtils;
 import lombok.RequiredArgsConstructor;
+import org.springframework.dao.DuplicateKeyException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -63,7 +64,17 @@ public class TaskServiceImpl implements TaskService {
         task.setIdempotencyKey(key);
         task.setCreatedBy(userId);
         task.setOperator(username);
-        taskMapper.insert(task);
+        try {
+            taskMapper.insert(task);
+        } catch (DuplicateKeyException duplicate) {
+            // 并发提交同一幂等键：唯一索引兜底，返回已存在任务
+            RqTask raced = taskMapper.selectOne(new LambdaQueryWrapper<RqTask>()
+                    .eq(RqTask::getIdempotencyKey, key));
+            if (raced != null) {
+                return toVO(raced);
+            }
+            throw duplicate;
+        }
         return toVO(task);
     }
 
