@@ -1,5 +1,5 @@
 package com.free.ai.service.impl;
-import com.free.ai.service.ParsedResult;
+import com.free.ai.service.support.ParsedResult;
 import com.free.ai.service.PagePlanService;
 import com.free.ai.service.ConversationService;
 

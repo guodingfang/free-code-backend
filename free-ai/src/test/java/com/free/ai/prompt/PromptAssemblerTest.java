@@ -9,7 +9,7 @@ import com.free.ai.model.dto.ChatContextDTO;
 import com.free.ai.model.dto.ChatStreamDTO;
 import com.free.ai.scene.PageGenerateScene;
 import com.free.ai.scene.StructuredScene;
-import com.free.ai.service.ResultParser;
+import com.free.ai.service.support.ResultParser;
 import com.free.ai.support.AiJson;
 import org.junit.jupiter.api.Test;
 

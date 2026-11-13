@@ -1,7 +1,7 @@
 package com.free.ai.service;
 
 import com.free.ai.client.chat.ChatMessage;
-import com.free.ai.service.ParsedResult;
+import com.free.ai.service.support.ParsedResult;
 
 import java.util.List;
 

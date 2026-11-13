@@ -1,4 +1,5 @@
 package com.free.ai.service;
+import com.free.ai.service.support.ParsedResult;
 import com.free.ai.service.impl.PagePlanServiceImpl;
 import com.free.ai.service.support.PagePlanResourceBuilder;
 

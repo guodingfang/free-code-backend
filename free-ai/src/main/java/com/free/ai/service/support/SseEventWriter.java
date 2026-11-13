@@ -1,4 +1,4 @@
-package com.free.ai.service;
+package com.free.ai.service.support;
 
 import com.free.ai.support.AiJson;
 import org.springframework.http.MediaType;

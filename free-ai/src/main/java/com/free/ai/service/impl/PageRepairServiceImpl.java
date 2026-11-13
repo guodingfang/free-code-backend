@@ -1,6 +1,6 @@
 package com.free.ai.service.impl;
-import com.free.ai.service.ParsedResult;
-import com.free.ai.service.ResultParser;
+import com.free.ai.service.support.ParsedResult;
+import com.free.ai.service.support.ResultParser;
 import com.free.ai.service.PageRepairService;
 
 import com.fasterxml.jackson.databind.JsonNode;

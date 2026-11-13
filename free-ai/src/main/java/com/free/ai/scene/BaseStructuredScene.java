@@ -3,8 +3,8 @@ package com.free.ai.scene;
 import com.free.ai.client.chat.ChatMessage;
 import com.free.ai.model.dto.ChatStreamDTO;
 import com.free.ai.prompt.PromptService;
-import com.free.ai.service.ParsedResult;
-import com.free.ai.service.ResultParser;
+import com.free.ai.service.support.ParsedResult;
+import com.free.ai.service.support.ResultParser;
 import com.free.ai.support.AiJson;
 import com.free.ai.support.HashUtils;
 

@@ -1,8 +1,8 @@
 package com.free.ai.service.support;
 
 import com.fasterxml.jackson.databind.node.ObjectNode;
-import com.free.ai.service.ParsedResult;
-import com.free.ai.service.StructuredWarnings;
+import com.free.ai.service.support.ParsedResult;
+import com.free.ai.service.support.StructuredWarnings;
 import com.free.ai.support.AiJson;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Component;

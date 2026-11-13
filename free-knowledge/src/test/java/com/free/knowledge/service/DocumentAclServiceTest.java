@@ -2,6 +2,7 @@ package com.free.knowledge.service;
 
 import com.free.common.security.UserContext;
 import com.free.knowledge.client.system.AuditClient;
+import com.free.knowledge.service.impl.DocumentAclServiceImpl;
 import com.free.knowledge.client.system.UserRoleClient;
 import com.free.knowledge.mapper.RqDocumentAclMapper;
 import com.free.knowledge.mapper.RqDocumentMapper;
@@ -35,7 +36,7 @@ class DocumentAclServiceTest {
 
     @BeforeEach
     void setUp() {
-        service = new DocumentAclService(documentMapper, aclMapper, userRoleClient, auditClient);
+        service = new DocumentAclServiceImpl(documentMapper, aclMapper, userRoleClient, auditClient);
         UserContext.set(2L, "user2");
     }
 

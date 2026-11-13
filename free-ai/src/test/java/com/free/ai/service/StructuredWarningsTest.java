@@ -1,4 +1,5 @@
 package com.free.ai.service;
+import com.free.ai.service.support.StructuredWarnings;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.node.JsonNodeFactory;

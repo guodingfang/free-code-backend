@@ -3,6 +3,7 @@ package com.free.page.service;
 import com.free.common.exception.BusinessException;
 import com.free.common.security.UserContext;
 import com.free.page.client.system.AuditClient;
+import com.free.page.service.impl.PageAclServiceImpl;
 import com.free.page.client.system.UserRoleClient;
 import com.free.page.mapper.PgPageAclMapper;
 import com.free.page.mapper.PgPageMapper;
@@ -40,7 +41,7 @@ class PageAclServiceTest {
 
     @BeforeEach
     void setUp() {
-        service = new PageAclService(aclMapper, pageMapper, userRoleClient, auditClient);
+        service = new PageAclServiceImpl(aclMapper, pageMapper, userRoleClient, auditClient);
         lenient().when(pageMapper.selectById(10L)).thenReturn(page(99L));
         UserContext.set(2L, "user2");    }
 

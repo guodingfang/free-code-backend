@@ -1,4 +1,4 @@
-package com.free.ai.service;
+package com.free.ai.service.support;
 
 import java.time.Duration;
 import java.util.function.BooleanSupplier;

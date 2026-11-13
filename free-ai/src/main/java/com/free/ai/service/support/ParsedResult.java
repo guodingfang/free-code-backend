@@ -1,4 +1,4 @@
-package com.free.ai.service;
+package com.free.ai.service.support;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;

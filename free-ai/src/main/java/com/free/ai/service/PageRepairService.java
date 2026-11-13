@@ -1,4 +1,5 @@
 package com.free.ai.service;
+import com.free.ai.service.support.ParsedResult;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.free.ai.validation.ValidationResult;

@@ -1,7 +1,7 @@
 package com.free.ai.scene;
 
 import com.free.ai.prompt.PromptService;
-import com.free.ai.service.ResultParser;
+import com.free.ai.service.support.ResultParser;
 import com.free.ai.support.AiJson;
 
 /**
