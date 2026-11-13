@@ -1,5 +1,6 @@
 package com.free.ai.service.impl;
 import com.free.ai.service.StructuredWarnings;
+import com.free.ai.service.support.AiUsageCalculator;
 import com.free.ai.service.support.ChatContextPreparer;
 import com.free.ai.service.ResultParser;
 import com.free.ai.service.ParsedResult;
@@ -366,7 +367,7 @@ public class AiChatServiceImpl implements AiChatService {
     private void doFinalizeSuccess(StreamState state) {
         String content = state.content.toString();
         String reasoning = state.reasoning.toString();
-        UsageNumbers usage = usageNumbers(state, content, reasoning);
+        AiUsageCalculator.Usage usage = usage(state, content, reasoning);
 
         // take(streamTimeout()) 正常完成时上游其实还没结束：按前端契约发 error（retryable=true），
         // 不再用 done + truncated 表示总超时。
@@ -376,10 +377,10 @@ public class AiChatServiceImpl implements AiChatService {
             persistTerminal(state, "failed", 1200, message, true, usage);
             sendError(state, 1200, message, true, StringUtils.hasText(content));
             state.writer.complete();
-            release(state, usage.totalTokens);
+            release(state, usage.totalTokens());
             disposeUpstream(state);
             log.warn("AI 流总超时 conversationId={}, scene={}, partialChars={}, tokens={}",
-                    state.conversationId, state.sceneCode, content.length(), usage.totalTokens);
+                    state.conversationId, state.sceneCode, content.length(), usage.totalTokens());
             return;
         }
 
@@ -393,7 +394,7 @@ public class AiChatServiceImpl implements AiChatService {
             persistTerminal(state, "failed", 1200, message, truncated, usage);
             sendError(state, 1200, message, true, false);
             state.writer.complete();
-            release(state, usage.totalTokens);
+            release(state, usage.totalTokens());
             log.warn("AI 流无内容 conversationId={}, scene={}, finishReason={}",
                     state.conversationId, state.sceneCode, state.finishReason);
             return;
@@ -442,7 +443,7 @@ public class AiChatServiceImpl implements AiChatService {
         }
         String truncatedMessage = null;
         if (lengthLimited) {
-            truncatedMessage = tokenLimitMessage(state);
+            truncatedMessage = AiUsageCalculator.tokenLimitMessage(state.options.getMaxTokens());
             if (!parsed.getWarnings().contains(truncatedMessage)) {
                 parsed.getWarnings().add(truncatedMessage);
             }
@@ -455,7 +456,7 @@ public class AiChatServiceImpl implements AiChatService {
         content = validationOutcome.content();
         parsed = validationOutcome.parsed();
         state.repairRounds = validationOutcome.repairRounds();
-        usage = usageNumbers(state, content, reasoning);
+        usage = usage(state, content, reasoning);
 
         LocalDateTime now = LocalDateTime.now();
         AiMessageDoc assistant = buildAssistantDoc(
@@ -469,15 +470,15 @@ public class AiChatServiceImpl implements AiChatService {
         boolean sent = state.writer.event("done", donePayload(state, content, parsed, usage,
                 truncated, truncatedMessage, durationMs));
         state.writer.complete();
-        release(state, usage.totalTokens);
+        release(state, usage.totalTokens());
 
         if (sent) {
             log.info("AI 流完成 conversationId={}, scene={}, model={}, tokens={}, durationMs={}, resultType={}, saved={}",
                     state.conversationId, state.sceneCode, state.requestedModel,
-                    usage.totalTokens, durationMs, parsed.getType(), saved);
+                    usage.totalTokens(), durationMs, parsed.getType(), saved);
         } else {
             log.info("AI 流完成但客户端已断开 conversationId={}, scene={}, tokens={}, saved={}",
-                    state.conversationId, state.sceneCode, usage.totalTokens, saved);
+                    state.conversationId, state.sceneCode, usage.totalTokens(), saved);
         }
     }
 
@@ -610,7 +611,7 @@ public class AiChatServiceImpl implements AiChatService {
     private void doFinalizeError(StreamState state, Throwable throwable) {
         String content = state.content.toString();
         String reasoning = state.reasoning.toString();
-        UsageNumbers usage = usageNumbers(state, content, reasoning);
+        AiUsageCalculator.Usage usage = usage(state, content, reasoning);
         MappedError mapped = errorMapper.map(throwable);
 
         persistTerminal(state, "failed", mapped.code(), mapped.message(),
@@ -618,7 +619,7 @@ public class AiChatServiceImpl implements AiChatService {
         boolean partial = StringUtils.hasText(content);
         sendError(state, mapped.code(), mapped.message(), mapped.retryable(), partial);
         state.writer.complete();
-        release(state, usage.totalTokens);
+        release(state, usage.totalTokens());
 
         log.warn("AI 流失败 conversationId={}, scene={}, code={}, error={}: {}",
                 state.conversationId, state.sceneCode, mapped.code(),
@@ -637,13 +638,13 @@ public class AiChatServiceImpl implements AiChatService {
             disposeUpstream(state);
             String content = state.content.toString();
             String reasoning = state.reasoning.toString();
-            UsageNumbers usage = usageNumbers(state, content, reasoning);
+            AiUsageCalculator.Usage usage = usage(state, content, reasoning);
             persistTerminal(state, "cancelled", null, null,
                     "length".equals(state.finishReason), usage);
             state.writer.complete();
 
             log.info("AI 流被中断 conversationId={}, scene={}, partialChars={}, tokens={}",
-                    state.conversationId, state.sceneCode, content.length(), usage.totalTokens);
+                    state.conversationId, state.sceneCode, content.length(), usage.totalTokens());
         } catch (RuntimeException e) {
             log.error("AI 流中断收尾异常 conversationId={}, scene={}", state.conversationId, state.sceneCode, e);
             state.writer.complete();
@@ -653,7 +654,7 @@ public class AiChatServiceImpl implements AiChatService {
     }
 
     private void persistTerminal(StreamState state, String status, Integer errorCode,
-                                 String errorMessage, boolean truncated, UsageNumbers usage) {
+                                 String errorMessage, boolean truncated, AiUsageCalculator.Usage usage) {
         AiMessageDoc assistant = buildAssistantDoc(
                 state, status, state.content.toString(), null, usage, truncated,
                 errorCode, errorMessage, LocalDateTime.now());
@@ -672,7 +673,7 @@ public class AiChatServiceImpl implements AiChatService {
     }
 
     private AiMessageDoc buildAssistantDoc(StreamState state, String status, String content,
-                                           ParsedResult parsed, UsageNumbers usage, boolean truncated,
+                                           ParsedResult parsed, AiUsageCalculator.Usage usage, boolean truncated,
                                            Integer errorCode, String errorMessage, LocalDateTime completedAt) {
         AiMessageDoc doc = new AiMessageDoc();
         doc.setId(state.assistantMessageId);
@@ -687,10 +688,10 @@ public class AiChatServiceImpl implements AiChatService {
         doc.setUpstreamModel(state.upstreamModel);
         doc.setPromptVersion(state.promptVersion);
         doc.setFinishReason(state.finishReason);
-        doc.setPromptTokens(usage.promptTokens);
-        doc.setCompletionTokens(usage.completionTokens);
-        doc.setTotalTokens(usage.totalTokens);
-        doc.setUsageEstimated(usage.estimated);
+        doc.setPromptTokens(usage.promptTokens());
+        doc.setCompletionTokens(usage.completionTokens());
+        doc.setTotalTokens(usage.totalTokens());
+        doc.setUsageEstimated(usage.estimated());
         doc.setSchemaHash(parsed == null ? null : parsed.getSchemaHash());
         doc.setResultSchemaBytes(parsed == null ? 0 : parsed.getSchemaBytes());
         doc.setResultType(parsed == null ? null : parsed.getType());
@@ -735,7 +736,7 @@ public class AiChatServiceImpl implements AiChatService {
     }
 
     private Map<String, Object> donePayload(StreamState state, String content, ParsedResult parsed,
-                                            UsageNumbers usage, boolean truncated,
+                                            AiUsageCalculator.Usage usage, boolean truncated,
                                             String truncatedMessage, long durationMs) {
         Map<String, Object> done = new LinkedHashMap<>();
         done.put("conversationId", state.conversationId);
@@ -748,7 +749,7 @@ public class AiChatServiceImpl implements AiChatService {
         result.set("structuredWarnings",
                 StructuredWarnings.build(aiJson.mapper().getNodeFactory(), parsed.getWarnings()));
         done.put("result", result);
-        done.put("usage", usagePayload(usage));
+        done.put("usage", AiUsageCalculator.payload(usage));
         done.put("durationMs", durationMs);
         done.put("truncated", truncated);
         // 截断时给前端一句可直接展示的提示；未截断为 null
@@ -760,12 +761,13 @@ public class AiChatServiceImpl implements AiChatService {
     }
 
     /** 输出被 max_tokens 截断时给用户的提示文案（前端可直接展示） */
-    private String tokenLimitMessage(StreamState state) {
-        return "AI 输出达到长度上限（max_tokens=" + state.options.getMaxTokens()
-                + "），结果可能不完整；请缩小需求范围或分步生成后重试";
+    private AiUsageCalculator.Usage usage(StreamState state, String content, String reasoning) {
+        return AiUsageCalculator.calculate(state.usage, state.repairPromptTokens,
+                state.repairCompletionTokens, content, reasoning);
     }
 
-    private void sendError(StreamState state, int code, String message, boolean retryable, boolean partial) {
+    private void sendError(StreamState state, int code, String message,
+                            boolean retryable, boolean partial) {
         Map<String, Object> error = new LinkedHashMap<>();
         error.put("code", code);
         error.put("message", message);
@@ -774,39 +776,6 @@ public class AiChatServiceImpl implements AiChatService {
         error.put("assistantMessageId", state.assistantMessageId);
         error.put("partial", partial);
         state.writer.event("error", error);
-    }
-
-    private Map<String, Object> usagePayload(UsageNumbers usage) {
-        Map<String, Object> map = new LinkedHashMap<>();
-        map.put("promptTokens", usage.promptTokens);
-        map.put("completionTokens", usage.completionTokens);
-        map.put("totalTokens", usage.totalTokens);
-        map.put("estimated", usage.estimated);
-        return map;
-    }
-
-    private UsageNumbers usageNumbers(StreamState state, String content, String reasoning) {
-        ChatChunk.Usage usage = state.usage;
-        int prompt = usage != null && usage.getPromptTokens() != null ? usage.getPromptTokens() : 0;
-        int completion = usage != null && usage.getCompletionTokens() != null ? usage.getCompletionTokens() : 0;
-        int repairTotal = (int) Math.min(Integer.MAX_VALUE,
-                state.repairPromptTokens + state.repairCompletionTokens);
-        prompt += (int) Math.min(Integer.MAX_VALUE, state.repairPromptTokens);
-        completion += (int) Math.min(Integer.MAX_VALUE, state.repairCompletionTokens);
-        boolean estimated = usage == null || usage.getTotalTokens() == null;
-        int total;
-        if (usage != null && usage.getTotalTokens() != null) {
-            total = usage.getTotalTokens() + repairTotal;
-        } else if (prompt + completion > 0) {
-            total = prompt + completion;
-        } else {
-            int chars = (content == null ? 0 : content.length()) + (reasoning == null ? 0 : reasoning.length());
-            total = chars <= 0 ? 0 : Math.max(1, (chars + 1) / 2);
-        }
-        if (total < prompt + completion) {
-            total = prompt + completion;
-        }
-        return new UsageNumbers(prompt, completion, total, estimated);
     }
 
     private void release(StreamState state, int totalTokens) {
@@ -821,7 +790,7 @@ public class AiChatServiceImpl implements AiChatService {
     /** 兜底释放时用：从已收到的内容重新估算 token，避免依赖可能还没算出来的局部变量 */
     private int currentTokens(StreamState state) {
         try {
-            return usageNumbers(state, state.content.toString(), state.reasoning.toString()).totalTokens;
+            return usage(state, state.content.toString(), state.reasoning.toString()).totalTokens();
         } catch (RuntimeException e) {
             return 0;
         }
@@ -920,9 +889,6 @@ public class AiChatServiceImpl implements AiChatService {
 
     private long durationToMillis(Duration value) {
         return value != null ? value.toMillis() : 0L;
-    }
-
-    private record UsageNumbers(int promptTokens, int completionTokens, int totalTokens, boolean estimated) {
     }
 
     private static class StreamState {
