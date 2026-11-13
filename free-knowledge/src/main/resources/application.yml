@@ -67,6 +67,14 @@ knowledge:
     worker-enabled: ${KNOWLEDGE_TASK_WORKER_ENABLED:true}
     worker-interval-ms: ${KNOWLEDGE_TASK_WORKER_INTERVAL_MS:5000}
     lease-seconds: ${KNOWLEDGE_TASK_LEASE_SECONDS:300}
+  new-energy-shaanxi:
+    # P2-5 第一个真实指标源；token 只从环境/Nacos 注入，禁止提交。
+    base-url: ${NEW_ENERGY_SHAANXI_BASE_URL:http://1.71.160.244:892}
+    token: ${NEW_ENERGY_SHAANXI_TOKEN:}
+    tenant-id: ${NEW_ENERGY_SHAANXI_TENANT_ID:}
+    tenant-id-list: ${NEW_ENERGY_SHAANXI_TENANT_ID_LIST:}
+    app-id: ${NEW_ENERGY_SHAANXI_APP_ID:}
+    tenant-type: ${NEW_ENERGY_SHAANXI_TENANT_TYPE:2}
   upload:
     # 文件上传：容器层 multipart 限制之外的业务兜底。
     max-file-bytes: ${KNOWLEDGE_UPLOAD_MAX_BYTES:52428800}
