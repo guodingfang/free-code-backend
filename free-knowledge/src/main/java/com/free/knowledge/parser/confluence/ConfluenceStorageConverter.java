@@ -323,8 +323,12 @@ public class ConfluenceStorageConverter {
     private String renderList(Element list, int indent, List<String> warnings) {
         return ConfluenceListRenderer.render(list, indent, warnings,
                 new ConfluenceListRenderer.Delegate() {
-                    public String tag(Element element) { return ConfluenceStorageConverter.this.tag(element); }
-                    public String escapeInlineText(String text) { return ConfluenceStorageConverter.this.escapeInlineText(text); }
+                    public String tag(Element element) {
+                        return ConfluenceStorageConverter.this.tag(element);
+                    }
+                    public String escapeInlineText(String text) {
+                        return ConfluenceStorageConverter.this.escapeInlineText(text);
+                    }
                     public String renderInline(Element element, List<String> warnings) {
                         return ConfluenceStorageConverter.this.renderInline(element, warnings);
                     }
