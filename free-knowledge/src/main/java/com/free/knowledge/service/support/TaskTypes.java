@@ -8,11 +8,12 @@ import java.util.Set;
 public final class TaskTypes {
 
     public static final String DOCUMENT_REINDEX = "document_reindex";
+    public static final String DOCUMENT_IMPORT = "document_import";
     public static final String EMBEDDING_REBUILD = "embedding_rebuild";
     public static final String PAGE_INDEX_REBUILD = "page_index_rebuild";
 
     public static final Set<String> ALL = Set.of(
-            DOCUMENT_REINDEX, EMBEDDING_REBUILD, PAGE_INDEX_REBUILD);
+            DOCUMENT_REINDEX, DOCUMENT_IMPORT, EMBEDDING_REBUILD, PAGE_INDEX_REBUILD);
 
     private TaskTypes() {
     }

@@ -38,14 +38,13 @@ public class TaskServiceImpl implements TaskService {
         if (!TaskTypes.ALL.contains(type)) {
             throw new BusinessException(ResultCode.PARAM_ERROR, "不支持的任务类型: " + type);
         }
-        if (dto.getBizId() == null) {
+        if (dto.getBizId() == null && !TaskTypes.DOCUMENT_IMPORT.equals(type)) {
             throw new BusinessException(ResultCode.PARAM_ERROR, "bizId 不能为空");
         }
         String payloadJson = dto.getPayload() == null ? null : dto.getPayload().toString();
         String key = dto.getIdempotencyKey();
         if (key == null || key.isBlank()) {
-            key = type + ":" + dto.getBizId() + ":" + HashUtils.sha256(payloadJson == null ? "" : payloadJson);
-        }
+            key = type + ":" + dto.getBizId() + ":" + HashUtils.sha256(payloadJson == null ? "" : payloadJson);        }
         RqTask existing = taskMapper.selectOne(new LambdaQueryWrapper<RqTask>()
                 .eq(RqTask::getIdempotencyKey, key));
         if (existing != null) {
