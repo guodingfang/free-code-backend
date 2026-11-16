@@ -21,6 +21,16 @@ Authorization: Bearer <accessToken>
 Content-Type: application/json
 ```
 
+所有 `/api/agent/**` 的 JSON 响应统一为：
+
+```json
+{ "code": 0, "message": "ok", "data": {} }
+```
+
+SSE 的每个 `data` 也使用同一信封。
+
+业务成败优先看 `code`，不要只看 HTTP 状态码。
+
 Agent 是异步长任务：
 
 ```text
@@ -64,35 +74,39 @@ POST /api/agent/runs
 `pageId` 可选：
 
 ```text
-有 pageId → 先分析页面
-无 pageId → 根据 goal 路由
+有 pageId → 先读取当前页面，并把当前 Schema 作为生成上下文
+无 pageId → 根据 goal 从零路由
 ```
 
-返回 `AgentRun`：
+返回标准信封：
 
 ```json
 {
-  "id": "uuid",
-  "user_id": "1",
-  "goal": "...",
-  "page_id": null,
-  "status": "succeeded",
-  "steps": [
-    {
-      "index": 1,
-      "tool": "plan_page",
-      "status": "succeeded",
-      "detail": null,
-      "latency_ms": 18800
-    }
-  ],
-  "result": {},
-  "answer": "...",
-  "approval_required": true,
-  "saved_page_id": null,
-  "published": false,
-  "created_at": "2026-11-16T03:00:21.078242+00:00",
-  "error": null
+  "code": 0,
+  "message": "ok",
+  "data": {
+    "id": "uuid",
+    "user_id": "1",
+    "goal": "...",
+    "page_id": null,
+    "status": "succeeded",
+    "steps": [
+      {
+        "index": 1,
+        "tool": "plan_page",
+        "status": "succeeded",
+        "detail": null,
+        "latency_ms": 18800
+      }
+    ],
+    "result": {},
+    "answer": "...",
+    "approval_required": true,
+    "saved_page_id": null,
+    "published": false,
+    "created_at": "2026-11-16T03:00:21.078242+00:00",
+    "error": null
+  }
 }
 ```
 
@@ -101,7 +115,9 @@ POST /api/agent/runs
 - 字段是 **snake_case**；
 - `user_id` 来自网关注入的 JWT；
 - `created_at` 是 ISO 8601 UTC，显示时请转北京时间；
-- `GET /runs/{id}` 只能查当前用户自己的 Run，越权返回 404。
+- `GET /runs/{id}` 只能查当前用户自己的 Run，越权返回 404；
+- `result` 结构不固定，前端按不透明 JSON + 摘要展示；
+- 带 `pageId` 时，后端会把当前页面 Schema 传给生成器，approve 会更新该页面。
 
 ---
 
@@ -117,7 +133,13 @@ GET /api/agent/runs/{id}
 - 轮询进度；
 - 展示历史结果。
 
-Run 持久化在 Redis，TTL 24 小时。
+Run 持久化在 Redis，TTL 30 天。
+
+返回同样使用标准信封：
+
+```json
+{ "code": 0, "message": "ok", "data": { "id": "uuid", "status": "succeeded" } }
+```
 
 ---
 
@@ -143,23 +165,27 @@ POST /api/agent/runs/list
 running / succeeded / failed / cancelled
 ```
 
-返回：
+返回标准信封：
 
 ```json
 {
-  "list": [
-    {
-      "id": "uuid",
-      "user_id": "1",
-      "goal": "营收总览 指标 口径",
-      "status": "succeeded",
-      "steps": [],
-      "created_at": "2026-11-16T03:00:21.078242+00:00"
-    }
-  ],
-  "total": 1,
-  "page": 1,
-  "pageSize": 20
+  "code": 0,
+  "message": "ok",
+  "data": {
+    "list": [
+      {
+        "id": "uuid",
+        "user_id": "1",
+        "goal": "营收总览 指标 口径",
+        "status": "succeeded",
+        "steps": [],
+        "created_at": "2026-11-16T03:00:21.078242+00:00"
+      }
+    ],
+    "total": 1,
+    "page": 1,
+    "pageSize": 20
+  }
 }
 ```
 
@@ -192,9 +218,19 @@ POST /api/agent/stream
 
 ```json
 {
-  "goal": "规划并生成一个营收总览页面"
+  "goal": "规划并生成一个营收总览页面",
+  "pageId": "2103034169192497154"
 }
 ```
+
+`pageId` 与 `/runs` 同义，可选：
+
+```text
+有 pageId → 读取当前页，并把当前 Schema 作为生成上下文
+无 pageId → 从零生成
+```
+
+SSE 每个 `data` 也使用标准信封：
 
 必须用 `fetch` + `ReadableStream`，**不能用 EventSource**：
 
@@ -242,21 +278,56 @@ run.failed
 `run.started`：
 
 ```json
-{ "runId": "uuid", "goal": "..." }
+{
+  "code": 0,
+  "message": "ok",
+  "data": { "runId": "uuid", "goal": "..." }
+}
 ```
 
 `step.completed`：
 
 ```json
 {
-  "index": 1,
-  "tool": "plan_page",
-  "status": "succeeded",
-  "latency_ms": 18800
+  "code": 0,
+  "message": "ok",
+  "data": {
+    "index": 1,
+    "tool": "plan_page",
+    "status": "succeeded",
+    "latency_ms": 18800
+  }
 }
 ```
 
-`run.completed`：完整 `AgentRun`。
+`run.completed`：
+
+```json
+{
+  "code": 0,
+  "message": "ok",
+  "data": { "id": "uuid", "status": "succeeded" }
+}
+```
+
+`run.failed`：
+
+```json
+{
+  "code": 1200,
+  "message": "Agent 执行失败原因",
+  "data": { "id": "uuid", "status": "failed", "error": "..." }
+}
+```
+
+前端解析建议：
+
+```ts
+const payload = JSON.parse(dataLine);
+const eventData = payload.data;
+```
+
+即使 `code != 0`，也建议用 `GET /runs/{id}` 对账最终状态。
 
 ---
 
@@ -324,21 +395,42 @@ POST /api/agent/runs/{id}/approve
 }
 ```
 
-行为：
+语义：
 
 ```text
-有 pageId → 更新该页面
-无 pageId → 新建页面，再写入 Schema
+有 pageId：
+  只更新该页面 Schema
+  name / description 不生效
+  不会重命名当前页面
+
+无 pageId：
+  新建页面
+  name 必填，description 可选
+  新建后再写入 Schema
 ```
 
-返回更新后的 `AgentRun`：
+前端如果显式选择了当前页面：
+
+```json
+{ "pageId": "2103034169192497154" }
+```
+
+即使运行开始时没有传 pageId，approve 也会更新这个页面。
+
+返回标准信封：
 
 ```json
 {
-  "saved_page_id": "2122132733298397185",
-  "approval_required": false
+  "code": 0,
+  "message": "ok",
+  "data": {
+    "saved_page_id": "2122132733298397185",
+    "approval_required": false
+  }
 }
 ```
+
+⚠️ 更新当前页会覆盖该页工作副本 Schema，前端必须在 approve 前做二次确认。
 
 前端下一步：
 
@@ -366,10 +458,14 @@ POST /api/agent/runs/{id}/publish
 run.saved_page_id 不为空
 ```
 
-返回：
+返回标准信封：
 
 ```json
-{ "published": true }
+{
+  "code": 0,
+  "message": "ok",
+  "data": { "published": true }
+}
 ```
 
 权限仍由 Java 校验：
@@ -398,6 +494,16 @@ Run 状态置为 cancelled
 ```
 
 普通 `POST /runs` 是同步请求，在返回前没有 runId，无法取消。
+
+返回标准信封：
+
+```json
+{
+  "code": 0,
+  "message": "ok",
+  "data": { "id": "uuid", "status": "cancelled" }
+}
+```
 
 ---
 
