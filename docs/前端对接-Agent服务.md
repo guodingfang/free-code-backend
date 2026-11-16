@@ -774,4 +774,85 @@ result.agent.summary
 GET /api/agent/runs/{id}
 ```
 
-这样历史列表不会被大 Schema 拖慢。
+这样历史列表不会被大 Schema 拖慢。'
+
+---
+
+## 19. 页面修改快速路径
+
+页面修改不需要重新走 Plan。
+
+请求：
+
+```json
+{
+  "goal": "把标题改大一点",
+  "pageId": "2103034169192497154",
+  "pageSchema": {},
+  "baseVersion": 14,
+  "mode": "modify"
+}
+```
+
+执行：
+
+```text
+modify_page
+```
+
+不会执行：
+
+```text
+plan_page
+confirm_plan
+generate_page
+```
+
+返回：
+
+```text
+run.result.agent.kind = page_modify
+run.result.agent.artifacts.schema = 新 Schema
+run.result.agent.artifacts.diff = 元素变更
+```
+
+diff 结构：
+
+```json
+{
+  "added": [{ "id": "...", "type": "...", "name": "..." }],
+  "removed": [],
+  "modified": [{ "id": "...", "type": "...", "name": "..." }]
+}
+```
+
+### 版本冲突
+
+approve 前会校验：
+
+```text
+当前页面 version == run.baseVersion
+```
+
+不一致返回：
+
+```text
+页面已被修改，请刷新后重试
+```
+
+### 强制创建
+
+如果传了 pageSchema 但仍然要整页重建：
+
+```json
+{ "mode": "create" }
+```
+
+则走：
+
+```text
+plan_page
+→ confirm_plan
+→ generate_page
+```
+'
