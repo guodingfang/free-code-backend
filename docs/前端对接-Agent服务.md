@@ -38,6 +38,7 @@ generate_page  约 60–120 秒
 |---|---|---|
 | POST | `/api/agent/runs` | 同步执行一次 Agent |
 | GET | `/api/agent/runs/{id}` | 查询 Run 状态/步骤/结果 |
+| POST | `/api/agent/runs/list` | 查询当前用户 Run 历史 |
 | POST | `/api/agent/stream` | SSE 实时执行 |
 | POST | `/api/agent/runs/{id}/approve` | 确认并保存页面草稿 |
 | POST | `/api/agent/runs/{id}/publish` | 发布已保存页面 |
@@ -72,6 +73,7 @@ POST /api/agent/runs
 ```json
 {
   "id": "uuid",
+  "user_id": "1",
   "goal": "...",
   "page_id": null,
   "status": "succeeded",
@@ -89,11 +91,17 @@ POST /api/agent/runs
   "approval_required": true,
   "saved_page_id": null,
   "published": false,
+  "created_at": "2026-11-16T03:00:21.078242+00:00",
   "error": null
 }
 ```
 
-注意字段是 **snake_case**；如果后端 Jackson 未来统一驼峰，以实际响应为准。
+注意：
+
+- 字段是 **snake_case**；
+- `user_id` 来自网关注入的 JWT；
+- `created_at` 是 ISO 8601 UTC，显示时请转北京时间；
+- `GET /runs/{id}` 只能查当前用户自己的 Run，越权返回 404。
 
 ---
 
@@ -113,7 +121,68 @@ Run 持久化在 Redis，TTL 24 小时。
 
 ---
 
-## 5. SSE
+## 5. Run 历史
+
+```http
+POST /api/agent/runs/list
+```
+
+请求：
+
+```json
+{
+  "page": 1,
+  "pageSize": 20,
+  "status": "succeeded"
+}
+```
+
+`status` 可选：
+
+```text
+running / succeeded / failed / cancelled
+```
+
+返回：
+
+```json
+{
+  "list": [
+    {
+      "id": "uuid",
+      "user_id": "1",
+      "goal": "营收总览 指标 口径",
+      "status": "succeeded",
+      "steps": [],
+      "created_at": "2026-11-16T03:00:21.078242+00:00"
+    }
+  ],
+  "total": 1,
+  "page": 1,
+  "pageSize": 20
+}
+```
+
+规则：
+
+```text
+只返回当前用户自己的 Run
+按 created_at 倒序
+保留 30 天
+```
+
+前端可以做：
+
+```text
+历史列表
+按状态筛选
+点击查看 Run 详情
+展示步骤/耗时/是否保存/是否发布
+```
+
+---
+
+## 6. SSE
 
 ```http
 POST /api/agent/stream
@@ -191,7 +260,7 @@ run.failed
 
 ---
 
-## 6. Run 状态
+## 7. Run 状态
 
 | status | 含义 |
 |---|---|
@@ -223,7 +292,7 @@ run.published === true
 
 ---
 
-## 7. 步骤类型
+## 8. 步骤类型
 
 | tool | 含义 |
 |---|---|
@@ -239,7 +308,7 @@ run.published === true
 
 ---
 
-## 8. 保存页面草稿
+## 9. 保存页面草稿
 
 ```http
 POST /api/agent/runs/{id}/approve
@@ -279,7 +348,7 @@ POST /api/agent/runs/{id}/approve
 
 ---
 
-## 9. 发布页面
+## 10. 发布页面
 
 ```http
 POST /api/agent/runs/{id}/publish
@@ -313,7 +382,7 @@ page:publish
 
 ---
 
-## 10. 取消
+## 11. 取消
 
 ```http
 POST /api/agent/runs/{id}/cancel
@@ -332,7 +401,7 @@ Run 状态置为 cancelled
 
 ---
 
-## 11. 错误码
+## 12. 错误码
 
 | HTTP/业务 | 场景 |
 |---|---|
@@ -348,7 +417,7 @@ Run 状态置为 cancelled
 
 ---
 
-## 12. 推荐页面交互
+## 13. 推荐页面交互
 
 ```text
 输入目标
@@ -373,28 +442,27 @@ Run 状态置为 cancelled
 
 ---
 
-## 13. 当前后端限制
+## 14. 当前后端限制
 
 - Agent 写页面必须经过 `approve`，不会自动保存；
 - 发布必须经过 `publish`；
 - MCP 只读，不提供写页面；
-- Run 历史没有列表接口，只能按 id 查；
-- Redis Run 保留 24 小时；
+- Run 历史只返回当前用户，管理员暂不能看全部；
+- Redis Run 保留 30 天；
 - SSE 断线后没有续传，需要用 `GET /runs/{id}` 恢复；
 - 取消只支持 SSE 活跃任务。
 
 ---
 
-## 14. 后端剩余项
+## 15. 后端剩余项
 
 ### Agent
 
 ```text
 MCP 标准 OAuth2
-Run 列表/历史
 SSE 断线续传
-Agent 操作审计
-Run 归属/权限校验
+Agent 操作审计（独立审计页）
+管理员查看全部 Run
 同步 /runs 的任务化
 Plan 差异对比
 ```
@@ -411,7 +479,7 @@ P2-5 指标值（暂停）
 
 ---
 
-## 15. 最小联调清单
+## 16. 最小联调清单
 
 - [ ] 登录拿 JWT
 - [ ] SSE 能收到 `run.started`
@@ -422,3 +490,4 @@ P2-5 指标值（暂停）
 - [ ] `publish` 权限不足时能提示
 - [ ] SSE 断开后 `GET /runs/{id}` 能恢复
 - [ ] 取消按钮能调用 cancel
+- [ ] `runs/list` 能按当前用户返回历史
