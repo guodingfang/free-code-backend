@@ -716,14 +716,16 @@ POST /api/agent/conversations/list
 
 ```json
 {
-  "kind": "page_draft",
-  "summary": {
-    "validated": true,
-    "elementCount": 8
-  },
-  "artifacts": {
-    "schema": {},
-    "validation": {}
+  "agent": {
+    "kind": "page_draft",
+    "summary": {
+      "validated": true,
+      "elementCount": 8
+    },
+    "artifacts": {
+      "schema": {},
+      "validation": {}
+    }
   }
 }
 ```
@@ -743,15 +745,15 @@ noop
 使用建议：
 
 ```text
-summary   用于卡片/列表展示
-artifacts 用于预览、确认、保存
+result.agent.summary   用于卡片/列表展示
+result.agent.artifacts 用于预览、确认、保存
 ```
 
 兼容字段：
 
 ```text
 page_draft 仍保留 result.schema
-plan 仍保留 result.plan / result.planId
+plan 仍保留 result.plan / result.planId / result.summary 文本
 search 仍保留 result.citations
 ```
 
@@ -760,8 +762,8 @@ search 仍保留 result.citations
 `POST /api/agent/runs/list` 只返回：
 
 ```text
-result.kind
-result.summary
+result.agent.kind
+result.agent.summary
 ```
 
 不返回 `artifacts` 里的完整 Schema / Plan。
