@@ -316,9 +316,16 @@ run.failed
 {
   "code": 1200,
   "message": "Agent 执行失败原因",
-  "data": { "id": "uuid", "status": "failed", "error": "..." }
+  "data": {
+    "runId": "uuid",
+    "id": "uuid",
+    "status": "failed",
+    "error": "..."
+  }
 }
 ```
+
+`run.failed.data.runId` 与 `data.id` 都等于当前 Run ID；前端优先用 `runId`，取不到再回退到 `run.started` 的 runId。
 
 前端解析建议：
 
