@@ -46,6 +46,9 @@ generate_page  约 60–120 秒
 
 | 方法 | 路径 | 用途 |
 |---|---|---|
+| POST | `/api/agent/conversations` | 新建会话 |
+| POST | `/api/agent/conversations/list` | 会话列表 |
+| GET | `/api/agent/conversations/{id}` | 会话详情与消息 |
 | POST | `/api/agent/runs` | 同步执行一次 Agent |
 | GET | `/api/agent/runs/{id}` | 查询 Run 状态/步骤/结果 |
 | POST | `/api/agent/runs/list` | 查询当前用户 Run 历史 |
@@ -67,7 +70,8 @@ POST /api/agent/runs
 ```json
 {
   "goal": "规划并生成一个营收总览页面",
-  "pageId": "2103034169192497154"
+  "pageId": "2103034169192497154",
+  "conversationId": "可选，会话 ID"
 }
 ```
 
@@ -76,6 +80,13 @@ POST /api/agent/runs
 ```text
 有 pageId → 先读取当前页面，并把当前 Schema 作为生成上下文
 无 pageId → 根据 goal 从零路由
+```
+
+`conversationId` 可选：
+
+```text
+有 → 使用该会话的历史消息和上一轮 PageSchema
+无 → 独立 Run，不保留多轮上下文
 ```
 
 返回标准信封：
@@ -604,3 +615,161 @@ P2-5 指标值（暂停）
 - [ ] SSE 断开后 `GET /runs/{id}` 能恢复
 - [ ] 取消按钮能调用 cancel
 - [ ] `runs/list` 能按当前用户返回历史
+
+---
+
+## 17. 多轮会话
+
+### 新建会话
+
+```http
+POST /api/agent/conversations
+```
+
+```json
+{
+  "title": "营收总览改版",
+  "pageId": "2116091024491933698"
+}
+```
+
+返回标准信封：
+
+```json
+{
+  "code": 0,
+  "message": "ok",
+  "data": {
+    "id": "conversation-uuid",
+    "title": "营收总览改版",
+    "page_id": "2116091024491933698",
+    "last_run_id": null,
+    "created_at": "...",
+    "updated_at": "..."
+  }
+}
+```
+
+### 发起会话 Run
+
+```json
+{
+  "conversationId": "conversation-uuid",
+  "goal": "在当前页面增加一个趋势图"
+}
+```
+
+第二轮：
+
+```json
+{
+  "conversationId": "conversation-uuid",
+  "goal": "再大一点"
+}
+```
+
+后端会：
+
+```text
+读取最近 10 条消息
+读取上一轮 PageSchema 作为生成基线
+把 pageId / lastRunId 带入本轮
+```
+
+### 会话详情
+
+```http
+GET /api/agent/conversations/{id}
+```
+
+返回：
+
+```json
+{
+  "code": 0,
+  "message": "ok",
+  "data": {
+    "conversation": {},
+    "messages": [
+      { "role": "user", "content": "..." },
+      { "role": "assistant", "content": "..." }
+    ]
+  }
+}
+```
+
+### 会话列表
+
+```http
+POST /api/agent/conversations/list
+```
+
+```json
+{ "page": 1, "pageSize": 20 }
+```
+
+---
+
+## 18. run.result 契约
+
+从当前版本开始，`run.result` 增加稳定字段，同时保留原有字段兼容：
+
+```json
+{
+  "kind": "page_draft",
+  "summary": {
+    "validated": true,
+    "elementCount": 8
+  },
+  "artifacts": {
+    "schema": {},
+    "validation": {}
+  }
+}
+```
+
+`kind` 取值：
+
+```text
+page
+search
+components
+metrics
+plan
+page_draft
+noop
+```
+
+使用建议：
+
+```text
+summary   用于卡片/列表展示
+artifacts 用于预览、确认、保存
+```
+
+兼容字段：
+
+```text
+page_draft 仍保留 result.schema
+plan 仍保留 result.plan / result.planId
+search 仍保留 result.citations
+```
+
+### 列表差异
+
+`POST /api/agent/runs/list` 只返回：
+
+```text
+result.kind
+result.summary
+```
+
+不返回 `artifacts` 里的完整 Schema / Plan。
+
+完整内容请调用：
+
+```http
+GET /api/agent/runs/{id}
+```
+
+这样历史列表不会被大 Schema 拖慢。
