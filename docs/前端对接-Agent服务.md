@@ -1,0 +1,424 @@
+# 前端对接：Agent 服务
+
+> 范围：本次新增的 `free-agent` 与 Gateway `/api/agent/**`。  
+> 所有请求经 `free-gateway:8080`，前端不直连 `free-agent:8085`。  
+> 所有接口必须带用户 JWT。
+
+---
+
+## 1. 接入前须知
+
+```text
+前端 → Gateway:8080
+     → /api/agent/** → free-agent:8085
+     → free-agent 带用户 JWT 调 Java
+```
+
+请求头：
+
+```http
+Authorization: Bearer <accessToken>
+Content-Type: application/json
+```
+
+Agent 是异步长任务：
+
+```text
+plan_page      约 15–25 秒
+generate_page  约 60–120 秒
+```
+
+**建议优先使用 SSE**；普通 `POST /runs` 可能因前端/网关超时被中断。
+
+---
+
+## 2. 接口总览
+
+| 方法 | 路径 | 用途 |
+|---|---|---|
+| POST | `/api/agent/runs` | 同步执行一次 Agent |
+| GET | `/api/agent/runs/{id}` | 查询 Run 状态/步骤/结果 |
+| POST | `/api/agent/stream` | SSE 实时执行 |
+| POST | `/api/agent/runs/{id}/approve` | 确认并保存页面草稿 |
+| POST | `/api/agent/runs/{id}/publish` | 发布已保存页面 |
+| POST | `/api/agent/runs/{id}/cancel` | 取消正在运行的 SSE |
+
+---
+
+## 3. 创建 Run
+
+```http
+POST /api/agent/runs
+```
+
+请求：
+
+```json
+{
+  "goal": "规划并生成一个营收总览页面",
+  "pageId": "2103034169192497154"
+}
+```
+
+`pageId` 可选：
+
+```text
+有 pageId → 先分析页面
+无 pageId → 根据 goal 路由
+```
+
+返回 `AgentRun`：
+
+```json
+{
+  "id": "uuid",
+  "goal": "...",
+  "page_id": null,
+  "status": "succeeded",
+  "steps": [
+    {
+      "index": 1,
+      "tool": "plan_page",
+      "status": "succeeded",
+      "detail": null,
+      "latency_ms": 18800
+    }
+  ],
+  "result": {},
+  "answer": "...",
+  "approval_required": true,
+  "saved_page_id": null,
+  "published": false,
+  "error": null
+}
+```
+
+注意字段是 **snake_case**；如果后端 Jackson 未来统一驼峰，以实际响应为准。
+
+---
+
+## 4. 查询 Run
+
+```http
+GET /api/agent/runs/{id}
+```
+
+用于：
+
+- SSE 断开后恢复；
+- 轮询进度；
+- 展示历史结果。
+
+Run 持久化在 Redis，TTL 24 小时。
+
+---
+
+## 5. SSE
+
+```http
+POST /api/agent/stream
+```
+
+请求：
+
+```json
+{
+  "goal": "规划并生成一个营收总览页面"
+}
+```
+
+必须用 `fetch` + `ReadableStream`，**不能用 EventSource**：
+
+```ts
+const response = await fetch('/api/agent/stream', {
+  method: 'POST',
+  headers: {
+    Authorization: `Bearer ${token}`,
+    'Content-Type': 'application/json'
+  },
+  body: JSON.stringify({ goal })
+});
+
+const reader = response.body!.getReader();
+const decoder = new TextDecoder();
+let buffer = '';
+
+while (true) {
+  const { done, value } = await reader.read();
+  if (done) break;
+  buffer += decoder.decode(value, { stream: true });
+
+  const chunks = buffer.split('\n\n');
+  buffer = chunks.pop() ?? '';
+
+  for (const chunk of chunks) {
+    const event = /^event:\s*(.+)$/m.exec(chunk)?.[1];
+    const dataLine = /^data:\s*(.+)$/m.exec(chunk)?.[1];
+    if (!event || !dataLine) continue;
+    const data = JSON.parse(dataLine);
+    // event: run.started / step.completed / run.completed / run.failed
+  }
+}
+```
+
+事件：
+
+```text
+run.started
+step.completed
+run.completed
+run.failed
+```
+
+`run.started`：
+
+```json
+{ "runId": "uuid", "goal": "..." }
+```
+
+`step.completed`：
+
+```json
+{
+  "index": 1,
+  "tool": "plan_page",
+  "status": "succeeded",
+  "latency_ms": 18800
+}
+```
+
+`run.completed`：完整 `AgentRun`。
+
+---
+
+## 6. Run 状态
+
+| status | 含义 |
+|---|---|
+| `running` | 执行中 |
+| `succeeded` | 执行完成 |
+| `failed` | 执行失败 |
+| `cancelled` | 已取消 |
+
+⚠️ `succeeded` 不等于已保存。
+
+判断是否需要人工确认：
+
+```ts
+run.approval_required === true
+```
+
+保存后：
+
+```ts
+run.saved_page_id !== null
+run.approval_required === false
+```
+
+发布后：
+
+```ts
+run.published === true
+```
+
+---
+
+## 7. 步骤类型
+
+| tool | 含义 |
+|---|---|
+| `get_page` | 查询页面 |
+| `search_knowledge` | 知识检索 |
+| `list_components` | 组件目录 |
+| `list_metrics` | 指标定义 |
+| `plan_page` | 生成 Plan |
+| `confirm_plan` | 确认 Plan |
+| `generate_page` | 生成 PageSchema 草稿 |
+
+前端按 `tool` 展示中文名称。
+
+---
+
+## 8. 保存页面草稿
+
+```http
+POST /api/agent/runs/{id}/approve
+```
+
+请求：
+
+```json
+{
+  "name": "营收总览草稿",
+  "description": "Agent 生成",
+  "pageId": null
+}
+```
+
+行为：
+
+```text
+有 pageId → 更新该页面
+无 pageId → 新建页面，再写入 Schema
+```
+
+返回更新后的 `AgentRun`：
+
+```json
+{
+  "saved_page_id": "2122132733298397185",
+  "approval_required": false
+}
+```
+
+前端下一步：
+
+- 跳转页面编辑器；
+- 或调用页面详情/预览；
+- 或继续发布。
+
+---
+
+## 9. 发布页面
+
+```http
+POST /api/agent/runs/{id}/publish
+```
+
+请求：
+
+```json
+{ "env": "prod" }
+```
+
+前置条件：
+
+```text
+run.saved_page_id 不为空
+```
+
+返回：
+
+```json
+{ "published": true }
+```
+
+权限仍由 Java 校验：
+
+```text
+page:publish
+```
+
+失败时展示 Java 返回的 1003/1200 文案。
+
+---
+
+## 10. 取消
+
+```http
+POST /api/agent/runs/{id}/cancel
+```
+
+仅对 **SSE 正在运行**的 Run 有效。
+
+行为：
+
+```text
+取消 asyncio task
+Run 状态置为 cancelled
+```
+
+普通 `POST /runs` 是同步请求，在返回前没有 runId，无法取消。
+
+---
+
+## 11. 错误码
+
+| HTTP/业务 | 场景 |
+|---|---|
+| 401 | 缺少 Authorization |
+| 404 | Run 不存在 |
+| 409 | 无可取消任务 / 状态冲突 |
+| 400 | 没有可保存 Schema / 未保存草稿 |
+| 1200 | 规划/生成上游失败 |
+| 1003 | Java 权限不足 |
+| 5000 | Java 工具内部错误 |
+
+前端必须读响应 body 的 `code/message`，不要只看 HTTP 状态码。
+
+---
+
+## 12. 推荐页面交互
+
+```text
+输入目标
+→ 开始 SSE
+→ 展示步骤时间线
+→ 完成后展示 Plan / Schema 摘要
+→ 用户确认
+→ approve
+→ 展示页面链接
+→ 可选 publish
+```
+
+按钮：
+
+```text
+开始
+取消
+确认保存
+发布
+查看页面
+```
+
+---
+
+## 13. 当前后端限制
+
+- Agent 写页面必须经过 `approve`，不会自动保存；
+- 发布必须经过 `publish`；
+- MCP 只读，不提供写页面；
+- Run 历史没有列表接口，只能按 id 查；
+- Redis Run 保留 24 小时；
+- SSE 断线后没有续传，需要用 `GET /runs/{id}` 恢复；
+- 取消只支持 SSE 活跃任务。
+
+---
+
+## 14. 后端剩余项
+
+### Agent
+
+```text
+MCP 标准 OAuth2
+Run 列表/历史
+SSE 断线续传
+Agent 操作审计
+Run 归属/权限校验
+同步 /runs 的任务化
+Plan 差异对比
+```
+
+### 业务主线
+
+```text
+P2-4 Reranker
+P2-6 生成质量 / golden set
+P2-8 embedding 迁移
+P2-9 收尾
+P2-5 指标值（暂停）
+```
+
+---
+
+## 15. 最小联调清单
+
+- [ ] 登录拿 JWT
+- [ ] SSE 能收到 `run.started`
+- [ ] 步骤时间线能追加
+- [ ] `run.completed` 后能拿到 `approval_required`
+- [ ] `approve` 后拿到 `saved_page_id`
+- [ ] 页面详情能打开
+- [ ] `publish` 权限不足时能提示
+- [ ] SSE 断开后 `GET /runs/{id}` 能恢复
+- [ ] 取消按钮能调用 cancel
