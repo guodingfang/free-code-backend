@@ -105,7 +105,7 @@ yield { type: 'completed', data: toAgentRun(payload.data) };
 所以它通常是 **1**。真实结构用 `blockCount` / `blockNames` 表达。
 
 > 该字段原名 `elementCount`，因为太容易被误当"元素总数"而在 2026-11-17 改名为
-> `topLevelElementCount`。旧数据里仍是 `elementCount`。
+> `topLevelElementCount`。**历史数据已全量迁移**，不需要做兼容回退。
 
 ```ts
 // 优先用 summary 渲染结构化卡片
@@ -242,7 +242,7 @@ Python 只做编排与状态；权限、ACL、数据、写页面都在 Java。
 | 会话详情新增 `last_run_status` | 可预判是否轮询 | §8.4 |
 | `kind` 新增 `page_modify` | 修改也要能"应用到画布" | §1.4 / §9.3 |
 | `page_modify` 现在也带 `artifacts.validation` | 两种 kind 都可展示校验 | §1.4 / §9.2 |
-| `summary.elementCount` → `topLevelElementCount` | **字段改名**，避免误当元素总数 | §1.3 / §9.4 |
+| `summary.elementCount` → `topLevelElementCount` | **字段改名**，历史数据已迁移 | §1.3 / §9.4 |
 | 无校验时不下发 `validated/errorCount/warningCount` | 不要按 0 处理 | §1.4 / §9.4 |
 | 引用新增 `snippet`/`headingPath`/`documentId` | 引用行不再空白 | §11.2 |
 | `pageId` 无命中时回退全库检索 | `warnings` 有新文案，必须展示 | §11.3 |
@@ -896,13 +896,9 @@ noop           → 空对象
    校验关闭时这三个键整体缺失，不要按 0 或 false 处理。
 
 2. topLevelElementCount 是顶层 elements 数量（通常为 1，因为外层只有一个
-   PageContainer）。原名 elementCount 因为太容易被误当元素总数，已改名。
-   旧数据（2026-11-17 之前产生）仍叫 elementCount，读取时建议两个都兼容：
-```
-
-```ts
-const topLevel =
-  summary.topLevelElementCount ?? summary.elementCount ?? null;
+   PageContainer）。原名 elementCount 因为太容易被误当元素总数，已改名，
+   并且**历史数据已迁移**——所有返回一律是 topLevelElementCount，
+   不需要 `?? elementCount` 之类的兼容。
 ```
 
 ### 9.5 兼容字段
@@ -1234,7 +1230,7 @@ const needsPolling = run.status === 'running';
 [ ] cancel 返回 409 时按"已结束"处理
 [ ] 请求"把标题改大一点"→ kind=page_modify，有 diff，也有 validation
 [ ] 请求"新建一个页面…"→ kind=page_draft，有 validation
-[ ] summary 里读 topLevelElementCount（旧数据回退 elementCount）
+[ ] summary 里读 topLevelElementCount（历史数据已迁移，无需回退 elementCount）
 [ ] 校验关闭场景下不把缺失的 validated 当 false
 ```
 
