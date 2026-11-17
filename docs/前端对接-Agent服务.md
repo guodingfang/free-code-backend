@@ -732,7 +732,22 @@ GET /api/agent/conversations/{id}
     "conversation": {},
     "messages": [
       { "role": "user", "content": "...", "run_id": "uuid" },
-      { "role": "assistant", "content": "...", "run_id": "uuid" }
+      {
+        "role": "assistant",
+        "run_id": "uuid",
+        "content": "已生成页面草稿：「营收总览」，4 个区块：筛选区、指标卡、趋势图、明细表，校验通过",
+        "kind": "page_draft",
+        "run_status": "succeeded",
+        "summary": {
+          "pageName": "营收总览",
+          "blockCount": 4,
+          "blockNames": ["筛选区", "指标卡", "趋势图", "明细表"],
+          "elementCount": 26,
+          "validated": true,
+          "errorCount": 0,
+          "warningCount": 0
+        }
+      }
     ],
     "last_run_status": "succeeded"
   }
@@ -743,8 +758,28 @@ GET /api/agent/conversations/{id}
 
 | 字段 | 说明 |
 |---|---|
-| `messages[].run_id` | 该条消息所属的 Run，前端可据此回看当轮 `result.artifacts.schema` |
+| `messages[].run_id` | 该条消息所属的 Run，可回看当轮 `result.artifacts.schema` |
+| `messages[].kind` | 与 `run.result.agent.kind` 一致，仅 assistant 消息有 |
+| `messages[].summary` | 该轮结果摘要快照，**无需再 GET 即可渲染气泡卡片** |
+| `messages[].run_status` | 该轮终态，历史里可直接区分成功/失败/中断 |
 | `last_run_status` | 最近一轮 Run 的状态；`null` 表示还没有 Run |
+
+`content` 本身就是可直接展示的一句话，已包含页名、区块名和校验结论，
+所以即使前端不处理 `summary` 也能读懂历史。
+
+`summary` 按 kind 不同而不同（与 `run.result.agent.summary` 同源）：
+
+```text
+page_draft / page_modify → pageName, blockCount, blockNames,
+                           elementCount, validated, errorCount, warningCount,
+                           diffCount（仅 modify）
+plan                    → planId, confidence, sectionCount, citationCount ...
+search                  → total, returned, fallback
+```
+
+⚠️ 该字段是**新增**：升级前产生的历史消息没有 `kind` / `summary` / `run_status`，
+只有 `run_id` 和一句话。前端需要按"字段可能缺失"处理，缺失时回退到
+`GET /runs/{run_id}` 或只展示 `content`。
 
 `last_run_status` 只在**详情**里返回（列表不返回，避免逐条读 Run）。
 前端可据此直接决定"轮询 / 只读展示"，不必先 `GET /runs/{id}` 探状态。
@@ -992,4 +1027,46 @@ code=1200 且 message 含
 ```
 
 `generate_page` 故意不重试：单次约 70–90s，加倍会逼近网关 240s 上限。
+
+---
+
+## 21. 空结果与失败判定
+
+页面动作（`generate_page` / `modify_page`）返回成功但产物不可用时，Run 会被判为 `failed`，
+不会出现"成功但空白"的状态：
+
+| 情况 | status | error |
+|---|---|---|
+| schema 缺失 | `failed` | `页面生成结果缺失，请调整描述后重试` |
+| `elements` 为空 | `failed` | `页面生成结果为空，请调整描述后重试` |
+
+此时 `approval_required` 强制为 `false`，前端不应出现"应用到画布"按钮。
+
+这样处理后，`succeeded` + `kind=page_draft/page_modify` 一定带可用的 `artifacts.schema`。
+
+---
+
+## 22. 生成意图识别
+
+后端按目标里的动词决定走"整页生成"还是"局部修改"：
+
+```text
+新建 / 创建 / 从零 / 重新生成 / 整页 / 生成 / 开发 / 实现 / 搭建 / 填充 / 补全
+  → plan_page → confirm_plan → generate_page
+
+改 / 修改 / 调整 / 增加 / 删除 / 替换 / 优化 / 再 / 大一点 / 小一点 / 标题 / 按钮 / 颜色 / 样式
+  → modify_page（要求已有页面上下文）
+
+同时命中两类 → 以 create 为准（不会误改已有页面）
+```
+
+`mode` 可强制覆盖：
+
+```text
+mode=create → 一定走整页生成
+mode=modify → 一定走局部修改
+```
+
+所以像"新建一个营收总览页面"这种不含"生成"二字的表达也能正确进入生成链路。
+
 '

@@ -68,7 +68,30 @@ Agent 独立审计
 page_modify 接入 PageSchemaValidator（P1-5 方案 B）
 ```
 
-## 六、前端需要调整的点
+'## 五之二、多轮历史看不到内容（追加处理）
+
+原问题：assistant 消息只存一句话 `已生成页面草稿，校验=True`，历史里看不到产出了什么。
+
+**根因**：会话消息只存 `run.answer`，结构信息全在 `run.result` 里，消息没带。
+
+**处理**：
+
+1. `AgentMessage` 新增 `kind` / `summary` / `run_status`，写入该轮的
+   `result.agent` 快照（含 `pageName`、`blockCount`、`blockNames`、`elementCount`、
+   `validated` 等）。
+2. `content` 升级为可读摘要，例如：
+   `已生成页面草稿：「营收总览」，4 个区块：筛选区、指标卡、趋势图、明细表，校验通过`。
+3. 顺带修两个真缺陷：
+   - 生成结果为空（`elements` 为空）时不再标记 `succeeded`，改为 `failed` +
+     明确 error，`approval_required=false`；
+   - "新建 / 创建" 这类目标之前不触发规划生成（词表只有"生成/规划/搭建"），已补齐。
+
+**前端收益**：历史气泡不用再逐条 `GET /runs/{id}` 就能显示"这轮产出了什么"，
+`run_id` 仍保留用于点开完整 schema。
+
+**兼容**：升级前的旧消息没有这三个字段，按缺失处理。
+
+## 六、前端需要调整的点'
 
 1. `run.completed` 已是完整 Run，可以省掉一次 `GET /runs/{id}`。
 2. 处理 `event: ping`：只重置空闲计时，不渲染。
