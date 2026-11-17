@@ -42,6 +42,7 @@ import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -284,6 +285,58 @@ class PagePlanServiceTest {
         assertThatThrownBy(() -> service.getOwned("nope", 9L))
                 .isInstanceOf(BusinessException.class)
                 .extracting("code").isEqualTo(1100);
+    }
+
+    @Test
+    void retriesWithoutPageFilterWhenPageHasNoLinkedDocuments() {
+        stubPlan("""
+                {"summary":"指标口径","confidence":"high","sections":[
+                  {"title":"指标","citations":["c1"]}],
+                 "risks":[],"openQuestions":[],"citations":["c1"]}
+                """);
+        when(knowledgeClient.retrieve(anyString(), any())).thenAnswer(invocation -> {
+            JsonNode filters = invocation.getArgument(1);
+            boolean pageFiltered = filters != null && filters.hasNonNull("pageId");
+            return pageFiltered ? retrieved(List.of()) : retrieved(List.of(chunk("c1")));
+        });
+
+        PagePlanVO vo = service.plan(dto(), 9L);
+
+        assertThat(vo.getCitations()).hasSize(1);
+        assertThat(vo.getWarnings()).anyMatch(w -> w.contains("未关联知识文档"));
+    }
+
+    @Test
+    void warnsWhenNoDocumentFoundEvenWithoutPageFilter() {
+        stubPlan("""
+                {"summary":"指标口径","confidence":"high","sections":[
+                  {"title":"指标","citations":[]}],
+                 "risks":[],"openQuestions":[],"citations":[]}
+                """);
+        when(knowledgeClient.retrieve(anyString(), any()))
+                .thenReturn(retrieved(List.of()));
+
+        PagePlanVO vo = service.plan(dto(), 9L);
+
+        assertThat(vo.getCitations()).isEmpty();
+        assertThat(vo.getWarnings()).anyMatch(w -> w.contains("未检索到相关知识文档"));
+    }
+
+    @Test
+    void doesNotRetryWhenRequestHasNoPageId() {
+        PagePlanDTO dto = dto();
+        dto.getContext().setPageId(null);
+        stubPlan("""
+                {"summary":"指标口径","confidence":"high","sections":[
+                  {"title":"指标","citations":[]}],
+                 "risks":[],"openQuestions":[],"citations":[]}
+                """);
+        when(knowledgeClient.retrieve(anyString(), any()))
+                .thenReturn(retrieved(List.of()));
+
+        service.plan(dto, 9L);
+
+        verify(knowledgeClient, times(1)).retrieve(anyString(), any());
     }
 
     private void stubPlan(String json) {

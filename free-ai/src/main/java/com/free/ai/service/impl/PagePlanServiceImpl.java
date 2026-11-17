@@ -133,6 +133,20 @@ public class PagePlanServiceImpl implements PagePlanService {
         KnowledgeClient.RetrieveResult retrieved = knowledgeClient.retrieve(retrieveQuery, filters);
         if (!retrieved.available()) {
             warnings.add("知识检索不可用（" + retrieved.message() + "），本次规划不含文档引用");
+        } else if (retrieved.chunks() == null || retrieved.chunks().isEmpty()) {
+            // pageId 过滤只命中「已关联到该页面」的文档。页面没有关联文档时会被过滤成 0 条，
+            // 模型只能靠资源清单猜字段名，所以这里退回全库检索并明确告知用户。
+            if (hasPageFilter(filters)) {
+                KnowledgeClient.RetrieveResult relaxed =
+                        knowledgeClient.retrieve(retrieveQuery, withoutPageFilter(filters));
+                if (relaxed.available() && relaxed.chunks() != null && !relaxed.chunks().isEmpty()) {
+                    warnings.add("该页面未关联知识文档，已改用全库检索补充引用");
+                    retrieved = relaxed;
+                }
+            }
+            if (retrieved.chunks() == null || retrieved.chunks().isEmpty()) {
+                warnings.add("未检索到相关知识文档，本次规划仅依据资源清单，字段名需人工核对");
+            }
         }
         JsonNode knowledgePayload = resourceBuilder.knowledge(retrieved);
 
@@ -534,6 +548,22 @@ public class PagePlanServiceImpl implements PagePlanService {
         if (dropped > 0) {
             warnings.add("已丢弃 " + dropped + " 条无法在检索结果中确认的引用");
         }
+    }
+
+    /**
+     * 只去掉 pageId，保留 moduleId 和调用方自定义过滤条件。
+     */
+    private JsonNode withoutPageFilter(JsonNode filters) {
+        if (filters == null || !filters.isObject()) {
+            return filters;
+        }
+        ObjectNode relaxed = ((ObjectNode) filters).deepCopy();
+        relaxed.remove("pageId");
+        return relaxed;
+    }
+
+    private boolean hasPageFilter(JsonNode filters) {
+        return filters != null && filters.isObject() && filters.hasNonNull("pageId");
     }
 
     /**
