@@ -282,6 +282,7 @@ while (true) {
 ```text
 run.started
 step.completed
+ping
 run.completed
 run.failed
 ```
@@ -292,9 +293,15 @@ run.failed
 {
   "code": 0,
   "message": "ok",
-  "data": { "runId": "uuid", "goal": "..." }
+  "data": {
+    "runId": "uuid",
+    "goal": "...",
+    "conversationId": "uuid 或 null"
+  }
 }
 ```
+
+`conversationId` 原样回传请求里的值；未传会话时为 `null`。
 
 `step.completed`：
 
@@ -311,13 +318,28 @@ run.failed
 }
 ```
 
-`run.completed`：
+`ping`：
+
+```json
+{ "code": 0, "message": "ok", "data": {} }
+```
+
+每 **15 秒**一帧，即使某个 step 长时间无输出也会持续发送。前端收到任何帧都应重置空闲计时器，
+不要把它当成业务事件渲染。
+
+`run.completed`：**直接下发完整 AgentRun**，包含 `steps` 与 `result`（含 `artifacts`），
+前端无需再 `GET /runs/{id}`：
 
 ```json
 {
   "code": 0,
   "message": "ok",
-  "data": { "id": "uuid", "status": "succeeded" }
+  "data": {
+    "id": "uuid",
+    "status": "succeeded",
+    "steps": [],
+    "result": { "agent": { "kind": "page_draft", "summary": {}, "artifacts": {} } }
+  }
 }
 ```
 
@@ -346,6 +368,20 @@ const eventData = payload.data;
 ```
 
 即使 `code != 0`，也建议用 `GET /runs/{id}` 对账最终状态。
+
+### 客户端断开与取消
+
+SSE 连接断开（关弹框 / 切页 / abort）时，后端会把仍在运行的 Run 立即收尾，不会留下
+`running` 僵尸：
+
+| 触发方式 | status | error |
+|---|---|---|
+| 前端断开 SSE | `cancelled` | `客户端断开连接` |
+| 调用 `POST /runs/{id}/cancel` | `cancelled` | `运行已取消` |
+| Agent 进程崩溃 | `failed`（10 分钟后由读取触发） | `运行中断：服务重启或连接中断，请重新发起` |
+| 业务/上游失败 | `failed` | 具体原因，非空 |
+
+因此三种终态都可以直接展示，不需要额外兜底文案。
 
 ---
 
@@ -569,12 +605,15 @@ Run 状态置为 cancelled
 ## 14. 当前后端限制
 
 - Agent 写页面必须经过 `approve`，不会自动保存；
+- **不调 `approve` 时 Run 不会写页面**（只产草稿，无页面副作用）；
+- free-ai 在生成/修改时会落自己的会话与 Plan 草稿（Mongo `free_ai`），不影响页面；
 - 发布必须经过 `publish`；
 - MCP 只读，不提供写页面；
 - Run 历史只返回当前用户，管理员暂不能看全部；
 - Redis Run 保留 30 天；
 - SSE 断线后没有续传，需要用 `GET /runs/{id}` 恢复；
-- 取消只支持 SSE 活跃任务。
+- 取消只支持 SSE 活跃任务；
+- `page_modify` 不做 PageSchema 结构校验。
 
 ---
 
@@ -606,14 +645,12 @@ P2-5 指标值（暂停）
 ## 16. 最小联调清单
 
 - [ ] 登录拿 JWT
-- [ ] SSE 能收到 `run.started`
+- [ ] SSE 能收到 `run.started`（含 `runId` / `conversationId`）
 - [ ] 步骤时间线能追加
-- [ ] `run.completed` 后能拿到 `approval_required`
-- [ ] `approve` 后拿到 `saved_page_id`
-- [ ] 页面详情能打开
-- [ ] `publish` 权限不足时能提示
-- [ ] SSE 断开后 `GET /runs/{id}` 能恢复
-- [ ] 取消按钮能调用 cancel
+- [ ] 长 step 期间能收到 `ping`，不会误判断线
+- [ ] `run.completed` 后直接拿到完整 Run（含 `result.agent`）
+- [ ] 会话详情能拿到 `last_run_status` 与每条消息的 `run_id`
+- [ ] 中断 SSE 后 `GET /runs/{id}` 立即返回 `cancelled`
 - [ ] `runs/list` 能按当前用户返回历史
 
 ---
@@ -668,13 +705,16 @@ POST /api/agent/conversations
 }
 ```
 
-后端会：
+后端会按以下**优先级**决定生成基线（下面的顺序即实现顺序）：
 
 ```text
-读取最近 10 条消息
-读取上一轮 PageSchema 作为生成基线
-把 pageId / lastRunId 带入本轮
+1. 会话有上一轮成功结果 → 用上一轮 PageSchema（保证连续修改不丢改动）
+2. 否则用请求里的 pageSchema（首轮快照）
+3. 都没有 → 按 pageId 读取已保存页面
 ```
+
+⚠️ 第 1 条优先于第 3 条很重要：页面本身还没保存时，从 `pageId` 重新读取会拿到旧版本，
+导致第一轮的改动被丢弃。
 
 ### 会话详情
 
@@ -691,12 +731,23 @@ GET /api/agent/conversations/{id}
   "data": {
     "conversation": {},
     "messages": [
-      { "role": "user", "content": "..." },
-      { "role": "assistant", "content": "..." }
-    ]
+      { "role": "user", "content": "...", "run_id": "uuid" },
+      { "role": "assistant", "content": "...", "run_id": "uuid" }
+    ],
+    "last_run_status": "succeeded"
   }
 }
 ```
+
+字段说明：
+
+| 字段 | 说明 |
+|---|---|
+| `messages[].run_id` | 该条消息所属的 Run，前端可据此回看当轮 `result.artifacts.schema` |
+| `last_run_status` | 最近一轮 Run 的状态；`null` 表示还没有 Run |
+
+`last_run_status` 只在**详情**里返回（列表不返回，避免逐条读 Run）。
+前端可据此直接决定"轮询 / 只读展示"，不必先 `GET /runs/{id}` 探状态。
 
 ### 会话列表
 
@@ -706,6 +757,38 @@ POST /api/agent/conversations/list
 
 ```json
 { "page": 1, "pageSize": 20 }
+```
+
+响应用标准信封，形状与 `runs/list` 一致：
+
+```json
+{
+  "code": 0,
+  "message": "ok",
+  "data": {
+    "list": [
+      {
+        "id": "conversation-uuid",
+        "title": "营收总览改版",
+        "page_id": "2116091024491933698",
+        "last_run_id": "uuid",
+        "created_at": "2026-11-16T03:00:21.078242+00:00",
+        "updated_at": "2026-11-16T03:10:02.123456+00:00"
+      }
+    ],
+    "total": 1,
+    "page": 1,
+    "pageSize": 20
+  }
+}
+```
+
+字段约束：
+
+```text
+total      number（不是字符串）
+updated_at 每轮 Run 结束都会更新，可直接用于左栏排序
+list       不含 last_run_status，需要时调详情
 ```
 
 ---
@@ -739,8 +822,19 @@ components
 metrics
 plan
 page_draft
+page_modify
 noop
 ```
+
+`page_draft` 与 `page_modify` 都表示"产生了可应用的 PageSchema"：
+
+| kind | artifacts.schema | artifacts.diff | artifacts.validation |
+|---|---|---|---|
+| `page_draft` | 有 | 无 | **有**（free-ai `PageSchemaValidator` 结果） |
+| `page_modify` | 有 | **有** | **无** |
+
+⚠️ `page_modify` 目前**不做结构校验**：`artifacts.validation` 不存在。
+前端不要因此显示"校验通过"，应提示"本次修改未做结构校验"。
 
 使用建议：
 
