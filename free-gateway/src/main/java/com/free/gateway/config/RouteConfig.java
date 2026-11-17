@@ -18,6 +18,10 @@ public class RouteConfig {
     @Value("${agent.uri:http://127.0.0.1:8085}")
     private String agentUri;
 
+    // Agent 一次 run 可能包含 plan + confirm + generate 三个串行步骤，实测可达 300s。
+    @Value("${agent.response-timeout-ms:600000}")
+    private long agentResponseTimeoutMs;
+
     @Bean
     public RouteLocator customRoutes(RouteLocatorBuilder builder) {
         return builder.routes()
@@ -140,10 +144,13 @@ public class RouteConfig {
                         .uri("lb://free-ai"))
 
                 // 19. /api/agent/** → free-agent（Python，独立部署；不加入白名单）
+                //     一次 run 可能串行执行 plan → confirm → generate，实测整链 240–300s，
+                //     与 free-ai 同宽的超时会把正常的长任务截断成空响应（客户端只看到连接断开）。
+                //     这里单独放宽到 agentResponseTimeoutMs，需要更长时改配置即可。
                 .route("agent", r -> r
                         .path("/api/agent/**")
                         .filters(f -> f.stripPrefix(0))
-                        .metadata(Map.of("response-timeout", 240_000))
+                        .metadata(Map.of("response-timeout", agentResponseTimeoutMs))
                         .uri(agentUri))
 
                 .build();
