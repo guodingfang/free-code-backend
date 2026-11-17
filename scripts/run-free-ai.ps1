@@ -50,7 +50,7 @@ Get-Content $envFile -Encoding UTF8 | ForEach-Object {
 Write-Host ("loaded {0} vars from .env" -f $loaded)
 
 if (-not $env:AI_API_KEY) {
-    throw "AI_API_KEY is empty: free-ai would start with enabled=false and every generation would fail"
+    Write-Host "AI_API_KEY not in env; falling back to the dev default in application.yml / Nacos"
 }
 
 if ($Restart) {
@@ -63,23 +63,29 @@ if ($Restart) {
     }
 }
 
+$jar = Join-Path $aiDir 'target\free-ai-0.0.1-SNAPSHOT.jar'
 $classpathFile = Join-Path $aiDir 'target\cp.txt'
-if (-not (Test-Path $classpathFile)) {
-    throw "missing $classpathFile : run mvn -pl free-ai -am -DskipTests compile first"
+if (-not (Test-Path $jar) -and -not (Test-Path $classpathFile)) {
+    throw "neither $jar nor $classpathFile exists: run mvn -pl free-ai -am -DskipTests package first"
 }
-
-$deps = (Get-Content $classpathFile -Raw).Trim()
-$classpath = @(
-    (Join-Path $aiDir 'target\classes'),
-    (Join-Path $repo 'free-common\target\classes'),
-    $deps
-) -join ';'
 
 $javaHome = if ($env:JAVA_HOME) { $env:JAVA_HOME } else { 'C:\Users\guodi\.jdks\ms-17.0.20.1' }
 $java = Join-Path $javaHome 'bin\java.exe'
 if (-not (Test-Path $java)) { throw "java not found: $java (set JAVA_HOME)" }
 
-$javaArgs = @('-Dfile.encoding=UTF-8', '-cp', $classpath, 'com.free.ai.AiApplication')
+# Prefer the packaged jar: cp.txt is wiped by `mvn clean`, and a stale/absent
+# classpath was how this script used to fail after a rebuild.
+if (Test-Path $jar) {
+    $javaArgs = @('-Dfile.encoding=UTF-8', '-jar', $jar)
+} else {
+    $deps = (Get-Content $classpathFile -Raw).Trim()
+    $classpath = @(
+        (Join-Path $aiDir 'target\classes'),
+        (Join-Path $repo 'free-common\target\classes'),
+        $deps
+    ) -join ';'
+    $javaArgs = @('-Dfile.encoding=UTF-8', '-cp', $classpath, 'com.free.ai.AiApplication')
+}
 
 if (-not $Background) {
     & $java @javaArgs

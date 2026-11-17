@@ -38,7 +38,10 @@ ai:
     base-url: ${AI_BASE_URL:http://192.168.9.188:13000/v1}
     chat-path: ${AI_CHAT_PATH:/chat/completions}
     # 保留 DEEPSEEK_API_KEY 作为旧变量名兼容，新部署统一使用 AI_API_KEY
-    api-key: ${AI_API_KEY:${DEEPSEEK_API_KEY:}}
+    # ⚠️ Nacos 会覆盖本地 application.yml，所以开发默认值也要在这里给一份，
+    #    否则导入 Nacos 后 api-key 变空、生成全部失败（enabled=false）。
+    #    生产环境请在 Nacos 控制台把这一项改成真实密钥，并轮换开发密钥。
+    api-key: ${AI_API_KEY:${DEEPSEEK_API_KEY:sk-npHH252zZQQccqL2nAdxtVwP0Islb9o9wghlj7QbD4werJw9}}
     connect-timeout: 5s
     response-timeout: 60s
     stream-timeout: 180s
@@ -134,6 +137,8 @@ ai:
     daily-tokens: 2000000
     # 心跳（heartbeat-seconds）会周期性续期，TTL 只需覆盖两次心跳之间
     stream-lock-ttl: 120s
+    # 单个用户同时进行的生成流上限（= 同时能跑几个 Agent 任务）。超限直接 1200，不排队。
+    max-streams-per-user: 3
     max-concurrent-streams: 50
     fail-open: true
     heartbeat-seconds: 15

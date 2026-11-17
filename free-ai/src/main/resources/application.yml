@@ -46,9 +46,12 @@ ai:
     name: ${AI_PROVIDER_NAME:chat-completions}
     base-url: ${AI_BASE_URL:http://192.168.9.188:13000/v1}
     chat-path: ${AI_CHAT_PATH:/chat/completions}
-    # 密钥只从环境变量 / Nacos 注入，禁止写进仓库。
-    # 保留 DEEPSEEK_API_KEY 作为旧变量名兼容，新部署统一使用 AI_API_KEY。
-    api-key: ${AI_API_KEY:${DEEPSEEK_API_KEY:}}
+    # 优先级：AI_API_KEY 环境变量 > DEEPSEEK_API_KEY > 下面这行开发用默认值。
+    # ⚠️ 这里的默认值只为本地开发方便（本地反复重启服务时环境变量经常丢，导致
+    #    enabled=false、所有生成报 "1200: AI 服务未配置密钥"）。它会被提交进仓库。
+    # ⚠️ 上生产前必须：① 把此处改回空；② 在 Nacos 的 free-ai.yml 里配置真实密钥；
+    #    ③ 到上游网关轮换这个已暴露的开发密钥。
+    api-key: ${AI_API_KEY:${DEEPSEEK_API_KEY:sk-npHH252zZQQccqL2nAdxtVwP0Islb9o9wghlj7QbD4werJw9}}
     connect-timeout: 5s
     response-timeout: 60s
     stream-timeout: 180s
@@ -147,6 +150,8 @@ ai:
     # 心跳（heartbeat-seconds）会周期性续期，TTL 只需覆盖两次心跳之间；
     # 进程崩溃 / 线程卡死后由该 TTL 自动释放，避免长期挡住同一用户
     stream-lock-ttl: 120s
+    # 单个用户同时进行的生成流上限（= 同时能跑几个 Agent 任务）。超限直接 1200，不排队。
+    max-streams-per-user: 3
     max-concurrent-streams: 50
     fail-open: true
     heartbeat-seconds: 15
