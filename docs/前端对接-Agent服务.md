@@ -1,8 +1,9 @@
 # 前端对接：Agent 服务
 
-> 范围：本次新增的 `free-agent` 与 Gateway `/api/agent/**`。  
+> 范围：`free-agent` 与 Gateway `/api/agent/**`。  
 > 所有请求经 `free-gateway:8080`，前端不直连 `free-agent:8085`。  
-> 所有接口必须带用户 JWT。
+> 所有接口必须带用户 JWT。  
+> 最后更新：2026-11-17
 
 ---
 
@@ -21,6 +22,9 @@ Authorization: Bearer <accessToken>
 Content-Type: application/json
 ```
 
+⚠️ **不要自己发 `X-User-Id`**。身份由网关校验 JWT 后注入，客户端发的同名头会被剥离。
+Agent 服务只信任网关注入的值。
+
 所有 `/api/agent/**` 的 JSON 响应统一为：
 
 ```json
@@ -31,14 +35,44 @@ SSE 的每个 `data` 也使用同一信封。
 
 业务成败优先看 `code`，不要只看 HTTP 状态码。
 
-Agent 是异步长任务：
+### 耗时预期
+
+Agent 是异步长任务，**建议优先使用 SSE**；普通 `POST /runs` 可能因前端/网关超时被中断。
+
+| 步骤 | 典型耗时 |
+|---|---|
+| `plan_page` | 15–25 秒 |
+| `confirm_plan` | < 1 秒 |
+| `generate_page` | 60–120 秒 |
+| `modify_page` | 20–60 秒 |
+
+上游瞬时故障时后端会自动重试 **1 次**（仅 plan / confirm / modify），因此单个 step
+最坏可能翻倍。SSE 空闲超时请设为 **≥ 240 秒**，并靠 `ping` 事件续期（见 §6）。
+
+### 能力边界一句话
 
 ```text
-plan_page      约 15–25 秒
-generate_page  约 60–120 秒
+Python 只做编排与状态；权限、ACL、数据、写页面都在 Java。
 ```
 
-**建议优先使用 SSE**；普通 `POST /runs` 可能因前端/网关超时被中断。
+### 本文档近期变更（2026-11-17）
+
+如果你已经接过上一版，只需关注这些：
+
+| 变更 | 影响 | 章节 |
+|---|---|---|
+| SSE 新增 `ping` 事件（15s） | **必须处理**，否则长任务被判断线 | §6 |
+| `run.completed` 直接给完整 Run | 可省一次 `GET /runs/{id}` | §6 |
+| 会话消息新增 `kind` / `summary` / `run_status` | 历史气泡可直接渲染 | §17 |
+| 会话详情新增 `last_run_status` | 可预判是否轮询 | §17 |
+| `kind` 新增 `page_modify` | 修改结果也要能"应用到画布" | §18 |
+| `page_modify` 无 `validation`，有 `diff` | 不要显示"校验通过" | §18 |
+| 引用新增 `snippet` / `headingPath` / `documentId` | 引用行不再空白 | §23 |
+| `pageId` 无命中时回退全库检索 | `warnings` 会出现新文案，必须展示 | §23 |
+| 生成结果为空判 `failed` | 不再出现"成功但空白" | §21 |
+| 断开/取消/崩溃有明确终态 | 不再永远 `running` | §7 |
+| 上游瞬时故障自动重试 1 次 | step 耗时可翻倍，`detail` 有标记 | §8、§20 |
+| 身份改为信任网关注入头 | **前端不用改**，仍只发 `Authorization` | §1 |
 
 ---
 
@@ -65,15 +99,27 @@ generate_page  约 60–120 秒
 POST /api/agent/runs
 ```
 
-请求：
+请求（**只有 `goal` 必填**，其余全部可选）：
 
 ```json
 {
   "goal": "规划并生成一个营收总览页面",
   "pageId": "2103034169192497154",
+  "pageSchema": { "elements": [], "elementsMap": {} },
+  "baseVersion": 14,
+  "mode": "auto",
   "conversationId": "可选，会话 ID"
 }
 ```
+
+| 字段 | 必填 | 说明 |
+|---|---|---|
+| `goal` | 是 | 1–4000 字符 |
+| `pageId` | 否 | 当前页面；有则先读页面，并把 Schema 作为生成上下文 |
+| `pageSchema` | 否 | 编辑器**未保存**的 Schema；首轮传一次即可 |
+| `baseVersion` | 否 | 仅 `approve` 时用于版本冲突校验，`/runs` 与 `/stream` 不校验 |
+| `mode` | 否 | `auto`（默认）/ `create` / `modify`，见 §22 |
+| `conversationId` | 否 | 有则启用多轮上下文，见 §17 |
 
 `pageId` 可选：
 
@@ -98,8 +144,10 @@ POST /api/agent/runs
   "data": {
     "id": "uuid",
     "user_id": "1",
+    "conversation_id": null,
     "goal": "...",
     "page_id": null,
+    "base_version": null,
     "status": "succeeded",
     "steps": [
       {
@@ -110,9 +158,11 @@ POST /api/agent/runs
         "latency_ms": 18800
       }
     ],
-    "result": {},
+    "result": {
+      "agent": { "kind": "plan", "summary": {}, "artifacts": {} }
+    },
     "answer": "...",
-    "approval_required": true,
+    "approval_required": false,
     "saved_page_id": null,
     "published": false,
     "created_at": "2026-11-16T03:00:21.078242+00:00",
@@ -124,11 +174,11 @@ POST /api/agent/runs
 注意：
 
 - 字段是 **snake_case**；
-- `user_id` 来自网关注入的 JWT；
+- `user_id` 来自网关注入的 `X-User-Id`；
 - `created_at` 是 ISO 8601 UTC，显示时请转北京时间；
 - `GET /runs/{id}` 只能查当前用户自己的 Run，越权返回 404；
-- `result` 结构不固定，前端按不透明 JSON + 摘要展示；
-- 带 `pageId` 时，后端会把当前页面 Schema 传给生成器，approve 会更新该页面。
+- `result` 有稳定契约：`result.agent.{kind, summary, artifacts}`，见 §18；
+- 带 `pageId` 时，后端会把当前页面 Schema 传给生成器，`approve` 会更新该页面。
 
 ---
 
@@ -140,17 +190,29 @@ GET /api/agent/runs/{id}
 
 用于：
 
-- SSE 断开后恢复；
+- SSE 断开后对账；
 - 轮询进度；
-- 展示历史结果。
+- 打开历史某一轮的完整结果（含 `artifacts`）。
 
 Run 持久化在 Redis，TTL 30 天。
 
-返回同样使用标准信封：
+返回**完整** AgentRun（与 `run.completed` 同构，含 `steps` 与 `result.artifacts`）：
 
 ```json
-{ "code": 0, "message": "ok", "data": { "id": "uuid", "status": "succeeded" } }
+{
+  "code": 0,
+  "message": "ok",
+  "data": {
+    "id": "uuid",
+    "status": "succeeded",
+    "steps": [],
+    "result": { "agent": { "kind": "page_draft", "summary": {}, "artifacts": { "schema": {} } } }
+  }
+}
 ```
+
+⚠️ 读取时会顺带对账：若状态是 `running` 但进程已无该任务且超过 10 分钟，
+会被改成 `failed`（`error=运行中断…`）。所以不会无限 `running`。
 
 ---
 
@@ -186,10 +248,13 @@ running / succeeded / failed / cancelled
     "list": [
       {
         "id": "uuid",
-        "user_id": "1",
-        "goal": "营收总览 指标 口径",
         "status": "succeeded",
-        "steps": [],
+        "result": {
+          "agent": {
+            "kind": "page_draft",
+            "summary": { "pageName": "营收总览", "blockCount": 4 }
+          }
+        },
         "created_at": "2026-11-16T03:00:21.078242+00:00"
       }
     ],
@@ -200,12 +265,22 @@ running / succeeded / failed / cancelled
 }
 ```
 
+⚠️ 列表返回的是**瘦身版** `result`：
+
+```text
+只含 result.agent.kind 与 result.agent.summary
+不含 artifacts（无 schema / plan 全文 / citations）
+```
+
+需要完整结果请调 `GET /runs/{id}`。
+
 规则：
 
 ```text
 只返回当前用户自己的 Run
 按 created_at 倒序
 保留 30 天
+read 时会把卡死的 running 对账为 failed（见 §7）
 ```
 
 前端可以做：
@@ -225,14 +300,20 @@ running / succeeded / failed / cancelled
 POST /api/agent/stream
 ```
 
-请求：
+请求（与 `/runs` **完全同构**，只有 `goal` 必填）：
 
 ```json
 {
   "goal": "规划并生成一个营收总览页面",
-  "pageId": "2103034169192497154"
+  "pageId": "2103034169192497154",
+  "pageSchema": {},
+  "baseVersion": 14,
+  "mode": "auto",
+  "conversationId": "可选"
 }
 ```
+
+字段语义与 §3 完全一致。多轮会话和多轮修改都走 `/stream`，**不需要改走 `POST /runs`**。
 
 `pageId` 与 `/runs` 同义，可选：
 
@@ -252,7 +333,7 @@ const response = await fetch('/api/agent/stream', {
     Authorization: `Bearer ${token}`,
     'Content-Type': 'application/json'
   },
-  body: JSON.stringify({ goal })
+  body: JSON.stringify({ goal, mode: 'auto' })
 });
 
 const reader = response.body!.getReader();
@@ -272,10 +353,12 @@ while (true) {
     const dataLine = /^data:\s*(.+)$/m.exec(chunk)?.[1];
     if (!event || !dataLine) continue;
     const data = JSON.parse(dataLine);
-    // event: run.started / step.completed / run.completed / run.failed
+    // run.started / step.completed / ping / run.completed / run.failed
   }
 }
 ```
+
+⚠️ 必须处理 `ping`：每 15 秒一帧，用来续期空闲超时。忽略它会导致长任务被误判断线。
 
 事件：
 
@@ -390,9 +473,9 @@ SSE 连接断开（关弹框 / 切页 / abort）时，后端会把仍在运行�
 | status | 含义 |
 |---|---|
 | `running` | 执行中 |
-| `succeeded` | 执行完成 |
-| `failed` | 执行失败 |
-| `cancelled` | 已取消 |
+| `succeeded` | 执行完成，且产物可用（见 §21） |
+| `failed` | 执行失败，`error` 保证非空 |
+| `cancelled` | 已取消或客户端断开 |
 
 ⚠️ `succeeded` 不等于已保存。
 
@@ -401,6 +484,9 @@ SSE 连接断开（关弹框 / 切页 / abort）时，后端会把仍在运行�
 ```ts
 run.approval_required === true
 ```
+
+只有 `succeeded` 且 `kind` 为 `page_draft` / `page_modify` 时才会是 `true`。
+生成结果为空时后端会判 `failed` 并把 `approval_required` 置 `false`（见 §21）。
 
 保存后：
 
@@ -415,6 +501,17 @@ run.approval_required === false
 run.published === true
 ```
 
+### 轮询策略
+
+```text
+running   → 继续轮询（建议 1–2 秒一次，5 分钟上限）
+succeeded → 停止
+failed    → 停止，展示 run.error
+cancelled → 停止
+```
+
+断流后调一次 `GET /runs/{id}` 对账即可，不会长期停在 `running`。
+
 ---
 
 ## 8. 步骤类型
@@ -427,9 +524,18 @@ run.published === true
 | `list_metrics` | 指标定义 |
 | `plan_page` | 生成 Plan |
 | `confirm_plan` | 确认 Plan |
-| `generate_page` | 生成 PageSchema 草稿 |
+| `generate_page` | 生成 PageSchema 草稿（整页） |
+| `modify_page` | 局部修改当前页面 |
 
 前端按 `tool` 展示中文名称。
+
+`detail` 可能带重试信息：
+
+```text
+null              → 一次成功
+"重试 1 次后成功"  → 上游瞬时故障，已自动重试
+"尝试 2 次"        → 重试后仍失败
+```
 
 ---
 
@@ -486,11 +592,23 @@ POST /api/agent/runs/{id}/approve
 
 ⚠️ 更新当前页会覆盖该页工作副本 Schema，前端必须在 approve 前做二次确认。
 
+若 Run 记录了 `baseVersion`，approve 会先比对当前页面版本：
+
+```text
+当前 version == run.base_version  → 允许写入
+不一致                            → 400 / 1200，"页面已被修改，请刷新后重试"
+```
+
+不传 `baseVersion` 时跳过该校验（当前前端正是如此，安全）。
+
 前端下一步：
 
 - 跳转页面编辑器；
 - 或调用页面详情/预览；
 - 或继续发布。
+
+> 当前前端不调 `approve`，写页面走「应用到画布」+ 编辑器顶栏保存。
+> 不调 approve 时 Run 不会产生任何页面写入。
 
 ---
 
@@ -545,6 +663,8 @@ POST /api/agent/runs/{id}/cancel
 ```text
 取消 asyncio task
 Run 状态置为 cancelled
+error = "运行已取消"
+answer = "执行已中断：运行已取消"
 ```
 
 普通 `POST /runs` 是同步请求，在返回前没有 runId，无法取消。
@@ -559,19 +679,22 @@ Run 状态置为 cancelled
 }
 ```
 
+409 表示该 Run 已是终态，按"已结束"处理即可，不算失败。
+
 ---
 
 ## 12. 错误码
 
-| HTTP/业务 | 场景 |
-|---|---|
-| 401 | 缺少 Authorization |
-| 404 | Run 不存在 |
-| 409 | 无可取消任务 / 状态冲突 |
-| 400 | 没有可保存 Schema / 未保存草稿 |
-| 1200 | 规划/生成上游失败 |
-| 1003 | Java 权限不足 |
-| 5000 | Java 工具内部错误 |
+| HTTP | 业务 code | 场景 |
+|---|---|---|
+| 401 | 1002 | 缺少 Authorization / 无法识别用户身份 |
+| 404 | 1100 | Run 或会话不存在，或不属于当前用户 |
+| 409 | 1200 | 无可取消任务（已结束） |
+| 400 | 1200 | 没有可保存 Schema / 未保存草稿 |
+| 422 | 1001 | 请求体校验失败（如 `goal` 为空） |
+| 200 | 1200 | 规划/生成上游失败（在 `error` 字段） |
+| 200 | 1003 | Java 权限不足（在 `error` 字段） |
+| 200 | 5000 | Java 工具内部错误（在 `error` 字段） |
 
 前端必须读响应 body 的 `code/message`，不要只看 HTTP 状态码。
 
@@ -581,13 +704,13 @@ Run 状态置为 cancelled
 
 ```text
 输入目标
-→ 开始 SSE
-→ 展示步骤时间线
-→ 完成后展示 Plan / Schema 摘要
+→ 开始 SSE（带 conversationId，首轮带 pageSchema）
+→ 展示步骤时间线（忽略 ping）
+→ 完成后直接用 run.completed.data.result.agent
+→ 展示 Plan / Schema 摘要 + warnings
 → 用户确认
-→ approve
-→ 展示页面链接
-→ 可选 publish
+→ 应用到画布（page_draft / page_modify 都支持）
+→ 编辑器顶栏保存
 ```
 
 按钮：
@@ -595,9 +718,23 @@ Run 状态置为 cancelled
 ```text
 开始
 取消
-确认保存
-发布
+应用到画布
+（可选）确认保存 / 发布
 查看页面
+```
+
+### 关键判断
+
+```ts
+const agent = run.result?.agent;
+const canApply =
+  run.status === 'succeeded' &&
+  (agent?.kind === 'page_draft' || agent?.kind === 'page_modify') &&
+  !!agent?.artifacts?.schema;
+
+const showValidation = agent?.kind === 'page_draft';   // modify 没有验证结果
+const showDiff = agent?.kind === 'page_modify';        // 有 diff
+const mustShowWarnings = (agent?.summary?.warnings ?? []).length > 0;
 ```
 
 ---
@@ -609,11 +746,13 @@ Run 状态置为 cancelled
 - free-ai 在生成/修改时会落自己的会话与 Plan 草稿（Mongo `free_ai`），不影响页面；
 - 发布必须经过 `publish`；
 - MCP 只读，不提供写页面；
+- 身份只认网关注入的 `X-User-Id`；直连 8085 不带该头返回 401；
 - Run 历史只返回当前用户，管理员暂不能看全部；
 - Redis Run 保留 30 天；
 - SSE 断线后没有续传，需要用 `GET /runs/{id}` 恢复；
-- 取消只支持 SSE 活跃任务；
-- `page_modify` 不做 PageSchema 结构校验。
+- 取消只支持 SSE 活跃任务（同步 `POST /runs` 无 runId 可取消）；
+- `page_modify` 不做 PageSchema 结构校验；
+- 会话不支持重命名 / 删除。
 
 ---
 
@@ -623,11 +762,13 @@ Run 状态置为 cancelled
 
 ```text
 MCP 标准 OAuth2
-SSE 断线续传
+SSE 断线续传（Last-Event-ID）
 Agent 操作审计（独立审计页）
-管理员查看全部 Run
-同步 /runs 的任务化
-Plan 差异对比
+管理员查看全部 Run / 会话
+同步 /runs 的任务化（支持取消）
+会话重命名 / 删除
+free-ai 页面场景转内部接口
+Agent 转发 free-ai 文本 delta（改善感知速度）
 ```
 
 ### 业务主线
@@ -648,10 +789,17 @@ P2-5 指标值（暂停）
 - [ ] SSE 能收到 `run.started`（含 `runId` / `conversationId`）
 - [ ] 步骤时间线能追加
 - [ ] 长 step 期间能收到 `ping`，不会误判断线
-- [ ] `run.completed` 后直接拿到完整 Run（含 `result.agent`）
-- [ ] 会话详情能拿到 `last_run_status` 与每条消息的 `run_id`
+- [ ] `run.completed` 后直接拿到完整 Run（含 `result.agent`），无需再 GET
+- [ ] `kind=page_draft` 时能读到 `artifacts.schema` 并应用到画布
+- [ ] `kind=page_modify` 时能读到 `artifacts.diff`，且不显示"校验通过"
+- [ ] 会话详情能拿到 `last_run_status` 与每条消息的 `run_id` / `kind` / `summary`
+- [ ] 升级前的旧会话打开不报错
 - [ ] 中断 SSE 后 `GET /runs/{id}` 立即返回 `cancelled`
-- [ ] `runs/list` 能按当前用户返回历史
+- [ ] 失败时展示 `run.error` 原文
+- [ ] `runs/list` 能按当前用户返回历史（result 已瘦身）
+- [ ] 引用行能显示 `snippet` 正文
+- [ ] 带 `pageId` 且页面无关联文档时，能看到回退 warning
+- [ ] `cancel` 返回 409 时按"已结束"处理
 
 ---
 
@@ -882,8 +1030,24 @@ result.agent.artifacts 用于预览、确认、保存
 
 ```text
 page_draft 仍保留 result.schema
+page_modify 仍保留 result.schema / result.diff
 plan 仍保留 result.plan / result.planId / result.summary 文本
 search 仍保留 result.citations
+```
+
+### 各 kind 的 summary 字段
+
+```text
+page            → pageId, pageName, version, elementCount
+search          → total, returned, fallback
+components      → total
+metrics         → total
+plan            → planId, confidence, sectionCount, citationCount,
+                  openQuestionCount, riskCount
+page_draft      → pageName, blockCount, blockNames, elementCount,
+                  validated, errorCount, warningCount
+page_modify     → 同 page_draft，额外 diffCount
+noop            → 空对象
 ```
 
 ### 列表差异
@@ -895,7 +1059,7 @@ result.agent.kind
 result.agent.summary
 ```
 
-不返回 `artifacts` 里的完整 Schema / Plan。
+不返回 `artifacts` 里的完整 Schema / Plan。升级前的老 Run 没有 `agent`，列表里 `result` 为 `null`。
 
 完整内容请调用：
 
@@ -903,7 +1067,7 @@ result.agent.summary
 GET /api/agent/runs/{id}
 ```
 
-这样历史列表不会被大 Schema 拖慢。'
+这样历史列表不会被大 Schema 拖慢。
 
 ---
 
@@ -984,7 +1148,6 @@ plan_page
 → confirm_plan
 → generate_page
 ```
-''
 
 ---
 
@@ -1069,7 +1232,6 @@ mode=modify → 一定走局部修改
 
 所以像"新建一个营收总览页面"这种不含"生成"二字的表达也能正确进入生成链路。
 
-''
 
 ---
 
@@ -1121,4 +1283,3 @@ mode=modify → 一定走局部修改
 
 **前端必须展示 `warnings`**，尤其是第二种——它表示规划里的指标字段名、接口路径
 没有文档支撑，用户确认规划前应当知情。
-'
