@@ -288,6 +288,49 @@ null              → 一次成功
 
 ---
 
+'## 2.6 引用行现在有正文了（snippet）
+
+**问题**：Plan 引用的每条 citation 只有 `chunkId / documentTitle / reason`，前端渲染成
+「文档标题 · 命中理由」，看起来像空占位条。
+
+**根因**：模型只被要求回 chunkId + 标题 + 理由，不回正文；而检索侧本来有正文。
+
+**已修**：后端用检索结果补齐每条引用。
+
+```json
+{
+  "chunkId": "2119673120003121154",
+  "documentId": "2119673119680159745",
+  "documentTitle": "营收总览-指标口径",
+  "headingPath": "营收总览指标口径 > 1. 指标清单",
+  "version": 1,
+  "reason": "指标清单表格，给出 5 个指标的 code、名称、单位、粒度与计算方式",
+  "snippet": "|code|名称|单位|粒度|计算方式| |---|---|---|---|---| |REV_TOTAL_FEE|持仓总电费|元|month|remote| …"
+}
+```
+
+新增字段：
+
+| 字段 | 说明 |
+|---|---|
+| `snippet` | 命中正文，**压平空白 + 截断到 241 字**（含结尾 `…`） |
+| `documentId` | 文档 ID，可用于跳文档详情 |
+| `headingPath` | 章节路径，适合做次级标题 |
+| `version` | 文档版本 |
+
+`reason` 保持不变（模型给的理由）。
+
+**你要做的**：不需要改代码。之前已经支持读 `snippet`，现在有值了。
+建议布局：
+
+```text
+第一行：documentTitle · headingPath（次要色）
+第二行：snippet（正文，最多 2 行，超出省略）
+右侧：  reason 或折叠在 tooltip
+```
+
+⚠️ 生效范围：**新产生的 Plan**。历史 Plan 的 citation 存的是旧结构，没有 snippet。
+
 ## 3. 兼容与注意事项
 
 ### 3.1 请求体：`/stream` 与 `/runs` 完全同构
@@ -447,6 +490,7 @@ const structured = msg.kind != null;
 [ ] 请求"把标题改大一点"→ kind = page_modify，有 diff，无 validation
 [ ] 请求"新建一个页面…"→ kind = page_draft，有 validation
 [ ] 失败时展示 run.error 原文，不显示"校验通过"
+[ ] Plan 引用行显示 snippet 正文（不再是空占位条）
 [ ] 生成结果为空时（可用极端描述触发）不出现"应用到画布"
 ```
 
