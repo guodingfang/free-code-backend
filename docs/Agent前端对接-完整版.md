@@ -250,6 +250,9 @@ Python 只做编排与状态；权限、ACL、数据、写页面都在 Java。
 | 断开/取消/崩溃有明确终态 | 不再永远 `running` | §5.6 |
 | 上游瞬时故障自动重试 1 次 | step 可翻倍，`detail` 有标记 | §5.7 |
 | 身份改为信任网关注入头 | **前端不用改** | §2.2 |
+| **`mode` 变成严格枚举** | **传其它值/空串直接 422** | §4 |
+| **网关超时 240s → 600s** | 前端总超时也要跟着放宽 | §5.5 |
+| 单用户并发上限 3（429） | 需处理 429 + code 1200 | §15 |
 
 ---
 
@@ -292,8 +295,18 @@ Python 只做编排与状态；权限、ACL、数据、写页面都在 Java。
 | `pageId` | 否 | 当前页面；有则先读页面，并把 Schema 作为生成上下文 |
 | `pageSchema` | 否 | 编辑器**未保存**的 Schema；首轮传一次即可 |
 | `baseVersion` | 否 | 仅 `approve` 校验用，`/runs` 与 `/stream` 不校验 |
-| `mode` | 否 | `auto`（默认）/ `create` / `modify`，见 §13 |
+| `mode` | 否 | **只能是** `auto`（默认）/ `create` / `modify`，见 §13 |
 | `conversationId` | 否 | 有则启用多轮上下文，见 §8 |
+
+⚠️ **`mode` 是严格枚举**（2026-11-17 起）：传其它值、或传空字符串 `""`，接口直接返回
+**HTTP 422 + `code=1001`**，不会按 `auto` 处理。
+
+```text
+正确：不传（=auto）/ "auto" / "create" / "modify"
+错误："diagnose" / "" / null 之外的任何其它字符串
+```
+
+所以拼装请求时不要写成 `mode: mode ?? ''`——**要么给三个合法值之一，要么整个字段不传**。
 
 典型用法：
 
@@ -485,15 +498,37 @@ run.failed
 后端每次推送的是**全量 Run 快照**，但只对**新增**的 step 发 `step.completed`。
 前端按 `step.index` 去重即可。
 
-### 5.5 空闲超时建议
+### 5.5 超时设置（空闲 vs 总时长，别混）
+
+**两种超时要分开算**：
 
 ```ts
-const IDLE_TIMEOUT_MS = 240_000;   // 240 秒
-// 收到任意帧（含 ping）就重置
+// ① 空闲超时：收到任意帧（含 ping）就重置 —— 240 秒够用，ping 每 15 秒续一次
+const IDLE_TIMEOUT_MS = 240_000;
+
+// ② 总时长上限：一次 run 实测可能到 260 秒+，不要设 240 秒否则会误杀
+const TOTAL_TIMEOUT_MS = 420_000;
 ```
 
-后端单 step 最坏情况：`generate_page` 约 120 秒；`plan_page` 含重试约 50 秒。
-240 秒足以覆盖，且 `ping` 会持续续期。
+实测耗时（10 条用例，经网关，含三步链路）：
+
+```text
+页面生成   c1 206s / c2 261s / c3 205s / c4 227s / c5 257s
+局部修改   m1 89s / m2 100s / m3 57s
+查询问答   q1 23s / q2 14s
+```
+
+⚠️ **网关侧已把 `/api/agent/**` 的响应超时从 240 秒放宽到 600 秒**
+（`agent.response-timeout-ms`，默认 600000）。如果前端或前置 Nginx 还写着 240 秒总超时，
+长任务会在客户端被掐断，表现为"没反应/连接中断"，但服务端其实是成功的。
+
+所以：
+
+```text
+P0  ping 必须重置空闲计时器（§1.1）
+P0  总超时 ≥ 420 秒，或干脆不设总超时、只靠空闲超时兜底
+P1  取消按钮要可用（§11），让用户能主动放弃
+```
 
 ### 5.6 断开、取消与终态
 
@@ -1133,6 +1168,7 @@ free-ai 会落自己的会话与 Plan 草稿（Mongo free_ai），不影响页�
 | HTTP | 业务 code | 场景 |
 |---|---|---|
 | 401 | 1002 | 缺少 Authorization / 无法识别用户身份 |
+| 429 | 1200 | 单用户并发 Agent 任务已达上限（默认 **3** 个），等其中一个结束再试 |
 | 404 | 1100 | Run 或会话不存在，或不属于当前用户 |
 | 409 | 1200 | 无可取消任务（已结束，按成功处理即可） |
 | 400 | 1200 | 没有可保存 Schema / 未保存草稿 / 版本冲突 |
@@ -1142,6 +1178,13 @@ free-ai 会落自己的会话与 Plan 草稿（Mongo free_ai），不影响页�
 | 200 | 5000 | Java 工具内部错误（在 `error` 字段） |
 
 前端必须读响应 body 的 `code/message`，不要只看 HTTP 状态码。
+
+> **并发上限（429 / 1200）**：一个用户最多同时跑 3 个 Agent 任务。闸门在进入 Agent 循环
+> **之前**，超限不会创建 Run，也不会产生任何 SSE 事件——前端收到的是普通 JSON，不是流。
+> 同一名额与编辑器里的 AI 生成共享：`free-ai` 侧 `ai.limits.max-streams-per-user` 也是 3，
+> 所以用户同时开 2 个编辑器生成 + 3 个 Agent 时，Agent 的 `generate_page` 步骤仍可能因
+> `1200 同时进行的 AI 生成已达上限（3 个）…` 失败。前端应在 429 时提示「当前有 3 个任务在跑，
+> 请等待或取消其中一个」，并允许用户调用 `POST /api/agent/runs/{id}/cancel` 释放名额。
 
 ---
 
@@ -1198,11 +1241,21 @@ const needsPolling = run.status === 'running';
 | 接口路径 | 全部未变 |
 | 响应信封 `{code,message,data}` | 未变，`responseReturn:'data'` 继续有效 |
 | SSE 帧解析方式 | `fetch` + `ReadableStream`，未变 |
+| SSE 事件名 | 仍是 `run.started/step.completed/ping/run.completed/run.failed` |
 | `run.failed` 的 runId | `data.runId` 继续有效（同时保留 `data.id`） |
 | `pageId` 语义 | 未变 |
 | 取消接口 | 未变，409 视为已结束 |
 | `approve` / `publish` | 保留未删 |
 | 身份头 | 仍只发 `Authorization`，不要发 `X-User-Id` |
+| 多轮基线 | 仍在服务端继承上一轮 Schema，前端只需首轮传 `pageSchema` |
+
+⚠️ 但有 **3 处必须确认**（不算"改代码"，但不确认会出问题）：
+
+```text
+1. 请求里 mode 的取值来源 —— 只能是 auto/create/modify，不能是空串
+2. 是否有总超时（不是空闲超时）—— 若设了 240 秒要放宽到 420 秒以上
+3. 是否处理 429 —— 并发上限 3，超限返回 429 + code 1200
+```
 
 ---
 
@@ -1232,6 +1285,10 @@ const needsPolling = run.status === 'running';
 [ ] 请求"新建一个页面…"→ kind=page_draft，有 validation
 [ ] summary 里读 topLevelElementCount（历史数据已迁移，无需回退 elementCount）
 [ ] 校验关闭场景下不把缺失的 validated 当 false
+[ ] mode 只发 auto/create/modify（发 "" 或其它值会 422 + 1001）
+[ ] 生成整页耗时 ~260s 时前端不被总超时掐断
+[ ] 同时开 4 个任务时第 4 个收到 429 + code 1200，且提示文案可读
+[ ] "我想看营收情况"这类说法现在会生成页面（kind=page_draft），不是只查指标
 ```
 
 ---
@@ -1248,6 +1305,7 @@ const needsPolling = run.status === 'running';
 5. 不调 approve 时 Run 只产草稿，不写页面
 6. 同步 POST /runs 无法取消（无 runId 可取消）
 7. summary 是快照：会话消息里存的是当轮值，不会随后续改动变化
+8. 单用户最多 3 个并发 Agent 任务（429），超限不排队；名额与编辑器 AI 生成共享
 ```
 
 ### 后端后续计划
