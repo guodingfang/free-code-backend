@@ -39,9 +39,9 @@ import org.springframework.util.StringUtils;
 
 import java.time.LocalDateTime;
 import java.util.ArrayList;
-import java.util.LinkedHashSet;
+import java.util.LinkedHashMap;
 import java.util.List;
-import java.util.Set;
+import java.util.Map;
 
 /**
  * Plan：检索引用 → 装配上下文 → 同步调模型 → 校正引用 → 落草稿。
@@ -60,6 +60,8 @@ public class PagePlanServiceImpl implements PagePlanService {
     private static final int MAX_FEEDBACK_CHARS = 4000;
     private static final int MAX_BASE_PLAN_BYTES = 256 * 1024;
     private static final int MAX_RETRIEVE_QUERY_CHARS = 2000;
+    /** 引用正文最多保留的字符数：够前端展示 1–2 行即可，避免 Plan 草稿过大。 */
+    private static final int CITATION_SNIPPET_MAX = 240;
 
     private static final String STATUS_DRAFT = "draft";
     private static final String STATUS_CONFIRMED = "confirmed";
@@ -482,12 +484,15 @@ public class PagePlanServiceImpl implements PagePlanService {
 
     /**
      * 只保留检索结果里真实存在的 chunkId；未知引用丢弃并进 warnings。
+     * <p>
+     * 模型只被要求回 chunkId/documentTitle/reason，不会回正文，所以这里用检索结果补齐
+     * snippet/headingPath，前端才能直接展示命中文本而不是一个空引用条。
      */
     private void correctCitations(ObjectNode plan, KnowledgeClient.RetrieveResult retrieved,
                                   List<String> warnings) {
-        Set<String> allowed = new LinkedHashSet<>();
+        Map<String, KnowledgeClient.RetrievedChunk> byId = new LinkedHashMap<>();
         if (retrieved.chunks() != null) {
-            retrieved.chunks().forEach(chunk -> allowed.add(chunk.chunkId()));
+            retrieved.chunks().forEach(chunk -> byId.put(chunk.chunkId(), chunk));
         }
         int dropped = 0;
         JsonNode citations = plan.get("citations");
@@ -495,11 +500,11 @@ public class PagePlanServiceImpl implements PagePlanService {
         if (citations != null && citations.isArray()) {
             for (JsonNode item : citations) {
                 String chunkId = citationId(item);
-                if (chunkId == null || !allowed.contains(chunkId)) {
+                if (chunkId == null || !byId.containsKey(chunkId)) {
                     dropped++;
                     continue;
                 }
-                corrected.add(item);
+                corrected.add(enrichCitation(item, byId.get(chunkId)));
             }
         }
         plan.set("citations", corrected);
@@ -517,8 +522,8 @@ public class PagePlanServiceImpl implements PagePlanService {
                 ArrayNode kept = aiJson.mapper().createArrayNode();
                 for (JsonNode item : sectionCitations) {
                     String chunkId = citationId(item);
-                    if (chunkId != null && allowed.contains(chunkId)) {
-                        kept.add(chunkId);
+                    if (chunkId != null && byId.containsKey(chunkId)) {
+                        kept.add(enrichCitation(item, byId.get(chunkId)));
                     } else {
                         dropped++;
                     }
@@ -528,6 +533,52 @@ public class PagePlanServiceImpl implements PagePlanService {
         }
         if (dropped > 0) {
             warnings.add("已丢弃 " + dropped + " 条无法在检索结果中确认的引用");
+        }
+    }
+
+    /**
+     * 把模型给的简版引用补成完整引用：保留 reason，补上检索侧才有的正文与定位信息。
+     */
+    private JsonNode enrichCitation(JsonNode item, KnowledgeClient.RetrievedChunk chunk) {
+        ObjectNode node = item != null && item.isObject()
+                ? ((ObjectNode) item).deepCopy()
+                : aiJson.mapper().createObjectNode();
+        node.put("chunkId", chunk.chunkId());
+        putIfMissing(node, "documentId", chunk.documentId());
+        putIfMissing(node, "documentTitle", chunk.documentTitle());
+        putIfMissing(node, "headingPath", chunk.headingPath());
+        node.put("version", chunk.version());
+        String snippet = citationSnippet(chunk);
+        if (StringUtils.hasText(snippet)) {
+            node.put("snippet", snippet);
+        }
+        return node;
+    }
+
+    /**
+     * 取一段可读的命中正文：优先检索侧的 snippet，退回 chunk 正文。
+     * <p>
+     * 检索侧按 maxCharsPerChunk 截断，最长可达 1200 字；引用条只展示 1–2 行，
+     * 所以这里统一压平空白并截到 CITATION_SNIPPET_MAX，避免前端渲染成一大段。
+     */
+    private String citationSnippet(KnowledgeClient.RetrievedChunk chunk) {
+        String source = StringUtils.hasText(chunk.snippet()) ? chunk.snippet() : chunk.text();
+        if (!StringUtils.hasText(source)) {
+            return null;
+        }
+        String flat = source.replaceAll("\\s+", " ").trim();
+        return flat.length() <= CITATION_SNIPPET_MAX
+                ? flat
+                : flat.substring(0, CITATION_SNIPPET_MAX) + "…";
+    }
+
+    private void putIfMissing(ObjectNode node, String field, String value) {
+        if (!StringUtils.hasText(value)) {
+            return;
+        }
+        JsonNode existing = node.get(field);
+        if (existing == null || existing.isNull() || !StringUtils.hasText(existing.asText())) {
+            node.put(field, value);
         }
     }
 

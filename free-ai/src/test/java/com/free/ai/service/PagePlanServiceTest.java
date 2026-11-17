@@ -99,7 +99,7 @@ class PagePlanServiceTest {
 
         assertThat(vo.getSummary()).isEqualTo("交易分析");
         assertThat(vo.getCitations()).hasSize(1);
-        assertThat(vo.getCitations().get(0).asText()).isEqualTo("c1");
+        assertThat(vo.getCitations().get(0).get("chunkId").asText()).isEqualTo("c1");
         assertThat(vo.getWarnings()).anyMatch(w -> w.contains("无法在检索结果中确认"));
         assertThat(vo.getMode()).isEqualTo("hybrid");
         assertThat(vo.getVectorUsed()).isTrue();
@@ -317,6 +317,47 @@ class PagePlanServiceTest {
                 + "\"openQuestions\":[\"是否需要导出功能\"]}");
         draft.setStatus(status);
         return draft;
+    }
+
+    @Test
+    void enrichesCitationsWithSnippetFromRetrieval() {
+        stubPlan("""
+                {"summary":"指标口径","confidence":"high","sections":[
+                  {"title":"指标","citations":[
+                    {"chunkId":"c1","documentTitle":"营收总览-指标口径","reason":"与指标卡字段直接相关"}]}],
+                 "risks":[],"openQuestions":[],"citations":[
+                    {"chunkId":"c1","documentTitle":"营收总览-指标口径","reason":"与指标卡字段直接相关"}]}
+                """);
+        when(knowledgeClient.retrieve(anyString(), any()))
+                .thenReturn(retrieved(List.of(chunk("c1"))));
+
+        PagePlanVO vo = service.plan(dto(), 9L);
+
+        JsonNode citation = vo.getCitations().get(0);
+        assertThat(citation.get("reason").asText()).isEqualTo("与指标卡字段直接相关");
+        assertThat(citation.get("snippet").asText()).isEqualTo("摘要");
+        assertThat(citation.get("headingPath").asText()).isEqualTo("1. 概览");
+        assertThat(citation.get("documentId").asText()).isEqualTo("doc1");
+    }
+
+    @Test
+    void fallsBackToChunkTextWhenSnippetMissing() {
+        stubPlan("""
+                {"summary":"指标口径","confidence":"high","sections":[
+                  {"title":"指标","citations":[{"chunkId":"c2","reason":"字段来源"}]}],
+                 "risks":[],"openQuestions":[],"citations":[{"chunkId":"c2","reason":"字段来源"}]}
+                """);
+        when(knowledgeClient.retrieve(anyString(), any()))
+                .thenReturn(retrieved(List.of(new KnowledgeClient.RetrievedChunk(
+                        "c2", "doc2", "需求说明", 3, null, "paragraph",
+                        "  多行\n正文   内容  ", null, 0.5, "internal"))));
+
+        PagePlanVO vo = service.plan(dto(), 9L);
+
+        JsonNode citation = vo.getCitations().get(0);
+        assertThat(citation.get("snippet").asText()).isEqualTo("多行 正文 内容");
+        assertThat(citation.get("documentTitle").asText()).isEqualTo("需求说明");
+        assertThat(citation.get("version").asInt()).isEqualTo(3);
     }
 
     private KnowledgeClient.RetrieveResult retrieved(List<KnowledgeClient.RetrievedChunk> chunks) {
