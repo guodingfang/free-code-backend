@@ -93,7 +93,7 @@ yield { type: 'completed', data: toAgentRun(payload.data) };
     "pageName": "营收总览",
     "blockCount": 4,
     "blockNames": ["筛选区", "指标卡", "趋势图", "明细表"],
-    "elementCount": 1,
+    "topLevelElementCount": 1,
     "validated": true,
     "errorCount": 0,
     "warningCount": 0
@@ -101,9 +101,11 @@ yield { type: 'completed', data: toAgentRun(payload.data) };
 }
 ```
 
-⚠️ 注意 `elementCount` 是**顶层 elements 数量**。生成的页面顶层只有一个 `PageContainer`，
-所以它通常是 **1**；真实结构用 `blockCount` / `blockNames` 表达，不要拿 `elementCount`
-判断页面丰富程度。
+⚠️ `topLevelElementCount` 是**顶层 elements 数量**。生成的页面顶层只有一个 `PageContainer`，
+所以它通常是 **1**。真实结构用 `blockCount` / `blockNames` 表达。
+
+> 该字段原名 `elementCount`，因为太容易被误当"元素总数"而在 2026-11-17 改名为
+> `topLevelElementCount`。旧数据里仍是 `elementCount`。
 
 ```ts
 // 优先用 summary 渲染结构化卡片
@@ -128,19 +130,38 @@ page_draft / page_modify / noop`。
 
 | kind | artifacts.schema | artifacts.diff | artifacts.validation |
 |---|---|---|---|
-| `page_draft`（整页生成） | 有 | 无 | **有** |
-| `page_modify`（局部修改） | 有 | **有** | **无** |
+| `page_draft`（整页生成） | 有 | 无 | 有 |
+| `page_modify`（局部修改） | 有 | **有** | 有 |
 
 ```ts
 const canApply = ['page_draft', 'page_modify'].includes(kind);
 
-// modify 没有校验结果，不要显示"校验通过"
-if (kind === 'page_modify') {
-  toast('本次修改未做结构校验');
-} else {
-  renderValidation(artifacts.validation);
+// 两种 kind 都有校验结果，可以同样展示
+renderValidation(artifacts.validation);
+
+// modify 额外有 diff
+if (kind === 'page_modify' && artifacts.diff) {
+  renderDiff(artifacts.diff);
 }
 ```
+
+⚠️ 2026-11-17 修正：此前 `page_modify` 的 `artifacts.validation` 缺失，
+`summary` 里的 `validated/errorCount/warningCount` 因此没有依据。
+现在两种 kind 都下发完整 `validation`，计数器与报告一致。
+
+`validation` 结构：
+
+```json
+{
+  "validated": true,
+  "errors": [{ "code": "UNKNOWN_PROP", "severity": "error", "target": "...", "message": "..." }],
+  "warnings": [{ "code": "CONTRACT_STYLE_DEFAULTED", "severity": "info", "target": "style", "message": "..." }],
+  "catalogCoverage": 0.92
+}
+```
+
+校验未执行时（如校验功能被关闭），**这三个计数器与 `validation` 都不会出现**，
+不要按 0 处理。
 
 ### 优先级
 
@@ -148,7 +169,7 @@ if (kind === 'page_modify') {
 P0  ping 事件处理            → 不处理会导致长任务流卡住
 P0  run.completed 直接用      → 避免多余往返 + "详情加载失败"
 P0  历史消息渲染 summary      → 本次核心体验修复
-P0  page_modify 文案          → 避免误导用户"没校验=没问题"
+P0  字段改名 topLevelElementCount → 避免误当元素总数
 P1  last_run_status 轮询判断  → §8.4
 P1  中断/失败文案读 run.error → §5.6
 P2  步骤 detail 重试标记      → §5.7
@@ -220,7 +241,9 @@ Python 只做编排与状态；权限、ACL、数据、写页面都在 Java。
 | 会话消息新增 `kind`/`summary`/`run_status` | 历史可直接渲染 | §1.3 / §8.3 |
 | 会话详情新增 `last_run_status` | 可预判是否轮询 | §8.4 |
 | `kind` 新增 `page_modify` | 修改也要能"应用到画布" | §1.4 / §9.3 |
-| `page_modify` 有 `diff`、无 `validation` | 不要显示"校验通过" | §9.3 |
+| `page_modify` 现在也带 `artifacts.validation` | 两种 kind 都可展示校验 | §1.4 / §9.2 |
+| `summary.elementCount` → `topLevelElementCount` | **字段改名**，避免误当元素总数 | §1.3 / §9.4 |
+| 无校验时不下发 `validated/errorCount/warningCount` | 不要按 0 处理 | §1.4 / §9.4 |
 | 引用新增 `snippet`/`headingPath`/`documentId` | 引用行不再空白 | §11.2 |
 | `pageId` 无命中时回退全库检索 | `warnings` 有新文案，必须展示 | §11.3 |
 | 生成结果为空判 `failed` | 不再"成功但空白" | §12 |
@@ -720,7 +743,7 @@ GET /api/agent/conversations/{id}
           "pageName": "营收总览",
           "blockCount": 4,
           "blockNames": ["筛选区", "指标卡", "趋势图", "明细表"],
-          "elementCount": 26,
+          "topLevelElementCount": 1,
           "validated": true,
           "errorCount": 0,
           "warningCount": 0
@@ -819,8 +842,8 @@ noop           没产生结果
 
 | kind | artifacts.schema | artifacts.diff | artifacts.validation |
 |---|---|---|---|
-| `page_draft` | 有 | 无 | **有**（结构与引用校验） |
-| `page_modify` | 有 | **有** | **无** |
+| `page_draft` | 有 | 无 | 有（结构与引用校验） |
+| `page_modify` | 有 | **有** | 有（同一套校验器） |
 
 `diff` 结构：
 
@@ -837,29 +860,49 @@ noop           没产生结果
 ```ts
 const agent = run.result?.agent;
 const kind = agent?.kind;
+const artifacts = agent?.artifacts ?? {};
 
 const canApply =
   run.status === 'succeeded' &&
   (kind === 'page_draft' || kind === 'page_modify') &&
-  !!agent?.artifacts?.schema?.elements?.length;
+  !!artifacts.schema?.elements?.length;
 
-const showValidation = kind === 'page_draft';
-const showDiff = kind === 'page_modify';
+// 两种 kind 都有校验结果（校验关闭时不出现，注意判空）
+const showValidation = !!artifacts.validation;
+
+// modify 额外有 diff
+const showDiff = kind === 'page_modify' && !!artifacts.diff;
 ```
 
 ### 9.4 各 kind 的 summary 字段
 
 ```text
-page           → pageId, pageName, version, elementCount
+page           → pageId, pageName, version, topLevelElementCount
 search         → total, returned, fallback
 components     → total
 metrics        → total
 plan           → planId, confidence, sectionCount, citationCount,
                  openQuestionCount, riskCount
-page_draft     → pageName, blockCount, blockNames, elementCount,
+page_draft     → pageName, blockCount, blockNames, topLevelElementCount,
                  validated, errorCount, warningCount
 page_modify    → 同 page_draft，额外 diffCount
 noop           → 空对象
+```
+
+⚠️ 两条约束：
+
+```text
+1. validated / errorCount / warningCount 只在「校验确实执行了」时出现；
+   校验关闭时这三个键整体缺失，不要按 0 或 false 处理。
+
+2. topLevelElementCount 是顶层 elements 数量（通常为 1，因为外层只有一个
+   PageContainer）。原名 elementCount 因为太容易被误当元素总数，已改名。
+   旧数据（2026-11-17 之前产生）仍叫 elementCount，读取时建议两个都兼容：
+```
+
+```ts
+const topLevel =
+  summary.topLevelElementCount ?? summary.elementCount ?? null;
 ```
 
 ### 9.5 兼容字段
@@ -1142,7 +1185,7 @@ const canApply =
   (kind === 'page_draft' || kind === 'page_modify') &&
   !!artifacts.schema?.elements?.length;
 
-const showValidation = kind === 'page_draft';
+const showValidation = !!artifacts.validation;
 const showDiff = kind === 'page_modify' && !!artifacts.diff;
 const mustShowWarnings = (summary.warnings ?? []).length > 0;
 const needsPolling = run.status === 'running';
@@ -1189,8 +1232,10 @@ const needsPolling = run.status === 'running';
 [ ] 失败时展示 run.error 原文，不显示"校验通过"
 [ ] 生成结果为空时不出现"应用到画布"
 [ ] cancel 返回 409 时按"已结束"处理
-[ ] 请求"把标题改大一点"→ kind=page_modify，有 diff，无 validation
+[ ] 请求"把标题改大一点"→ kind=page_modify，有 diff，也有 validation
 [ ] 请求"新建一个页面…"→ kind=page_draft，有 validation
+[ ] summary 里读 topLevelElementCount（旧数据回退 elementCount）
+[ ] 校验关闭场景下不把缺失的 validated 当 false
 ```
 
 ---
@@ -1200,13 +1245,13 @@ const needsPolling = run.status === 'running';
 ### 当前限制
 
 ```text
-1. page_modify 不做 PageSchema 结构校验（artifacts.validation 不存在）
-2. SSE 无断线续传（中断后 GET 对账即可）
-3. 会话不支持重命名 / 删除
-4. 管理员不能查看其他用户的 Run / 会话
-5. 未保存的编辑器内容要在首轮通过 pageSchema 传一次
-6. 不调 approve 时 Run 只产草稿，不写页面
-7. 同步 POST /runs 无法取消（无 runId 可取消）
+1. SSE 无断线续传（中断后 GET 对账即可）
+2. 会话不支持重命名 / 删除
+3. 管理员不能查看其他用户的 Run / 会话
+4. 未保存的编辑器内容要在首轮通过 pageSchema 传一次
+5. 不调 approve 时 Run 只产草稿，不写页面
+6. 同步 POST /runs 无法取消（无 runId 可取消）
+7. summary 是快照：会话消息里存的是当轮值，不会随后续改动变化
 ```
 
 ### 后端后续计划
@@ -1240,19 +1285,22 @@ status = succeeded
 result.agent.kind = page_draft
 summary = { pageName: 营收总览, blockCount: 4,
             blockNames: [筛选区, 指标卡, 趋势图, 明细表],
-            elementCount: 1, validated: true, warningCount: 1 }
+            topLevelElementCount: 1, validated: true, warningCount: 1 }
+artifacts keys = [schema, validation]
 ```
 
 ### 页面修改快路径
 
 ```text
-goal   = 把标题改成测试标题（mode=modify，带 pageSchema + baseVersion）
+goal   = 把标题文字改成新标题（mode=modify，带 pageSchema）
 steps  = modify_page
 status = succeeded
 kind   = page_modify
-artifacts keys = [diff, schema]
-summary keys  = [blockCount, blockNames, diffCount, elementCount,
-                 errorCount, pageName, validated, warningCount]
+artifacts keys = [diff, schema, validation]
+summary keys  = [blockCount, blockNames, diffCount, pageName,
+                 topLevelElementCount, validated, errorCount, warningCount]
+validation keys = [catalogCoverage, errors, validated, warnings]
+
 approve → saved_page_id 有值，页面 title 已更新
 ```
 
