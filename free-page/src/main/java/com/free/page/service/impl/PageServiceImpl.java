@@ -50,6 +50,7 @@ import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -195,6 +196,8 @@ public class PageServiceImpl implements PageService {
         result.put("elements", schema.getElements());
         result.put("elementsMap", schema.getElementsMap());
         result.put("dicts", schema.getDicts());
+        result.put("overlays", schema.getOverlays());
+        result.put("styleSetIds", schema.getStyleSetIds());
         result.put("version", schema.getVersion());
         return result;
     }
@@ -267,6 +270,10 @@ public class PageServiceImpl implements PageService {
         result.put("elements", withDefault(source.get("elements"), new ArrayList<>()));
         result.put("elementsMap", withDefault(source.get("elementsMap"), new HashMap<>()));
         result.put("dicts", withDefault(source.get("dicts"), new HashMap<>()));
+        // 快照里没有这两个键的是历史版本：overlays 给 []（前端按「没有层」处理），
+        // styleSetIds 给 null（跟随模块），与存量的缺省语义一致。
+        result.put("overlays", withDefault(source.get("overlays"), new ArrayList<>()));
+        result.put("styleSetIds", source.get("styleSetIds"));
         result.put("version", resolvedVersion);
         return result;
     }
@@ -302,6 +309,8 @@ public class PageServiceImpl implements PageService {
         result.put("elements", withDefault(schema.getElements(), new ArrayList<>()));
         result.put("elementsMap", withDefault(schema.getElementsMap(), new HashMap<>()));
         result.put("dicts", withDefault(schema.getDicts(), new HashMap<>()));
+        result.put("overlays", withDefault(schema.getOverlays(), new ArrayList<>()));
+        result.put("styleSetIds", schema.getStyleSetIds());
         result.put("version", schema.getVersion());
         return result;
     }
@@ -358,6 +367,15 @@ public class PageServiceImpl implements PageService {
         if (schemaData.containsKey("elements")) schema.setElements((List<Map<String, Object>>) schemaData.get("elements"));
         if (schemaData.containsKey("elementsMap")) schema.setElementsMap((Map<String, Object>) schemaData.get("elementsMap"));
         if (schemaData.containsKey("dicts")) schema.setDicts(schemaData.get("dicts"));
+        // overlays / styleSetIds 按「键缺省 = 保留旧值，null = 清空」处理：
+        // 灰度期会有旧版编辑器保存时不带这两个键，若把缺省当清空，
+        // 用户在新编辑器里做好的弹框层会被旧版本的一次保存全部删掉。
+        if (schemaData.containsKey("overlays")) {
+            schema.setOverlays(schemaData.get("overlays"));
+        }
+        if (schemaData.containsKey("styleSetIds")) {
+            schema.setStyleSetIds(normalizeStyleSetIds(schemaData.get("styleSetIds")));
+        }
         if (schemaData.containsKey("pageName")) schema.setPageName((String) schemaData.get("pageName"));
         schema.setUpdatedAt(LocalDateTime.now());
         schemaRepository.save(schema);
@@ -586,6 +604,11 @@ public class PageServiceImpl implements PageService {
         schema.setElements((List<Map<String, Object>>) snapshot.getOrDefault("elements", new ArrayList<>()));
         schema.setElementsMap((Map<String, Object>) snapshot.getOrDefault("elementsMap", new HashMap<>()));
         schema.setDicts(snapshot.get("dicts"));
+        // 回滚按快照恢复：旧快照里没有这两个键时，overlays 置空（层随旧版本消失，符合预期），
+        // styleSetIds 置 null（跟随模块）。
+        schema.setOverlays(snapshot.get("overlays") != null
+                ? deepCopy(snapshot.get("overlays")) : new ArrayList<>());
+        schema.setStyleSetIds(normalizeStyleSetIds(snapshot.get("styleSetIds")));
         schema.setUpdatedAt(LocalDateTime.now());
         schemaRepository.save(schema);
 
@@ -625,6 +648,10 @@ public class PageServiceImpl implements PageService {
             newSchema.setElements(cloneList(sourceSchema.getElements()));
             newSchema.setElementsMap(cloneMap(sourceSchema.getElementsMap()));
             newSchema.setDicts(sourceSchema.getDicts());
+            // 副本必须带走弹框层与页面级样式集，否则复制出来的页面等于少了半个功能
+            newSchema.setOverlays(deepCopy(sourceSchema.getOverlays()));
+            newSchema.setStyleSetIds(sourceSchema.getStyleSetIds() == null
+                    ? null : new ArrayList<>(sourceSchema.getStyleSetIds()));
             newSchema.setVersion(1);
             newSchema.setUpdatedAt(LocalDateTime.now());
             schemaRepository.save(newSchema);
@@ -758,7 +785,55 @@ public class PageServiceImpl implements PageService {
         clone.put("elements", cloneList(schema.getElements()));
         clone.put("elementsMap", cloneMap(schema.getElementsMap()));
         clone.put("dicts", schema.getDicts());
+        // overlays 可能嵌套很深，必须深拷贝：否则快照与工作副本共享同一份列表，
+        // 改工作副本会连带改掉已发布的环境。
+        clone.put("overlays", deepCopy(schema.getOverlays()));
+        clone.put("styleSetIds", schema.getStyleSetIds() == null
+                ? null : new ArrayList<>(schema.getStyleSetIds()));
         return clone;
+    }
+
+    /**
+     * 结构化深拷贝：只处理 Map / List / 标量，够用且不引入序列化开销。
+     * <p>
+     * 发布快照、复制页面、回滚都会用到它——若按引用持有 {@code overlays}，
+     * 之后改工作副本会连带改掉已经发布的环境。
+     */
+    private Object deepCopy(Object source) {
+        if (source instanceof Map<?, ?> map) {
+            Map<String, Object> copy = new LinkedHashMap<>();
+            map.forEach((key, value) -> copy.put(String.valueOf(key), deepCopy(value)));
+            return copy;
+        }
+        if (source instanceof List<?> list) {
+            List<Object> copy = new ArrayList<>(list.size());
+            list.forEach(item -> copy.add(deepCopy(item)));
+            return copy;
+        }
+        return source;
+    }
+
+    /**
+     * 页面级样式集归一：统一成 {@code List<String>}，并保留「null 与 [] 不同」的语义。
+     * <p>
+     * 前端有可能传数字 id，这里统一字符串化；无法识别的内容按 null（跟随模块）处理，
+     * 不抛异常——保存接口不该因为一个样式集 id 的格式把整份 schema 拒绝掉。
+     */
+    private List<String> normalizeStyleSetIds(Object raw) {
+        if (!(raw instanceof List<?> items)) {
+            return null;
+        }
+        List<String> ids = new ArrayList<>();
+        for (Object item : items) {
+            if (item == null) {
+                continue;
+            }
+            String value = String.valueOf(item).trim();
+            if (!value.isEmpty()) {
+                ids.add(value);
+            }
+        }
+        return ids;
     }
 
     private Map<String, Object> cloneMap(Map<String, Object> source) {

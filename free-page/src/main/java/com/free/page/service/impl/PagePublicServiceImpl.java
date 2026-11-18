@@ -70,7 +70,8 @@ public class PagePublicServiceImpl implements PagePublicService {
         Map<String, Object> page = pageService.getPublishedSchema(pageId, env);
         String targetEnv = PageEnvSupport.normalize(env);
         ModuleVO module = aggregationSupport.loadModule(page);
-        List<PgStyleSet> styleSets = aggregationSupport.loadStyleSets(module);
+        List<PgStyleSet> styleSets = aggregationSupport.loadStyleSetsForPage(module,
+                pageStyleSetIds(page));
 
         List<PublicDictVO> dicts;
         List<PublicVariableVO> variables;
@@ -95,6 +96,26 @@ public class PagePublicServiceImpl implements PagePublicService {
                 .variables(variables)
                 .dataSources(dataSources)
                 .build();
+    }
+
+    /**
+     * 从页面 schema 取出页面级样式集 id。
+     * <p>
+     * {@code null} / 缺省 = 跟随模块（返回 null，聚合时不额外补），{@code []} = 显式不使用。
+     * 两者都不是「加载全部」，所以这里必须保留 null 与空列表的区别。
+     */
+    private List<String> pageStyleSetIds(Map<String, Object> page) {
+        Object raw = page == null ? null : page.get("styleSetIds");
+        if (!(raw instanceof List<?> items)) {
+            return null;
+        }
+        List<String> ids = new ArrayList<>();
+        for (Object item : items) {
+            if (item != null) {
+                ids.add(String.valueOf(item));
+            }
+        }
+        return ids;
     }
 
     private List<PublicDictVO> loadDicts(Long moduleId) {
