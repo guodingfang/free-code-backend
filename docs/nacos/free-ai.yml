@@ -43,9 +43,13 @@ ai:
     #    生产环境请在 Nacos 控制台把这一项改成真实密钥，并轮换开发密钥。
     api-key: ${AI_API_KEY:${DEEPSEEK_API_KEY:sk-npHH252zZQQccqL2nAdxtVwP0Islb9o9wghlj7QbD4werJw9}}
     connect-timeout: 5s
-    response-timeout: 60s
-    stream-timeout: 180s
-    idle-timeout: 60s
+    # 非流式调用（page_repair 的整页重新生成走 complete()）在拿到完整响应前
+    # 一个字节都不会流动，60s 的读取超时必然把 60–200s 的生成打断成
+    # ReadTimeoutException，表现为「未返回 done 事件」。这里统一放宽到 240s，
+    # 与网关对 /api/agent/** 的 600s 上限保持同一量级但更保守。
+    response-timeout: 240s
+    stream-timeout: 240s
+    idle-timeout: 240s
     max-in-memory-size: 1048576
     allow-insecure-base-url: ${AI_ALLOW_INSECURE_BASE_URL:true}
     # 为空表示信任当前 base-url；需要额外收紧时用 AI_HOST_ALLOWLIST 传逗号分隔的 host
