@@ -8,11 +8,14 @@ matters. Cleans up the page at the end.
 from __future__ import annotations
 
 import json
+import os
 import time
 import urllib.error
 import urllib.request
 
-BASE = "http://127.0.0.1:8080"
+BASE = os.getenv("FREE_AGENT_BASE_URL", "http://127.0.0.1:8080")
+USER = os.getenv("FREE_AGENT_TEST_USER", "")
+PASSWORD = os.getenv("FREE_AGENT_TEST_PASSWORD", "")
 
 
 def post(path: str, body: dict, token: str | None = None, timeout: int = 60) -> dict:
@@ -110,7 +113,10 @@ def check(label: str, payload: dict, ok_only: bool = True) -> bool:
     return good
 
 
-token = post("/api/auth/login", {"username": "admin", "password": "admin123"})["data"]["token"]
+if not USER or not PASSWORD:
+    raise SystemExit("set FREE_AGENT_TEST_USER / FREE_AGENT_TEST_PASSWORD first")
+
+token = post("/api/auth/login", {"username": USER, "password": PASSWORD})["data"]["token"]
 name = f"弹框契约验证-{int(time.time())}"
 created = post("/api/pages/create", {"name": name}, token)["data"]
 page_id = created["id"]
