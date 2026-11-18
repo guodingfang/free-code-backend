@@ -86,6 +86,7 @@ public class PageSchemaValidator {
         Map<String, String> pathById = new LinkedHashMap<>();
         collectElements(elements, "/elements", byId, pathById, errors, seen);
         checkElementsMap(elementsMap, byId, errors, seen);
+        checkSingleRoot(elements, errors, seen);
         if (elements.isEmpty()) {
             add(warnings, seen, issue("SCHEMA_SHAPE", "/elements", null,
                     "页面没有元素，生成结果为空白页"));
@@ -105,6 +106,34 @@ public class PageSchemaValidator {
         checkBindingRefs(schema, elementsMap, errors, warnings, seen);
         checkDataMapping(elementsMap, errors, seen);
         return coverage;
+    }
+
+    /**
+     * 平台契约：{@code elements} 只有一个 PageContainer 根，其余元素挂在它下面。
+     * <p>
+     * 模型偶尔整体输出扁平结构（实测 22 个元素全在同一层、elementsMap 里也没有任何
+     * {@code parentId}），此时 {@code SchemaTreeNormalizer} 拿不到父子线索无法重建，
+     * 前端会渲染成一整列同级元素。这里判成可修复的结构错误，由 repair 再生成一轮；
+     * 修复失败时至少 {@code validated=false}，不会静默交付一个扁平页面。
+     */
+    private void checkSingleRoot(JsonNode elements, List<ValidationIssue> errors, Set<String> seen) {
+        if (elements == null || !elements.isArray() || elements.size() < 2) {
+            return;
+        }
+        boolean hasContainer = false;
+        for (JsonNode element : elements) {
+            if ("PageContainer".equals(text(element, "type"))) {
+                hasContainer = true;
+                break;
+            }
+        }
+        if (!hasContainer) {
+            // 片段式 schema（只有若干组件、没有页面容器）不按整页结构校验
+            return;
+        }
+        add(errors, seen, issue("SCHEMA_SHAPE", "/elements", null,
+                "页面结构扁平：顶层有 " + elements.size()
+                        + " 个同级元素，PageContainer 必须是唯一根，其余元素应嵌套在它下面"));
     }
 
     /**

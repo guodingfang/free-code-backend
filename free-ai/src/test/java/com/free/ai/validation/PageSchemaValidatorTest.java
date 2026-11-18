@@ -182,4 +182,56 @@ class PageSchemaValidatorTest {
     private java.util.List<String> codes(java.util.List<ValidationIssue> issues) {
         return issues.stream().map(ValidationIssue::getCode).toList();
     }
+
+    @Test
+    void reportsFlatStructureWhenPageContainerHasSiblings() {
+        // 实测缺陷：模型整体输出扁平结构（22 个元素全在同一层、没有任何 parentId），
+        // 树重建器拿不到父子线索，前端会渲染成一整列同级元素。
+        ObjectNode schema = aiJson.mapper().createObjectNode();
+        schema.put("pageName", "营收总览");
+        ArrayNode elements = schema.putArray("elements");
+        ObjectNode root = aiJson.mapper().createObjectNode();
+        root.put("id", "el_page");
+        root.put("type", "PageContainer");
+        elements.add(root);
+        for (int i = 1; i <= 3; i++) {
+            ObjectNode block = aiJson.mapper().createObjectNode();
+            block.put("id", "el_block_" + i);
+            block.put("type", "line-chart");
+            elements.add(block);
+        }
+        ObjectNode map = schema.putObject("elementsMap");
+        map.set("el_page", root.deepCopy());
+
+        ValidationResult result = validator.validate(schema);
+
+        assertThat(result.isValidated()).isFalse();
+        assertThat(result.getErrors())
+                .anyMatch(issue -> "SCHEMA_SHAPE".equals(issue.getCode())
+                        && issue.getMessage().contains("页面结构扁平"));
+    }
+
+    @Test
+    void acceptsSinglePageContainerRoot() {
+        ObjectNode schema = aiJson.mapper().createObjectNode();
+        schema.put("pageName", "营收总览");
+        ObjectNode root = aiJson.mapper().createObjectNode();
+        root.put("id", "el_page");
+        root.put("type", "PageContainer");
+        ObjectNode child = aiJson.mapper().createObjectNode();
+        child.put("id", "el_chart");
+        child.put("type", "line-chart");
+        child.put("parentId", "el_page");
+        root.putArray("elements").add(child);
+        schema.putArray("elements").add(root);
+        ObjectNode map = schema.putObject("elementsMap");
+        map.set("el_page", root.deepCopy());
+        map.set("el_chart", child.deepCopy());
+
+        ValidationResult result = validator.validate(schema);
+
+        assertThat(result.getErrors())
+                .noneMatch(issue -> issue.getMessage() != null
+                        && issue.getMessage().contains("页面结构扁平"));
+    }
 }
