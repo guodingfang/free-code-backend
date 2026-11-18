@@ -49,15 +49,39 @@ mvn -pl free-page -am clean package
 # 本地运行单个服务（注意端口：gateway=8080 / system=8081 / page=8082 / ai=8083 / knowledge=8084）
 mvn -pl free-system spring-boot:run
 
-# free-ai 需要上游密钥（只在当前进程环境里设置，不要写进仓库/配置文件）
+# free-ai 的上游密钥：优先级 AI_API_KEY 环境变量 > 配置里的开发默认值（见「AI（free-ai）要点」）
 AI_API_KEY=... mvn -pl free-ai spring-boot:run
 
-# 测试（free-ai 48 个、free-knowledge 176 个、free-system 17 个、free-page 4 个，共 245 个；均为单元测试，不依赖外部服务）
+# 测试（free-ai 53 个、free-knowledge 181 个、free-system 17 个、free-page 4 个，共 255 个；均为单元测试，不依赖外部服务）
 mvn test
 mvn -pl free-ai test                   # 只跑 AI 模块（含 -am 可连带编译 common）
 mvn test -Dtest=ClassName            # 单个测试类
 mvn test -Dtest=ClassName#methodName # 单个测试方法
 ```
+
+### 本地一键启动（`scripts/run-dev.ps1`）
+
+```powershell
+pwsh -File scripts/run-dev.ps1                       # 起 5 个服务（先 mvn -DskipTests package）
+pwsh -File scripts/run-dev.ps1 -Only system,page     # 只起指定服务
+```
+
+⚠️ **别直接 `java -jar` / IDE 裸启动 free-knowledge**：`knowledge.embedding.enabled` 默认 `false`、
+`base-url` 为空，Nacos 里也只导入了 `free-ai.yml`（没有 `free-knowledge.yml`），所以向量开关
+**只能靠环境变量**打开。漏了就会看到「向量运维页面：模型 BAAI/bge-m3、维度 —、返回 embedding 未启用」，
+`embedding/rebuild` 直接报「embedding 未启用或未配置 base-url」。脚本会带上这组变量：
+
+```text
+KNOWLEDGE_EMBEDDING_ENABLED=true   KNOWLEDGE_EMBEDDING_BASE_URL=http://localhost:11434/v1
+KNOWLEDGE_EMBEDDING_MODEL=bge-m3   KNOWLEDGE_EMBEDDING_DIM=1024
+KNOWLEDGE_EMBEDDING_BATCH_SIZE=4   KNOWLEDGE_EMBEDDING_READ_TIMEOUT=120s
+QDRANT_ENABLED=true                QDRANT_URL=http://localhost:6333
+QDRANT_API_KEY=free-code-qdrant-dev
+```
+
+从 IDE 启动时要在 Run Configuration 里配同样的变量；**模型名必须是 `bge-m3`**，
+Ollama 对 `BAAI/bge-m3` 返回 404（`application.yml` 的默认值面向 OpenAI 兼容云服务，不是 Ollama）。
+`embedding/status` 里 `enabled/configured` 为 true 且 `chunkTotal == embedded` 才算真的通了。
 
 ### Docker Compose
 
@@ -312,11 +336,32 @@ free-knowledge 用 `page/`、`embedding/`、`qdrant/`；free-page 用 `knowledge
   `AI_HOST_ALLOWLIST` 为空时信任当前 `base-url`。
   `max_tokens` **包含 reasoning token**，太小会得到空 content + `finish_reason=length`；
   页面场景要回吐整份 PageSchema，默认 `max-tokens: 131072`（结构化场景 8192/12288）。
-- 密钥只从 `AI_API_KEY`（环境变量/Nacos）注入；旧变量名 `DEEPSEEK_API_KEY` 仍作为回退兼容。
-  缺失时服务照常启动，`/api/ai/config` 返回 `enabled=false`，流接口返回业务错误。
-  **不要提交密钥，也不要在日志里打印 prompt / Authorization。**
-- 默认限额：每人每天 200 次 / 200 万 tokens、单用户单流、单实例最多 50 条并发流；
-  Redis Lua 原子获取配额与锁，Redis 异常默认 fail-open（`ai.limits.fail-open`）。
+- 评测基线（P2 生成质量看板）：`GET /api/ai/eval/drift/{status,latest,runs,trend,detail}`
+  只读；`POST /api/ai/eval/drift/publish` 由 `docs/eval/live-gate.mjs` 跑完自动调用。
+  数据**优先读 Mongo `ai_eval_runs`**（`payloadJson` 存 schema/apply/gate/drift/cases 五段，
+  同 `runId` 覆盖幂等），读不到再回落磁盘 `ai.eval.live-root`（默认 `../docs/eval/live`），
+  合并时同 `runId` 以 Mongo 为准、按 `generatedAt` 倒序。因为落库了，**jar / 容器部署不需要挂
+  `docs/eval/live` 也能看到数据**；磁盘目录只作历史保底。响应统一带 `source: mongo|files`，
+  `status` 额外给 `mongoRunCount/diskRunCount/hint` 供前端空状态解释原因。
+  ⚠️ `live-gate.mjs` 的默认 `--out-dir` 是 `docs/eval/live/<日期>-<时分秒>`（旧版写系统临时目录，
+  跑完等于白跑），并且不给 `--baseline-dir` 时自动取 live 下最近一次带 `schemas/` 的 run 当基线
+  （否则整段跳过漂移、连 `drift-summary.json` 都不产）。
+- 密钥优先级：`AI_API_KEY` 环境变量 > `DEEPSEEK_API_KEY` > **配置文件里的开发默认值**。
+  开发默认值同时写在 `free-ai/src/main/resources/application.yml` 与 `docs/nacos/free-ai.yml`
+  的 `api-key: ${AI_API_KEY:${DEEPSEEK_API_KEY:<dev-key>}}`。
+  ⚠️ **这是刻意的开发期妥协**：本地反复重启服务时环境变量经常丢，服务能起来但
+  `/api/ai/config` 返回 `enabled=false`，所有生成都失败在「1200: AI 服务未配置密钥」，
+  排查成本远高于一个只在内网开发环境使用的密钥。
+  ⚠️ 由此带来的硬性要求：
+  1. **两份 yml 都要改**，Nacos 覆盖本地，只改本地等于没改；
+  2. 改完必须**发布到 Nacos**（`POST /nacos/v1/cs/configs` 或控制台），否则运行中的服务仍读旧值；
+  3. 上生产前：把这两处默认值改回空 `${AI_API_KEY:}`，在 Nacos 配正式密钥，
+     并**到上游网关轮换**这个已进入 git 历史的开发密钥。
+  4. 任何时候都不要在日志里打印 prompt / Authorization。
+- 默认限额：每人每天 200 次 / 200 万 tokens、单用户最多 3 条并发生成流
+  （`ai.limits.max-streams-per-user`，超限直接 1200 不排队）、单实例最多 50 条并发流；
+  Redis Lua 原子获取配额与并发位，Redis 异常默认 fail-open（`ai.limits.fail-open`）。
+  Agent 编排一次 run 只占一个生成流，所以该值同时决定「一个用户能同时跑几个 Agent 任务」。
 - AI 返回的 `result.schema` 仍是**不可信输入**：页面场景现在会做结构 + 引用校验并在
   `done.result.validation` 返回明细，但 `validated=true` 不担保渲染正确或业务语义正确；
   结构化场景完全不做业务校验。前端应用或保存前仍须自行校验（结构化场景要回查输入里的 id / 路径 / 词表）。
@@ -414,6 +459,21 @@ free-knowledge 用 `page/`、`embedding/`、`qdrant/`；free-page 用 `knowledge
 - 任务记录：`rq_job` 是导入 / 重建 / 向量化 / 页面索引的执行日志（同步执行也落行）。`jobs/list`
   按 `jobType/status/bizId/moduleId/pageId/userId` 过滤、按创建时间倒序；`jobs/detail?id=`
   查单条。`plan/generate/repair` 与 `queued/waiting_confirm` 为 P1 生成链路预留。
+- 任务队列 `rq_task`（V17 建表、V18 加 progress/stage/cancel_requested）与 `rq_job` 是两件事：
+  `rq_job` 是**执行日志**（同步调用也写），`rq_task` 是**异步队列**。当前只有
+  `POST /api/knowledge/tasks/enqueue` 会往队列里放任务（导入/重建按钮仍走同步接口，
+  前端要异步就自己调 enqueue）。要点：
+  - `enqueue` 返回 `deduplicated=true` 表示**命中幂等键、没新建**（幂等键缺省 =
+    `taskType + bizId + sha256(payload)`），此时返回的是已存在那条及其当前 `status`，
+    前端别傻等它变 running；要重跑只能 retry failed/cancelled 或换 payload。
+  - `document_reindex` / `embedding_rebuild` 入队前会校验 `rq_document` 存在（软删也算不存在），
+    返回 1100；`page_index_rebuild` 的 bizId 在 free-page，不做入队校验。
+  - Worker 每 `worker-interval-ms`（5s）最多 claim `max-per-round`（4）条，交给
+    `executor-threads`（2）个线程执行，并发度由信号量卡住（不会领一堆任务耗光租约）；
+    多实例靠 `FOR UPDATE SKIP LOCKED` 互斥，租约过期由 `recoverExpired` 回收。
+  - 清理：`succeeded/cancelled` 按 `retention-days`（默认 30）删，`failed` 按
+    `failed-retention-days`（默认 90）单独删 —— **失败任务不再跟着成功任务一起消失**，
+    它是唯一的失败证据；`cleanup?days=` 入参 clamp 到 1–365。
 - 内部接口：`/internal/**` **不经网关**，由 `InternalTokenInterceptor` 校验 `X-Internal-Token`，
   与 `knowledge.internal.token`（`KNOWLEDGE_INTERNAL_TOKEN`）恒定时间比较；**未配置时拒绝所有请求**。
   已接线：`POST /internal/knowledge/pages/index`（free-page 发布回调）与
@@ -465,10 +525,17 @@ free-knowledge 用 `page/`、`embedding/`、`qdrant/`；free-page 用 `knowledge
 - **HTTP 状态码恒为 200**，业务成败看 `code` —— `GlobalExceptionHandler` 每个 handler 都标了
   `@ResponseStatus(HttpStatus.OK)`，网关 `AuthGlobalFilter` 返回 401 语义时实际写的是 200。
   前端**必须读 body 里的 code**，不要读状态码。
-- 业务码（`ResultCode`）：0 成功 / 1001 参数失败 / 1002 未认证 / 1003 无权限 / 1100 不存在 /
+- 业务码（`ResultCode`）：0 成功 / 1001 参数失败 / 1002 未认证 / **1003 权限未同步（重登可自愈）** /
+  **1004 无该功能权限（重登无用）** / 1100 不存在 /
   1101 已存在 / 1102 存在关联引用 / 1103 资源冲突（同一 Confluence 空间已有同步任务）/
   1200 业务校验失败 / 1201 Confluence 不可用（配置缺失，前端应禁用入口）/
   1202 Confluence 上游失败（可重试）/ 5000 服务端异常。
+- ⚠️ **1003 与 1004 必须分开处理**（前端唯一依据，混用会让用户反复重登却永远进不去）：
+  - `1003` = `sys:perm:{userId}` **缓存未命中**（TTL 2h，只在登录 / `GET /auth/user` 时写入）
+    → 会话问题，提示「权限未同步，请重新登录」并给一键重登；
+  - `1004` = 快照有效但**确实没有该权限码**，或资源级 ACL 拒绝
+    （`PageAclServiceImpl` / `DocumentAclServiceImpl` 的 assert 全部返回 1004）
+    → 授权问题，提示「联系管理员分配」，**不要引导重登**。
 - ⚠️ **1002 是双语义的**：`/api/auth/exchange` 失败 = 兑换失败（前端**绝不能**触发刷新，应照常启动）；
   其他接口 1002 = access token 过期（前端应刷新令牌并重放）；`/api/auth/refresh` 自身失败 = 清凭据登出。
   所以前端分流依据是**请求 URL 排除名单**，不是 code 本身。`/api/auth/exchange` 失败只返回同一句文案
@@ -481,7 +548,7 @@ free-knowledge 用 `page/`、`embedding/`、`qdrant/`；free-page 用 `knowledge
 - ⚠️ **唯一例外：`POST /api/ai/chat/stream` 成功时返回 `text/event-stream`**（`SseEmitter`），
   不是 `R`；流开始前的校验/配额/未配置错误仍是普通 JSON `R`。前端必须用 `fetch` + `ReadableStream`
   （`EventSource` 不能 POST、不能带 Authorization），并按响应 `Content-Type` 分流。事件协议见
-  `docs/AI大模型服务设计文档.md` §3.4。
+  `docs/AI与知识域设计文档.md` 第一部分 §3.4。
 
 ## 数据层约定
 
@@ -536,12 +603,33 @@ free-knowledge 用 `page/`、`embedding/`、`qdrant/`；free-page 用 `knowledge
 `sys:perm:{userId}`（逗号分隔权限码，2h）、`sys:dict:{dictType}`、
 `page:schema:published:{pageId}`（**规划中，代码里尚未实现**）、`sys:settings`；
 AI：`ai:quota:req:{userId}:{yyyyMMdd}`、`ai:quota:tok:{userId}:{yyyyMMdd}`、
-`ai:lock:stream:{userId}`（单用户单流锁，120s，心跳每 15s 续期：进程卡死后自动过期）。
+`ai:lock:stream:{userId}`（**ZSET**，member=流 token、score=该流过期时间戳；上限
+`ai.limits.max-streams-per-user` 默认 3，120s 心跳每 15s 续期，进程卡死后过期位被下次 acquire 清理）。
 
 ## 尚未接线的脚手架（别误以为已完成）
 
-- **`@RequirePerm` 全仓零使用**。注解 + `RequirePermAspect`（读 `sys:perm:{userId}` 校验权限码，
-  `*` 表示 admin 全量）已就绪，但没有任何 Controller 标注它 —— 目前接口只靠「网关鉴权 + 登录态」保护，
+- **`@RequirePerm` 只覆盖少数接口**。注解 + `RequirePermAspect`（读 `sys:perm:{userId}` 校验权限码，
+  `*` 表示 admin 全量）已接线，已标注的权限码：
+  - free-knowledge 文档：`knowledge:doc:upload|update|delete|acl`（`DocumentController` / `DocumentAclController`）；
+  - free-knowledge 任务中心：`knowledge:task:view`（list/detail/stats）、`knowledge:task:manage`
+    （enqueue/retry/cancel/cleanup，cleanup 物理删行）；
+  - free-knowledge 运维动作：`knowledge:ops:manage`（`embedding/rebuild`、`page-index/rebuild`、`components/sync`）。
+  新增权限点必须在 `sql/` 里补 `sys_menu`（`type='button'`）种子，参考 `V14__button_permissions.sql` /
+  `V19__knowledge_ops_permissions.sql`；已有数据卷需手工执行。
+  ⚠️ 写这种种子脚本有两个坑（V19 已处理，照抄即可）：
+  1. `V19` 字典序早于 `V1__init_*`（`9` < `_`），全新数据卷上 `sys_menu` 还不存在 —— 脚本必须
+     先查 `information_schema` 再决定是否执行，否则建库阶段直接中断；全新数据卷要等 V1 建完再补跑。
+  2. 中文 label **不要写成直字面量**：Windows PowerShell 5.1 用 `Get-Content -Raw | docker exec -i mysql`
+     会以 GBK 读 UTF-8 文件，写入双重编码乱码（`V16__fix_button_permission_labels.sql` 就是补救
+     `V14` 的同款问题）。一律写 `CONVERT(0xE4BB... USING utf8mb4)`；也不要把 `0x...` 赋给变量再
+     `CONCAT` 进 PREPARE 语句 —— 那是 binary，拼出来是原始字节而不是字面量。
+     执行用 `cmd /c "docker exec -i free-mysql mysql -uroot -proot < sql\Vxx.sql"`（传原始字节）。
+  ⚠️ `RequirePermAspect` 在 `sys:perm:{userId}` **缓存未命中时回 1003**（不查库），
+  快照有效但没有该码回 **1004**；
+  所以直连业务服务的脚本（如 `docs/eval/run-p1-eval.mjs` 用 `X-User-Id` 模拟身份）要求该用户先从
+  free-system 登录过一次以写入缓存。
+  分流逻辑由 `free-common` 的 `RequirePermAspectTest` 锁住（5 个用例覆盖 1002/1003/1004/`*`/命中）。
+  其余接口（页面 / 数据源 / 字典 / 指标 / 关联 / 检索等）仍只靠「网关鉴权 + 登录态」保护，
   **没有细粒度权限校验**。
 - **`@AuditLog` 只覆盖 free-system 的写操作**。`AuditAspect`（SpEL 解析 `targetId` / `detail`，
   落 `sys_log`）在 free-system 里已接线：用户 / 角色 / 菜单的增删改、重置密码、系统设置更新、
@@ -565,8 +653,10 @@ AI：`ai:quota:req:{userId}:{yyyyMMdd}`、`ai:quota:tok:{userId}:{yyyyMMdd}`、
 - `GET /api/pages/published?env=dev` 会**匿名返回未发布的工作副本**（产品需求：开发预览）。
   这等于草稿 / 已下线页面可被任何知道 pageId 的人读取；若生产要收紧，应改为 `dev` 需要登录态。
   另外该接口现在**原样下发拦截器里的 token**，模块默认值里不要放可用凭据。
-- `AI_API_KEY` 曾以明文出现在沟通记录中，**上生产前必须到上游网关轮换**；仓库里只允许
-  `${AI_API_KEY:}` 占位（兼容旧名 `${DEEPSEEK_API_KEY:}`）。`free-ai` 的 `host-allowlist`
+- `AI_API_KEY` 曾以明文出现在沟通记录中，**上生产前必须到上游网关轮换**。当前**允许**在
+  `application.yml` / `docs/nacos/free-ai.yml` 里保留一个内网开发用默认值（原因见「AI（free-ai）要点」
+  的密钥说明）；生产必须把默认值改回空 `${AI_API_KEY:}` 并在 Nacos 配正式密钥。
+  `free-ai` 的 `host-allowlist`
   为空时信任当前 `base-url`；非空时必须包含其 host，防止配置被改成 SSRF 目标；
   `allow-insecure-base-url=true` 仅因内网 HTTP，HTTPS 上游应关闭。
 - SSE 链路：`/api/ai/chat/stream` 最长 180s。网关只对该路由放宽响应超时；前置 Nginx/SLB 必须关闭
@@ -574,16 +664,18 @@ AI：`ai:quota:req:{userId}:{yyyyMMdd}`、`ai:quota:tok:{userId}:{yyyyMMdd}`、
 
 ## 设计文档
 
-`docs/` 下的权威与常用文档（代码与文档冲突时以**代码**为准，改动方向以文档为参考）：
+`docs/` 只保留 5 份现行文档 + `nacos/`、`openapi/`、`eval/` 三个工具目录（代码与文档冲突时以**代码**为准，
+改动方向以文档为参考）：
 
-- `SpringCloud后端服务设计文档.md` —— 架构、21 张表 / 集合、API 契约（§4）、认证（§5）、部署（§6）。
-- `AI大模型服务设计文档.md` —— free-ai 架构、API/SSE 协议、场景/prompt、Mongo/Redis、配额、安全、部署。
-- `AI前端对接文档.md` —— 给前端的接入文档：fetch/SSE 解析、类型、校验、会话、错误重试、常见坑。
-- `页面多环境部署-前端对接.md` —— dev/test/pre/prod 环境语义、`deploy`/`publish`/`offline`/`published` 的 `env` 与前端对接。
+- `SpringCloud后端服务设计文档.md` —— 架构、21 张表 / 集合、API 契约（§4）、认证（§5）、部署（§6）；
+  附录 B 是功能模块与接口总览（30 个模块、接口前缀、前端页面映射）。
+- `AI与知识域设计文档.md` —— 第一部分 free-ai（架构、API/SSE、场景/prompt、Mongo/Redis、配额、安全、部署）；
+  第二部分知识文档上传与 Confluence（解析器 SPI、来源追踪、配置边界）；第三部分语义注入与指标自动关联。
+  引用 SSE 事件协议写「§3.4」。
+- `前端对接文档.md` —— 给前端：AI 接入（fetch/SSE 解析、类型、校验、会话、错误重试、常见坑）、
+  页面多环境部署、知识文档上传与 Confluence、待建指标、P2-0 生成绑定与诊断。
 - `并发安全与分布式锁设计文档.md` —— 并发问题分类与「何时该/不该用分布式锁」，动手改并发前必读。
-- `功能模块与接口总览.md` —— 30 个业务模块、接口前缀与前端页面映射。
-- `资料库P2-P3路线图.md` —— P2 待办、P3 提案、排期与验收。
-- `知识语义注入与指标自动关联-设计与实现.md` —— 字典/契约/指标注入、指标自动关联与待建候选。
-- `深入理解-free-ai与free-knowledge.md` —— 两个模块的逐层拆解、设计取舍与自测题。
+- `资料库P2-P3路线图.md` —— 当前基线与缺口、P2 待办与排期、P3 提案、里程碑验收。
 
-完整文档索引（含归档与维护约定）见 `docs/README.md`；历史文档在 `docs/archive/`。
+完整文档索引与维护约定见 `docs/README.md`。**不再新增阶段性文档**：结论并入上述 5 份后即删除，
+历史版本查 `git log -- docs/`。
