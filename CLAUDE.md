@@ -388,9 +388,20 @@ free-knowledge 用 `page/`、`embedding/`、`qdrant/`；free-page 用 `knowledge
   `documents/confluence/import|sync`。所有来源先经解析器 SPI（`com.free.knowledge.parser`）转为
   规范 Markdown，再统一走 `DocumentService.importMarkdown` 入库（切块 / hash / Mongo / 向量化链路不变）。
   已注册解析器：`markdown`（`md-v1` 直通）、`text`（`text-v1`）、`pdf`（`pdf-v1`，PDFBox 3）、
-  `docx`（`docx-v1`，仅 `.docx`，POI）、`confluence`（`confluence-v1`，Storage XHTML → Markdown）。
+  `docx`（`docx-v1`，仅 `.docx`，POI）、`confluence`（`confluence-v1`，Storage XHTML → Markdown）、
+  `pdf-ocr`（`ocr-v1-xxxxxxxx`，扫描件兜底）、`image-ocr`（图片，png/jpg/jpeg/bmp/tiff）。
   `parserVersion` 参与 `ContentHash`，解析规则变化必须 bump；`DocumentTypeDetector` 用扩展名 +
   magic bytes 判定，`.doc` 直接 1001 提示另存为 `.docx`。上传只保存转换后的 Markdown，不落原始文件。
+  **同一格式可以多个解析器**：注册表按 `order()` 依次尝试，只有 1200（格式合法但无正文）才回退；
+  1001 / 1203 / 1204 原样抛出。PDF 因此是「文本层（order 0）→ `pdf-ocr`（order 10）」。
+  ⚠️ OCR 识别在**独立 Python 服务 `free-ocr`**（`free-code-python` 仓的 `services/ocr`，端口 **8086**，
+  `docker compose --profile ocr` 启动；与 Java 服务一样只 expose）。Java 只做页图渲染与编排：
+  `knowledge.ocr.*`（`KNOWLEDGE_OCR_*`）默认 `enabled=false`，未启用时扫描件 / 图片返回 **1203**、
+  上游失败返回 **1204**、识别为空 1200、格式/页数/像素超限 1001。
+  compose 内 base-url 默认 `http://free-ocr:8086`；IDE 里跑 free-knowledge 用 `http://localhost:8086`
+  （`docker-compose.override.yml` 只把 8086 映射到 127.0.0.1）。可用性探测走
+  `GET /api/knowledge/documents/ocr/status`（30s 缓存，不触发识别）。
+  ⚠️ 本机 aliyun 镜像源对 `python:3.12-slim` 返回 403，`free-ocr` 镜像需换内网源或已有基础镜像。
   来源追踪写 `rq_document.source_ref/source_space/source_version`
   （upload=文件名 / sha256 前 16 位；confluence=pageId / spaceKey / 页面版本号）；
   相同内容重复导入返回 `unchanged=true` 且不建版本，`manual` 导入不覆盖 upload/confluence 来源。

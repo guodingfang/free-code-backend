@@ -6,7 +6,9 @@ import org.springframework.stereotype.Component;
 
 import java.time.Duration;
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 
 /**
  * free-knowledge 业务参数。
@@ -26,6 +28,8 @@ public class KnowledgeProperties {
     private Qdrant qdrant = new Qdrant();
     private Upload upload = new Upload();
     private Confluence confluence = new Confluence();
+    private Ocr ocr = new Ocr();
+    private Yuque yuque = new Yuque();
 
     @Data
     public static class Ingest {
@@ -67,7 +71,64 @@ public class KnowledgeProperties {
         private int maxPdfPages = 500;
         /** 允许上传的扩展名（小写，不含点） */
         private List<String> allowedExtensions = new ArrayList<>(
-                List.of("md", "markdown", "txt", "pdf", "docx"));
+                List.of("md", "markdown", "txt", "pdf", "docx",
+                        "png", "jpg", "jpeg", "bmp", "tiff", "tif"));
+    }
+
+    /**
+     * OCR（扫描件 / 图片）配置。
+     * <p>
+     * 识别在独立的 Python 服务 {@code free-ocr} 里完成；本服务只做页图渲染、调用与编排。
+     * 关闭或未配置 base-url 时，扫描件 / 图片直接返回 1203，其它格式行为不变。
+     * <p>
+     * 与 embedding 一样：base-url 只能来自环境或 Nacos，禁止从请求传入；
+     * 也不要复用 LLM / embedding 的凭据。
+     */
+    @Data
+    public static class Ocr {
+        private boolean enabled = false;
+        /** free-ocr 地址，例如 http://free-ocr:8086（生产）或 http://localhost:8086（IDE） */
+        private String baseUrl = "";
+        /** 识别接口相对路径 */
+        private String path = "/ocr";
+        /** 可选；非空时以 X-Internal-Token 发送，需与 free-ocr 的 FREE_OCR_INTERNAL_TOKEN 一致 */
+        private String apiKey = "";
+        /** 声明用哪个引擎；只用于展示与 parserVersion，实际以服务端为准 */
+        private String engine = "rapidocr";
+        private String lang = "ch";
+        private Duration connectTimeout = Duration.ofSeconds(2);
+        private Duration readTimeout = Duration.ofSeconds(60);
+        /** /health 探测超时；必须短，状态接口不能拖住前端 */
+        private Duration probeTimeout = Duration.ofSeconds(2);
+        /** 单文档 OCR 页数上限（PDF） */
+        private int maxPages = 50;
+        /**
+         * 同步返回的最大页数；超过时提示改用异步任务。
+         * <p>
+         * P2 接入 {@code rq_task(document_ocr)} 后才下调（计划 5）；
+         * 当前异步链路未上线，默认与 {@link #maxPages} 相同，避免扫描件被直接拒收。
+         */
+        private int maxSyncPages = 50;
+        /** PDF 渲染 DPI；200 足够 OCR，越高越慢越占内存 */
+        private int dpi = 200;
+        /** 单页渲染后的像素上限，防渲染 OOM */
+        private long maxPixelsPerPage = 40_000_000L;
+        /** 单张图片字节上限（独立的第二道校验，与上传总上限无关） */
+        private long maxImageBytes = 10L * 1024 * 1024;
+        /** 同时进行的 OCR 调用数上限；超出排队等待，等待超时返回 1204 */
+        private int maxConcurrency = 2;
+        /** 队列等待超时 */
+        private Duration acquireTimeout = Duration.ofSeconds(30);
+        /** 低于该平均置信度的页只记 warning，不阻断入库 */
+        private double minConfidence = 0.6;
+        /** 低于该字符数的页只记 warning */
+        private int minCharsPerPage = 20;
+        /** 是否把扫描件原文存 Mongo GridFS（异步重试 / 页码溯源用，P2 生效） */
+        private boolean storeOriginal = true;
+        /** /ocr/status 探测结果缓存秒数 */
+        private int statusCacheSeconds = 30;
+        /** 预留：Markdown 里插入 `<!-- page:N -->` 页标记（P2 与 chunk 页范围一起打开） */
+        private boolean pageMarkers = false;
     }
 
     /**
@@ -99,6 +160,67 @@ public class KnowledgeProperties {
         private boolean recordPageJobs = false;
         /** 空间同步租约 TTL：同一 spaceKey 同时只允许一轮同步 */
         private Duration syncLockTtl = Duration.ofMinutes(30);
+    }
+
+    /**
+     * 语雀知识库拉取。
+     * <p>
+     * base-url / cookie 只能来自环境或 Nacos，禁止从请求传入；
+     * enabled=true 时 host-allowlist 必须包含 base-url 的 host，防止 SSRF。
+     * <p>
+     * 语雀没有开放 OpenAPI 时可用的个人 Token（企业未付费会返回
+     * {@code Unpaid organization not allow to access open api}），因此这里只支持
+     * 浏览器 Cookie 方式：Cookie 相当于登录凭证，绝不写进仓库，也不出现在日志 / 响应里。
+     */
+    @Data
+    public static class Yuque {
+        private boolean enabled = false;
+        /** 如 https://fxcktc.yuque.com（企业私有域），不带尾部斜杠 */
+        private String baseUrl = "";
+        /** 完整 Cookie 串（_yuque_session + yuque_ctoken）；读文档缺 ctoken 也可能可用，写操作必须 */
+        private String cookie = "";
+        private List<String> hostAllowlist = new ArrayList<>();
+        /**
+         * 知识库 bookId。留空时按 namespace 自动解析：
+         * mine/user_books 扫描 → 书籍页 HTML 兜底。
+         */
+        private String bookId = "";
+        /** 知识库命名空间（group/bookSlug），用作 sourceSpace */
+        private String namespace = "";
+        /**
+         * 只同步该 TITLE 节点下的子树（catalog uuid）；为空表示整库。
+         * 例：新能源 = PadZwS2rag4GaVJw
+         */
+        private String tocRootUuid = "";
+        private Duration connectTimeout = Duration.ofSeconds(3);
+        private Duration readTimeout = Duration.ofSeconds(20);
+        /** 单次同步最多处理的文档数 */
+        private int maxDocsPerSync = 200;
+        /** 单篇 Markdown 字符上限，超出记跳过 */
+        private int maxDocChars = 5_000_000;
+        /** 相邻两次正文请求之间的间隔，避免触发语雀限流 */
+        private int requestIntervalMs = 200;
+        /** 单篇失败时是否中断整批 */
+        private boolean failFast = false;
+        /** 同一 namespace 同时只允许一轮同步 */
+        private Duration syncLockTtl = Duration.ofMinutes(30);
+        /** 导入文档的默认模块；为空表示不设置 */
+        private Long defaultModuleId;
+        /** 导入文档的密级：public / internal / confidential */
+        private String defaultSensitivity = "internal";
+        /** 省份分组标题 → moduleId，可选；未命中时用 defaultModuleId */
+        private Map<String, Long> moduleMap = new LinkedHashMap<>();
+        private AutoSync autoSync = new AutoSync();
+
+        /**
+         * 定时增量同步。默认关闭：先手动跑通、确认切块与检索质量，再开自动。
+         */
+        @Data
+        public static class AutoSync {
+            private boolean enabled = false;
+            private Duration interval = Duration.ofHours(6);
+            private Duration initialDelay = Duration.ofMinutes(1);
+        }
     }
 
     /**

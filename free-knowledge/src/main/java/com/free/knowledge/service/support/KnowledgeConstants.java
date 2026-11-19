@@ -23,8 +23,9 @@ public final class KnowledgeConstants {
     public static final String SOURCE_API = "api";
     public static final String SOURCE_UPLOAD = "upload";
     public static final String SOURCE_CONFLUENCE = "confluence";
+    public static final String SOURCE_YUQUE = "yuque";
     public static final Set<String> SOURCE_TYPES =
-            Set.of(SOURCE_MANUAL, SOURCE_API, SOURCE_UPLOAD, SOURCE_CONFLUENCE);
+            Set.of(SOURCE_MANUAL, SOURCE_API, SOURCE_UPLOAD, SOURCE_CONFLUENCE, SOURCE_YUQUE);
 
     public static final String INGEST_PENDING = "pending";
     public static final String INGEST_CHUNKED = "chunked";
@@ -55,6 +56,7 @@ public final class KnowledgeConstants {
     public static final String JOB_EMBED = "embed";
     public static final String JOB_PAGE_INDEX = "page_index";
     public static final String JOB_CONFLUENCE_SYNC = "confluence_sync";
+    public static final String JOB_YUQUE_SYNC = "yuque_sync";
     public static final String STAGE_INDEXED = "indexed";
     public static final String STAGE_EMBEDDED = "embedded";
     /** Confluence 空间同步部分成功（有单页失败） */

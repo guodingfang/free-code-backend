@@ -52,9 +52,12 @@ knowledge:
   task:
     worker-enabled: ${KNOWLEDGE_TASK_WORKER_ENABLED:true}
     worker-interval-ms: ${KNOWLEDGE_TASK_WORKER_INTERVAL_MS:5000}
+    max-per-round: ${KNOWLEDGE_TASK_MAX_PER_ROUND:4}
+    executor-threads: ${KNOWLEDGE_TASK_EXECUTOR_THREADS:2}
     lease-seconds: ${KNOWLEDGE_TASK_LEASE_SECONDS:300}
     cleanup-enabled: ${KNOWLEDGE_TASK_CLEANUP_ENABLED:true}
-    retention-days: ${KNOWLEDGE_TASK_RETENTION_DAYS:7}
+    retention-days: ${KNOWLEDGE_TASK_RETENTION_DAYS:30}
+    failed-retention-days: ${KNOWLEDGE_TASK_FAILED_RETENTION_DAYS:90}
     cleanup-cron: ${KNOWLEDGE_TASK_CLEANUP_CRON:0 0 3 * * ?}
     monitor-enabled: ${KNOWLEDGE_TASK_MONITOR_ENABLED:true}
     alert-interval-ms: ${KNOWLEDGE_TASK_ALERT_INTERVAL_MS:60000}
@@ -65,7 +68,7 @@ knowledge:
     # 文件上传：容器层 multipart 限制之外的业务兜底。
     max-file-bytes: ${KNOWLEDGE_UPLOAD_MAX_BYTES:52428800}
     max-pdf-pages: ${KNOWLEDGE_UPLOAD_MAX_PDF_PAGES:500}
-    allowed-extensions: md,markdown,txt,pdf,docx
+    allowed-extensions: md,markdown,txt,pdf,docx,png,jpg,jpeg,bmp,tiff,tif
   confluence:
     # Confluence 拉取：base-url / token 只能来自环境或 Nacos，禁止从请求传入。
     enabled: ${KNOWLEDGE_CONFLUENCE_ENABLED:false}
@@ -84,6 +87,71 @@ knowledge:
     record-page-jobs: ${KNOWLEDGE_CONFLUENCE_RECORD_PAGE_JOBS:false}
     # 同一 spaceKey 的同步租约 TTL；正常结束后会主动释放
     sync-lock-ttl: ${KNOWLEDGE_CONFLUENCE_SYNC_LOCK_TTL:30m}
+  yuque:
+    # 语雀拉取（Cookie 认证）：base-url / cookie 只能来自环境或 Nacos，禁止从请求传入。
+    # 企业语雀未开通开放平台时个人 Token 会返回 Unpaid organization，网页接口 + Cookie 是唯一路径。
+    # Cookie 等同登录凭证：不得写进仓库，也不要出现在日志 / 响应里。
+    enabled: ${KNOWLEDGE_YUQUE_ENABLED:false}
+    base-url: ${KNOWLEDGE_YUQUE_BASE_URL:}
+    cookie: ${KNOWLEDGE_YUQUE_COOKIE:}
+    # 逗号分隔；enabled=true 时必须包含 base-url 的 host，防止 SSRF
+    host-allowlist: ${KNOWLEDGE_YUQUE_HOST_ALLOWLIST:}
+    # 留空则按 namespace 自动解析：mine/user_books 扫描 → 书籍页 HTML 兜底
+    book-id: ${KNOWLEDGE_YUQUE_BOOK_ID:}
+    # 知识库命名空间（group/bookSlug），同时作为 sourceSpace
+    namespace: ${KNOWLEDGE_YUQUE_NAMESPACE:}
+    # 只同步该 TITLE 节点子树（catalog uuid）；为空表示整库
+    toc-root-uuid: ${KNOWLEDGE_YUQUE_TOC_ROOT_UUID:}
+    connect-timeout: ${KNOWLEDGE_YUQUE_CONNECT_TIMEOUT:3s}
+    # 单篇正文最长 5MB 量级，长需求文档（如山西 29 万字）也在此范围内
+    read-timeout: ${KNOWLEDGE_YUQUE_READ_TIMEOUT:20s}
+    max-docs-per-sync: ${KNOWLEDGE_YUQUE_MAX_DOCS:200}
+    max-doc-chars: ${KNOWLEDGE_YUQUE_MAX_DOC_CHARS:5000000}
+    # 相邻两次正文请求的间隔（毫秒），避免触发语雀限流
+    request-interval-ms: ${KNOWLEDGE_YUQUE_REQUEST_INTERVAL_MS:200}
+    fail-fast: ${KNOWLEDGE_YUQUE_FAIL_FAST:false}
+    # 同一 namespace 的同步租约 TTL；正常结束后会主动释放
+    sync-lock-ttl: ${KNOWLEDGE_YUQUE_SYNC_LOCK_TTL:30m}
+    default-module-id: ${KNOWLEDGE_YUQUE_DEFAULT_MODULE_ID:}
+    default-sensitivity: ${KNOWLEDGE_YUQUE_DEFAULT_SENSITIVITY:internal}
+    auto-sync:
+      # 默认关闭：先手动跑通并确认切块 / 检索质量，再开自动
+      enabled: ${KNOWLEDGE_YUQUE_AUTO_SYNC_ENABLED:false}
+      interval: ${KNOWLEDGE_YUQUE_AUTO_SYNC_INTERVAL:6h}
+      initial-delay: ${KNOWLEDGE_YUQUE_AUTO_SYNC_INITIAL_DELAY:1m}
+  ocr:
+    # 扫描件 / 图片识别：调用独立 Python 服务 free-ocr（compose 内 http://free-ocr:8086；
+    # IDE 本地跑 free-knowledge 时用 http://localhost:8086）。
+    # 关闭或未配置 base-url 时，扫描件与图片返回 1203，其它格式行为完全不变。
+    enabled: ${KNOWLEDGE_OCR_ENABLED:false}
+    base-url: ${KNOWLEDGE_OCR_BASE_URL:}
+    path: ${KNOWLEDGE_OCR_PATH:/ocr}
+    # 可选；非空时以 X-Internal-Token 发送，需与 free-ocr 的 FREE_OCR_INTERNAL_TOKEN 一致
+    api-key: ${KNOWLEDGE_OCR_API_KEY:}
+    # 只用于展示与 parserVersion，实际引擎以 free-ocr 为准
+    engine: ${KNOWLEDGE_OCR_ENGINE:rapidocr}
+    lang: ${KNOWLEDGE_OCR_LANG:ch}
+    connect-timeout: ${KNOWLEDGE_OCR_CONNECT_TIMEOUT:2s}
+    # CPU 推理单页可能几秒；read-timeout 是单页超时，不是整篇
+    read-timeout: ${KNOWLEDGE_OCR_READ_TIMEOUT:60s}
+    # /health 探测超时必须短，状态接口不能拖住前端
+    probe-timeout: ${KNOWLEDGE_OCR_PROBE_TIMEOUT:2s}
+    max-pages: ${KNOWLEDGE_OCR_MAX_PAGES:50}
+    # 同步上限；等 rq_task(document_ocr) 上线后再下调到 5
+    max-sync-pages: ${KNOWLEDGE_OCR_MAX_SYNC_PAGES:50}
+    dpi: ${KNOWLEDGE_OCR_DPI:200}
+    max-pixels-per-page: ${KNOWLEDGE_OCR_MAX_PIXELS:40000000}
+    max-image-bytes: ${KNOWLEDGE_OCR_MAX_IMAGE_BYTES:10485760}
+    max-concurrency: ${KNOWLEDGE_OCR_MAX_CONCURRENCY:2}
+    acquire-timeout: ${KNOWLEDGE_OCR_ACQUIRE_TIMEOUT:30s}
+    # 低于该置信度的页只记 warning（needsReview），不阻断入库
+    min-confidence: ${KNOWLEDGE_OCR_MIN_CONFIDENCE:0.6}
+    min-chars-per-page: ${KNOWLEDGE_OCR_MIN_CHARS_PER_PAGE:20}
+    # 是否保存扫描件原件（异步重试 / 页码溯源，P2 生效）
+    store-original: ${KNOWLEDGE_OCR_STORE_ORIGINAL:true}
+    status-cache-seconds: ${KNOWLEDGE_OCR_STATUS_CACHE_SECONDS:30}
+    # P2 与 chunk 页范围一起打开
+    page-markers: ${KNOWLEDGE_OCR_PAGE_MARKERS:false}
   embedding:
     # P1 向量化：关闭或未配置 base-url 时检索自动退回 keyword。
     # 使用独立密钥 KNOWLEDGE_EMBEDDING_API_KEY，禁止复用 LLM 的 AI_API_KEY。

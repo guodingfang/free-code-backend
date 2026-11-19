@@ -25,6 +25,14 @@ public enum ResultCode {
     CONFLUENCE_UNAVAILABLE(1201, "Confluence 不可用"),
     /** Confluence 上游请求失败（401/403/404、超时、页面无正文、响应解析失败）：可重试 */
     CONFLUENCE_UPSTREAM(1202, "Confluence 上游请求失败"),
+    /** OCR 未启用 / 未配置 base-url / 引擎未就绪：前端应禁用扫描件与图片入口，不要引导重试 */
+    OCR_UNAVAILABLE(1203, "OCR 不可用"),
+    /** OCR 上游请求失败（超时、5xx、限流、响应解析失败）：可重试 */
+    OCR_UPSTREAM(1204, "OCR 上游请求失败"),
+    /** 语雀未启用 / 未配置 base-url、cookie、host-allowlist：前端应禁用入口，不要引导重试 */
+    YUQUE_UNAVAILABLE(1205, "语雀不可用"),
+    /** 语雀上游请求失败（Cookie 过期、限流、超时、响应解析失败）：可重试 */
+    YUQUE_UPSTREAM(1206, "语雀上游请求失败"),
     SYSTEM_ERROR(5000, "服务端未知异常");
 
     private final int code;

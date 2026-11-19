@@ -77,7 +77,12 @@ class DocumentParserRegistryTest {
             }
         };
 
-        assertThatThrownBy(() -> registry(emptyParser).parse(
+        // 同一格式现在按 order() 依次尝试：TEXT 上的 PlainTextDocumentParser 会先成功，
+        // 所以这里只注册这个「输出空白」的解析器，专门验证空白输出必须报 1001
+        DocumentParserRegistry registry =
+                new DocumentParserRegistry(detector, List.of(emptyParser));
+
+        assertThatThrownBy(() -> registry.parse(
                 ParseInput.upload("正文".getBytes(StandardCharsets.UTF_8), "a.txt", "text/plain")))
                 .isInstanceOfSatisfying(DocumentParseException.class,
                         e -> assertThat(e.getCode()).isEqualTo(1001));

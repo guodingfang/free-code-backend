@@ -11,5 +11,7 @@ public enum DocumentFormat {
     TEXT,
     PDF,
     DOCX,
-    CONFLUENCE_STORAGE
+    CONFLUENCE_STORAGE,
+    /** 单张图片（png / jpeg / bmp / tiff），只能靠 OCR 提正文 */
+    IMAGE
 }

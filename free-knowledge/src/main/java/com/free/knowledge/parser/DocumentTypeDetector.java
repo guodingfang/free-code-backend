@@ -1,6 +1,7 @@
 package com.free.knowledge.parser;
 
 import com.free.knowledge.config.KnowledgeProperties;
+import com.free.knowledge.parser.support.ImageFormats;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Component;
 
@@ -94,6 +95,20 @@ public class DocumentTypeDetector {
                 requireText(content, extension);
                 yield DocumentFormat.TEXT;
             }
+            case "png", "jpg", "jpeg", "bmp", "tiff", "tif" -> {
+                String expected = ImageFormats.formatOfExtension(extension);
+                String actual = ImageFormats.detect(content);
+                if (actual == null) {
+                    throw DocumentParseException.invalid(
+                            "文件扩展名是 ." + extension + "，但内容不是有效的图片"
+                                    + "（请确认没有仅修改后缀）");
+                }
+                if (!actual.equals(expected)) {
+                    throw DocumentParseException.invalid(
+                            "文件扩展名与内容不一致：." + extension + " 实际是 " + actual);
+                }
+                yield DocumentFormat.IMAGE;
+            }
             default -> throw DocumentParseException.unsupported(
                     "不支持的文件类型 ." + extension + "，仅支持 " + allowedText);
         };
@@ -109,6 +124,10 @@ public class DocumentTypeDetector {
             case "text/plain" -> "txt";
             case "application/pdf" -> "pdf";
             case "application/vnd.openxmlformats-officedocument.wordprocessingml.document" -> "docx";
+            case "image/png" -> "png";
+            case "image/jpeg", "image/jpg" -> "jpg";
+            case "image/bmp", "image/x-ms-bmp" -> "bmp";
+            case "image/tiff" -> "tiff";
             default -> "";
         };
     }

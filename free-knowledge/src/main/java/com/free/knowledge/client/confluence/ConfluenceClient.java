@@ -53,8 +53,18 @@ public class ConfluenceClient {
     private static final Set<String> ALLOWED_SCHEMES = Set.of("http", "https");
     private static final String CONTENT_PATH = "/rest/api/content";
 
-    /** 常见「看起来像文档、但不是 Confluence」的平台，用于给出可执行的错误提示。 */
+    /** 已知的「非 Confluence」文档平台：给出明确原因和替代方案，而不是笼统的白名单/解析失败。 */
     private static final Map<String, String> UNSUPPORTED_DOC_PLATFORMS = unsupportedPlatforms();
+
+    /** 已有原生数据源接入的平台：提示改用对应接口，而不是让用户导出再上传 */
+    private static final Map<String, String> NATIVE_SOURCE_HINTS = nativeSourceHints();
+
+    private static Map<String, String> nativeSourceHints() {
+        Map<String, String> hints = new LinkedHashMap<>();
+        hints.put("yuque.com", "/api/knowledge/documents/yuque/import（单篇）"
+                + " 或 /api/knowledge/documents/yuque/sync（子树同步）");
+        return Map.copyOf(hints);
+    }
 
     private static Map<String, String> unsupportedPlatforms() {
         Map<String, String> platforms = new LinkedHashMap<>();
@@ -158,6 +168,13 @@ public class ConfluenceClient {
         for (Map.Entry<String, String> entry : UNSUPPORTED_DOC_PLATFORMS.entrySet()) {
             String domain = entry.getKey();
             if (normalized.equals(domain) || normalized.endsWith("." + domain)) {
+                String nativeHint = NATIVE_SOURCE_HINTS.get(domain);
+                if (nativeHint != null) {
+                    throw new BusinessException(ResultCode.PARAM_ERROR,
+                            "该链接是" + entry.getValue() + "文档（" + normalized
+                                    + "），当前接口仅支持 Confluence 页面。"
+                                    + "请改用 " + nativeHint + "。");
+                }
                 throw new BusinessException(ResultCode.PARAM_ERROR,
                         "该链接是" + entry.getValue() + "文档（" + normalized
                                 + "），当前接口仅支持 Confluence 页面。"

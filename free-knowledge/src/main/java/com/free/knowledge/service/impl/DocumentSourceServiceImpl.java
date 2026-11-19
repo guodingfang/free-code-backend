@@ -3,6 +3,8 @@ package com.free.knowledge.service.impl;
 import com.free.common.constant.ResultCode;
 import com.free.common.exception.BusinessException;
 import com.free.knowledge.client.confluence.ConfluenceClient;
+import com.free.knowledge.client.yuque.YuqueClient;
+import com.free.knowledge.client.yuque.YuqueMarkdownNormalizer;
 import com.free.knowledge.config.KnowledgeProperties;
 import com.free.knowledge.model.command.DocumentImportCommand;
 import com.free.knowledge.model.dto.ConfluenceImportDTO;
@@ -40,6 +42,7 @@ public class DocumentSourceServiceImpl implements DocumentSourceService {
     private final DocumentParserRegistry parserRegistry;
     private final DocumentService documentService;
     private final ConfluenceClient confluenceClient;
+    private final YuqueMarkdownNormalizer yuqueNormalizer;
     private final KnowledgeProperties properties;
 
     @Override
@@ -139,6 +142,52 @@ public class DocumentSourceServiceImpl implements DocumentSourceService {
                 page.pageId(),
                 page.spaceKey(),
                 page.version() > 0 ? String.valueOf(page.version()) : null,
+                recordJob);
+        return documentService.importMarkdown(command, userId, username);
+    }
+
+    @Override
+    public ImportResultVO importYuqueDoc(YuqueClient.DocSummary doc, String namespace,
+                                         String markdown, Long moduleId, String docType,
+                                         List<String> tags, String sensitivity, boolean recordJob,
+                                         Long userId, String username) {
+        if (doc == null || !StringUtils.hasText(doc.docId())) {
+            throw new BusinessException(ResultCode.PARAM_ERROR, "语雀文档缺少 docId");
+        }
+        if (!StringUtils.hasText(namespace)) {
+            throw new BusinessException(ResultCode.PARAM_ERROR, "语雀 namespace 不能为空");
+        }
+        // 语雀正文里带 <font>/<br/>/:::info，必须先清洗再入库：
+        // 否则标签会进入标题大纲与 chunk 路径，<br/> 还会拆散 Markdown 表格行。
+        String normalized = yuqueNormalizer.normalize(markdown);
+        String title = doc.title() == null || doc.title().isBlank()
+                ? "语雀 " + doc.docId()
+                : doc.title().trim();
+        // 标题本身也可能带内联标签，单独清洗一次
+        title = yuqueNormalizer.normalize(title).replaceAll("\\s+", " ").trim();
+        if (title.isBlank()) {
+            title = "语雀 " + doc.docId();
+        }
+        if (title.length() > MAX_SOURCE_REF) {
+            title = title.substring(0, MAX_SOURCE_REF);
+        }
+
+        SourceDocumentRef existing = documentService.findSource(
+                KnowledgeConstants.SOURCE_YUQUE, doc.docId());
+        DocumentImportCommand command = new DocumentImportCommand(
+                existing == null ? null : existing.documentId(),
+                title,
+                moduleId,
+                docType,
+                splitTags(tags),
+                sensitivity,
+                normalized,
+                YuqueMarkdownNormalizer.PARSER_ID,
+                YuqueMarkdownNormalizer.PARSER_VERSION,
+                KnowledgeConstants.SOURCE_YUQUE,
+                doc.docId(),
+                namespace.trim(),
+                StringUtils.hasText(doc.contentUpdatedAt()) ? doc.contentUpdatedAt().trim() : null,
                 recordJob);
         return documentService.importMarkdown(command, userId, username);
     }

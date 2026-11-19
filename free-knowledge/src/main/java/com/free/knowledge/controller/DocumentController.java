@@ -14,6 +14,8 @@ import com.free.knowledge.model.dto.DocumentReindexDTO;
 import com.free.knowledge.model.dto.DocumentUpdateDTO;
 import com.free.knowledge.model.dto.DocumentUploadDTO;
 import com.free.knowledge.model.dto.DocumentVersionListDTO;
+import com.free.knowledge.model.dto.YuqueImportDTO;
+import com.free.knowledge.model.dto.YuqueSyncDTO;
 import com.free.knowledge.model.vo.ChunkVO;
 import com.free.knowledge.model.vo.ConfluenceStatusVO;
 import com.free.knowledge.model.vo.ConfluenceSyncResultVO;
@@ -22,10 +24,15 @@ import com.free.knowledge.model.vo.DocumentDetailVO;
 import com.free.knowledge.model.vo.DocumentVO;
 import com.free.knowledge.model.vo.DocumentVersionVO;
 import com.free.knowledge.model.vo.ImportResultVO;
+import com.free.knowledge.model.vo.OcrStatusVO;
 import com.free.knowledge.model.vo.ReindexResultVO;
+import com.free.knowledge.model.vo.YuqueStatusVO;
+import com.free.knowledge.model.vo.YuqueSyncResultVO;
 import com.free.knowledge.service.ConfluenceSyncService;
 import com.free.knowledge.service.DocumentService;
 import com.free.knowledge.service.DocumentSourceService;
+import com.free.knowledge.service.OcrService;
+import com.free.knowledge.service.YuqueSyncService;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.Valid;
@@ -49,6 +56,8 @@ public class DocumentController {
     private final DocumentService documentService;
     private final DocumentSourceService documentSourceService;
     private final ConfluenceSyncService confluenceSyncService;
+    private final OcrService ocrService;
+    private final YuqueSyncService yuqueSyncService;
 
     @Operation(summary = "文档列表",
             description = "分页查询文档。keyword 匹配标题；docType / moduleId / status / sensitivity 精确筛选")
@@ -98,6 +107,41 @@ public class DocumentController {
     @GetMapping("/confluence/status")
     public R<ConfluenceStatusVO> confluenceStatus() {
         return R.ok(documentSourceService.confluenceStatus());
+    }
+
+    @Operation(summary = "OCR 可用性",
+            description = "只读探测：是否启用、base-url 是否配置、free-ocr 是否就绪、页数与像素上限；"
+                    + "不发起识别，不返回任何凭据。前端据此决定是否放开图片 / 扫描件入口")
+    @GetMapping("/ocr/status")
+    public R<OcrStatusVO> ocrStatus() {
+        return R.ok(ocrService.status());
+    }
+
+    @Operation(summary = "语雀单篇导入",
+            description = "slug 或 docId 二选一；按 source_ref=docId 更新已有文档；"
+                    + "正文会先剥离语雀内联 HTML 再入库")
+    @RequirePerm("knowledge:doc:upload")
+    @PostMapping("/yuque/import")
+    public R<ImportResultVO> importYuqueDoc(@RequestBody YuqueImportDTO dto) {
+        return R.ok(yuqueSyncService.importOne(dto, UserContext.getUserId(),
+                UserContext.getUsername()));
+    }
+
+    @Operation(summary = "语雀子树同步",
+            description = "按 tocRootUuid 限定目录子树分页拉取文档；limit 默认 50，"
+                    + "上限由 knowledge.yuque.max-docs-per-sync 控制")
+    @RequirePerm("knowledge:doc:upload")
+    @PostMapping("/yuque/sync")
+    public R<YuqueSyncResultVO> syncYuque(@RequestBody YuqueSyncDTO dto) {
+        return R.ok(yuqueSyncService.sync(dto, UserContext.getUserId(),
+                UserContext.getUsername()));
+    }
+
+    @Operation(summary = "语雀可用性",
+            description = "只读探测：是否启用、配置是否齐备、允许的 host；不发起上游请求，不返回 Cookie")
+    @GetMapping("/yuque/status")
+    public R<YuqueStatusVO> yuqueStatus() {
+        return R.ok(yuqueSyncService.status());
     }
 
     @Operation(summary = "文档详情",

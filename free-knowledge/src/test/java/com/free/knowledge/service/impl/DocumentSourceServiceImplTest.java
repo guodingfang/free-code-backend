@@ -5,11 +5,14 @@ import com.free.common.exception.BusinessException;
 import com.free.knowledge.client.confluence.ConfluenceClient;
 import com.free.knowledge.client.confluence.ConfluenceClient.ConfluencePage;
 import com.free.knowledge.client.confluence.ConfluenceClient.PageFetchResult;
+import com.free.knowledge.client.yuque.YuqueClient;
+import com.free.knowledge.client.yuque.YuqueMarkdownNormalizer;
 import com.free.knowledge.config.KnowledgeProperties;
 import com.free.knowledge.model.command.DocumentImportCommand;
 import com.free.knowledge.model.dto.ConfluenceImportDTO;
 import com.free.knowledge.model.dto.DocumentUploadDTO;
 import com.free.knowledge.model.vo.ImportResultVO;
+import com.free.knowledge.model.vo.SourceDocumentRef;
 import com.free.knowledge.parser.DocumentFormat;
 import com.free.knowledge.parser.DocumentParseResult;
 import com.free.knowledge.parser.DocumentParserRegistry;
@@ -37,9 +40,10 @@ class DocumentSourceServiceImplTest {
     private final DocumentParserRegistry registry = mock(DocumentParserRegistry.class);
     private final DocumentService documentService = mock(DocumentService.class);
     private final ConfluenceClient confluenceClient = mock(ConfluenceClient.class);
+    private final YuqueMarkdownNormalizer yuqueNormalizer = new YuqueMarkdownNormalizer();
     private final KnowledgeProperties properties = new KnowledgeProperties();
     private final DocumentSourceServiceImpl service = new DocumentSourceServiceImpl(
-            registry, documentService, confluenceClient, properties);
+            registry, documentService, confluenceClient, yuqueNormalizer, properties);
 
     @Test
     void uploadBuildsCommandWithFileNameAndShaVersion() {
@@ -177,5 +181,69 @@ class DocumentSourceServiceImplTest {
                     assertThat(e.getCode()).isEqualTo(ResultCode.CONFLUENCE_UPSTREAM.getCode());
                     assertThat(e.getMessage()).isEqualTo("Confluence 返回 404");
                 });
+    }
+
+    @Test
+    void yuqueImportStripsInlineHtmlBeforeImport() {
+        when(documentService.findSource(KnowledgeConstants.SOURCE_YUQUE, "290819782")).thenReturn(null);
+        when(documentService.importMarkdown(any(), eq(7L), eq("tester")))
+                .thenReturn(new ImportResultVO());
+
+        YuqueClient.DocSummary doc = new YuqueClient.DocSummary("290819782", "sww3nv57yy6c9fdx",
+                "261105风陵渡需求", "lake", 2831, "2026-11-18T03:54:24.000Z");
+        String raw = "# 1 <font style=\"color:#000000;\">概述</font>\n\n"
+                + "<font style=\"color:rgb(0,0,0);\">正文<br/>第二行</font>";
+
+        service.importYuqueDoc(doc, "odbrqo/iy538z", raw, 100L, "requirement",
+                List.of("新能源,山西"), "internal", false, 7L, "tester");
+
+        ArgumentCaptor<DocumentImportCommand> captor = ArgumentCaptor.forClass(DocumentImportCommand.class);
+        verify(documentService).importMarkdown(captor.capture(), eq(7L), eq("tester"));
+        DocumentImportCommand command = captor.getValue();
+        assertThat(command.title()).isEqualTo("261105风陵渡需求");
+        assertThat(command.markdown()).doesNotContain("<font").doesNotContain("</font>");
+        assertThat(command.markdown()).contains("# 1 概述");
+        assertThat(command.markdown()).contains("正文\n第二行");
+        assertThat(command.sourceType()).isEqualTo(KnowledgeConstants.SOURCE_YUQUE);
+        assertThat(command.sourceRef()).isEqualTo("290819782");
+        assertThat(command.sourceSpace()).isEqualTo("odbrqo/iy538z");
+        assertThat(command.sourceVersion()).isEqualTo("2026-11-18T03:54:24.000Z");
+        assertThat(command.parserId()).isEqualTo(YuqueMarkdownNormalizer.PARSER_ID);
+        assertThat(command.parserVersion()).isEqualTo(YuqueMarkdownNormalizer.PARSER_VERSION);
+        assertThat(command.tags()).containsExactly("新能源", "山西");
+        assertThat(command.documentId()).isNull();
+        assertThat(command.recordJob()).isFalse();
+    }
+
+    @Test
+    void yuqueImportReusesExistingDocumentId() {
+        when(documentService.findSource(KnowledgeConstants.SOURCE_YUQUE, "1"))
+                .thenReturn(new SourceDocumentRef(555L, "DOC-555", "旧标题", "yuque",
+                        "1", "odbrqo/iy538z", "v1", 3, "active"));
+        when(documentService.importMarkdown(any(), any(), any())).thenReturn(new ImportResultVO());
+
+        YuqueClient.DocSummary doc = new YuqueClient.DocSummary(
+                "1", "abc", "新标题", "lake", 10, "v2");
+        service.importYuqueDoc(doc, "odbrqo/iy538z", "# 正文", null, null,
+                null, null, true, 7L, "tester");
+
+        ArgumentCaptor<DocumentImportCommand> captor = ArgumentCaptor.forClass(DocumentImportCommand.class);
+        verify(documentService).importMarkdown(captor.capture(), eq(7L), eq("tester"));
+        assertThat(captor.getValue().documentId()).isEqualTo(555L);
+        assertThat(captor.getValue().recordJob()).isTrue();
+        // 命中已有文档时以 title 为准更新，documentId 走更新分支而不是新建
+        assertThat(captor.getValue().title()).isEqualTo("新标题");
+    }
+
+    @Test
+    void yuqueImportRejectsMissingDocId() {
+        YuqueClient.DocSummary doc = new YuqueClient.DocSummary(
+                "", "abc", "标题", "lake", 10, "v1");
+
+        assertThatThrownBy(() -> service.importYuqueDoc(doc, "odbrqo/iy538z", "# 正文",
+                null, null, null, null, true, 7L, "tester"))
+                .isInstanceOfSatisfying(BusinessException.class,
+                        e -> assertThat(e.getCode()).isEqualTo(ResultCode.PARAM_ERROR.getCode()));
+        verify(documentService, never()).importMarkdown(any(), any(), any());
     }
 }
