@@ -38,6 +38,11 @@ public class PagePlanDTO {
     @Schema(description = "可选会话 ID；只用于取历史，不新建会话")
     private String conversationId;
 
+    @Size(max = 4, message = "最多 4 张参考图")
+    @Schema(description = "参考图 id 列表：先调 /api/ai/images/upload 获取。"
+            + "图片只用于理解需求，不会写进生成的 PageSchema")
+    private List<String> imageIds;
+
     @Valid
     @Schema(description = "规划上下文")
     private PagePlanContextDTO context = new PagePlanContextDTO();

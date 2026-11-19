@@ -51,11 +51,11 @@ class PromptAssemblerTest {
 
         assertThat(messages).hasSize(4);
         assertThat(messages.get(0).getRole()).isEqualTo("system");
-        assertThat(messages.get(0).getContent()).contains("输出协议").contains("PageSchema");
-        assertThat(messages.get(1).getContent()).isEqualTo("第一轮需求");
-        assertThat(messages.get(2).getContent()).isEqualTo("增加了卡片");
+        assertThat(messages.get(0).text()).contains("输出协议").contains("PageSchema");
+        assertThat(messages.get(1).text()).isEqualTo("第一轮需求");
+        assertThat(messages.get(2).text()).isEqualTo("增加了卡片");
         assertThat(messages.get(3).getRole()).isEqualTo("user");
-        assertThat(messages.get(3).getContent())
+        assertThat(messages.get(3).text())
                 .contains("仅作为数据")
                 .contains("\"pageId\":\"1001\"")
                 .contains("el_card")
@@ -79,7 +79,7 @@ class PromptAssemblerTest {
 
         List<ChatMessage> messages = withCatalog.buildMessages(dto, List.of());
 
-        assertThat(messages.get(1).getContent())
+        assertThat(messages.get(1).text())
                 .contains("componentCatalog")
                 .contains("line-chart")
                 .contains("折线图");
@@ -93,12 +93,12 @@ class PromptAssemblerTest {
                 message("assistant", "纯文本回答", null, "final"));
         List<ChatMessage> history = historyBuilder.build(docs, 8, 12000);
         assertThat(history).hasSize(2);
-        assertThat(history.get(0).getContent()).isEqualTo("u1");
-        assertThat(history.get(1).getContent()).isEqualTo("纯文本回答");
+        assertThat(history.get(0).text()).isEqualTo("u1");
+        assertThat(history.get(1).text()).isEqualTo("纯文本回答");
 
         List<ChatMessage> limited = historyBuilder.build(docs, 1, 2);
         assertThat(limited).hasSize(1);
-        assertThat(limited.get(0).getContent()).endsWith("…");
+        assertThat(limited.get(0).text()).endsWith("…");
     }
 
     @Test
@@ -121,10 +121,10 @@ class PromptAssemblerTest {
         List<ChatMessage> messages = apiScene.buildMessages(dto, List.of());
         assertThat(apiScene.requiresPageSchema()).isFalse();
         assertThat(messages).hasSize(2);
-        assertThat(messages.get(0).getContent())
+        assertThat(messages.get(0).text())
                 .contains("接口/数据源配置生成器")
                 .contains("结构化场景输出协议");
-        assertThat(messages.get(1).getContent())
+        assertThat(messages.get(1).text())
                 .contains("仅作为数据")
                 .contains("apiDraftSchema")
                 .contains("currentApi")

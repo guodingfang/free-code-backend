@@ -5,6 +5,7 @@ import org.springframework.data.annotation.Id;
 import org.springframework.data.mongodb.core.mapping.Document;
 
 import java.time.LocalDateTime;
+import java.util.List;
 
 @Data
 @Document(collection = "ai_messages")
@@ -23,6 +24,14 @@ public class AiMessageDoc {
     private String content;
     /** assistant 对本次修改的自然语言说明 */
     private String explanation;
+
+    /**
+     * 本轮 user 消息引用的参考图 id（只存 id，不存 base64）。
+     * <p>
+     * 用途仅限前端展示「这轮用过哪张图」；历史回放**不带**图 ——
+     * 一轮 4 张图约 2k prompt tokens，历史窗口全回放会让请求膨胀十几倍，而首轮已经看过图。
+     */
+    private List<String> imageIds;
 
     /** streaming / final / failed / cancelled */
     private String status;

@@ -100,6 +100,8 @@ public class AiPageController {
         stream.setPageId(pageId);
         stream.setMessage(dto.getMessage() != null && !dto.getMessage().isBlank()
                 ? dto.getMessage() : "请按已确认的规划生成完整 PageSchema");
+        // 参考图透传：真正取图与拼接发生在 buildMessages 之后（见 AiImageService.decorate）
+        stream.setImageIds(dto.getImageIds());
 
         com.free.ai.model.dto.ChatContextDTO context = new com.free.ai.model.dto.ChatContextDTO();
         context.setPageSchema(dto.getPageSchema() != null && dto.getPageSchema().isObject()

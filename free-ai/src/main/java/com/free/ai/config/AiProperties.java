@@ -29,6 +29,7 @@ public class AiProperties {
     private Stream stream = new Stream();
     private Limits limits = new Limits();
     private Mongo mongo = new Mongo();
+    private Images images = new Images();
     private Knowledge knowledge = new Knowledge();
     private Validation validation = new Validation();
     private Semantics semantics = new Semantics();
@@ -125,9 +126,15 @@ public class AiProperties {
         private int dailyRequests = 200;
         private long dailyTokens = 2_000_000L;
         /**
+         * 单个用户同时在跑的生成流上限。每个流在 Redis ZSET 里占一个 member，
+         * 超限的请求直接返回 1200，不排队。Agent 编排一次 run 只占一个流，
+         * 因此该值同时决定「一个用户能同时跑几个 Agent 任务」。
+         */
+        private int maxStreamsPerUser = 3;
+        /**
          * 流锁 TTL。心跳（heartbeat-seconds，默认 15s）会周期性续期，
          * 因此这里只需覆盖「两次心跳之间」：进程崩溃 / 线程卡死后锁会自动过期，
-         * 不会让同一用户在整段 TTL 内都被「上一条请求仍在生成」挡住。
+         * 不会让同一用户在整段 TTL 内都被「并发已满」挡住。
          */
         private Duration streamLockTtl = Duration.ofSeconds(120);
         private int maxConcurrentStreams = 50;
@@ -138,6 +145,34 @@ public class AiProperties {
     @Data
     public static class Mongo {
         private boolean ensureIndexes = true;
+    }
+
+    /**
+     * AI 参考图（给模型看的图片输入）。
+     * <p>
+     * ⚠️ 与未来的物料系统是两件事：物料永久、进 PageSchema、按 code 引用；
+     * 参考图临时（TTL）、只在请求参数里出现、绝不进 PageSchema。
+     * 因此这里用独立的 {@code ai_images} 集合与 bucket，不要混用。
+     * <p>
+     * 关闭后：上传返回 1200；请求里的 imageIds 被忽略并记 warning，生成退化为纯文本。
+     */
+    @Data
+    public static class Images {
+        private boolean enabled = true;
+        /** 单张图片字节上限 */
+        private long maxBytes = 4L * 1024 * 1024;
+        /** 单次生成请求最多带几张 */
+        private int maxCount = 4;
+        /** 保留时长；过期由 Mongo TTL 索引清理 */
+        private Duration ttl = Duration.ofDays(7);
+        /** GridFS bucket 名 */
+        private String bucket = "ai_images";
+        /** 允许的 MIME；实际以魔数为准，Content-Type 只作参考。
+         *  只收 png / jpeg：这两种 ImageIO 能直接读宽高，webp 需要额外解码库，暂不支持。 */
+        private List<String> allowedTypes = new ArrayList<>(
+                List.of("image/png", "image/jpeg"));
+        /** 单图像素上限，防解压炸弹 */
+        private long maxPixels = 40_000_000L;
     }
 
     /**

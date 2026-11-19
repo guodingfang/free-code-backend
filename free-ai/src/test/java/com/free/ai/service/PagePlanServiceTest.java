@@ -1,4 +1,5 @@
 package com.free.ai.service;
+import com.free.ai.service.AiImageService;
 import com.free.ai.service.support.ParsedResult;
 import com.free.ai.service.impl.PagePlanServiceImpl;
 import com.free.ai.service.support.PagePlanResourceBuilder;
@@ -51,6 +52,7 @@ class PagePlanServiceTest {
     private final AiJson aiJson = new AiJson();
     private final PagePlanScene planScene = mock(PagePlanScene.class);
     private final ChatProvider chatProvider = mock(ChatProvider.class);
+    private final AiImageService aiImageService = mock(AiImageService.class);
     private final ConversationService conversationService = mock(ConversationService.class);
     private final KnowledgeClient knowledgeClient = mock(KnowledgeClient.class);
     private final ComponentCatalogProvider catalogProvider = mock(ComponentCatalogProvider.class);
@@ -72,7 +74,8 @@ class PagePlanServiceTest {
                 new HistoryBuilder(), knowledgeClient, catalogProvider,
                 referencePageClient, draftRepository, aiJson,
                 new UpstreamErrorMapper(),
-                new PagePlanResourceBuilder(aiJson, properties, metricsClient, resourceClient));
+                new PagePlanResourceBuilder(aiJson, properties, metricsClient, resourceClient),
+                aiImageService);
 
         when(catalogProvider.fetchCatalog()).thenReturn(aiJson.read("[{\"type\":\"line-chart\"}]"));
         when(resourceClient.snapshot()).thenReturn(new PageResourceClient.ResourceSnapshot(

@@ -5,6 +5,8 @@ import io.swagger.v3.oas.annotations.media.Schema;
 import jakarta.validation.constraints.Size;
 import lombok.Data;
 
+import java.util.List;
+
 /**
  * 按 Plan 生成页面（SSE）。
  * <p>
@@ -35,4 +37,9 @@ public class PageGenerateDTO {
     private String message;
 
     private String locale;
+
+    @Schema(description = "参考图 id 列表：先调 /api/ai/images/upload 获取。"
+            + "图片只用于理解需求，不会写进生成的 PageSchema")
+    @Size(max = 4, message = "最多 4 张参考图")
+    private List<String> imageIds;
 }

@@ -77,6 +77,7 @@ public class AiChatServiceImpl implements AiChatService {
     private final AiProperties properties;
     private final SceneRegistry sceneRegistry;
     private final HistoryBuilder historyBuilder;
+    private final com.free.ai.service.AiImageService aiImageService;
     private final ChatProvider chatProvider;
     private final ConversationService conversationService;
     private final QuotaService quotaService;
@@ -221,6 +222,8 @@ public class AiChatServiceImpl implements AiChatService {
             }
 
             messages = scene.buildMessages(dto, history);
+            // 参考图：把最后一条 user 消息换成多模态（imageIds 为空时原样返回）
+            messages = aiImageService.decorate(messages, dto.getImageIds(), userId);
 
             userMessage = buildUserMessage(conversationRef, dto, scene, userId, requestedModel, promptVersion);
             conversationService.saveMessage(userMessage);
@@ -720,6 +723,8 @@ public class AiChatServiceImpl implements AiChatService {
         message.setRole("user");
         message.setScene(scene.code());
         message.setContent(dto.getMessage());
+        // 只存 id 不存 base64：历史回放不带图（见 HistoryBuilder 注释），这里仅供前端展示「本轮用过哪张图」
+        message.setImageIds(dto.getImageIds());
         message.setStatus("final");
         message.setModel(requestedModel);
         message.setPromptVersion(promptVersion);

@@ -368,6 +368,24 @@ free-knowledge 用 `page/`、`embedding/`、`qdrant/`；free-page 用 `knowledge
 - ⚠️ `ai.*` 配置在 `free-ai/src/main/resources/application.yml` 与 `docs/nacos/free-ai.yml`
   各有一份，Nacos 会覆盖本地，**两处都要改**。新增场景后必须把 `docs/nacos/free-ai.yml`
   导入 Nacos，否则 `SceneRegistry` 启动校验失败。
+- **图片输入（AI 参考图）**：`POST /api/ai/images/upload`（multipart）拿 `imageId`，
+  再在 `chat/stream` / `page/generate` / `page/plan` 的 `imageIds` 里引用（最多 4 张）。
+  ⚠️ 这是**给模型看的临时输入**，不是物料库：存 Mongo `ai_images` 集合 + GridFS bucket
+  `ai_images`，7 天 TTL，仅本人可见，**绝不进 PageSchema**（imageId 是内部 id，
+  写进页面会变成失效引用；prompt 里已显式禁止，端到端测试另有检查）。
+  - 实现要点：`ChatMessage.content` 是 `Object`（纯文本 String / 多模态 List），
+    `HttpChatProvider` 直接序列化，所以**不需要改 Provider**；
+    `BasePageScene` / `PagePlanScene` 的 `buildMessages` 签名没有 userId（图片必须按 userId 校验归属），
+    因此在 `AiChatServiceImpl` / `PagePlanServiceImpl` 里调 `AiImageService.decorate(...)`
+    替换最后一条 user 消息 —— 比给 `AiSceneHandler` 接口和 4 个实现都加参数改动面小。
+  - `imageIds` 为空时**零行为变化**；free-agent 侧同理：`_image_kwargs()` 只在有图时才传这个 kwarg，
+    否则所有测试替身的签名都要跟着改。
+  - 历史消息（`AiMessageDoc.imageIds`）只存 id 不存 base64，`HistoryBuilder` **不回放图片**：
+    一轮 4 张图约 2k prompt tokens，历史 8 条全回放会让请求膨胀十几倍，而首轮已经看过。
+  - 上游 `deepseek-flash` 原生支持视觉（实测能读中文截图、多图可区分、能产出合法 PageSchema）；
+    但会**下采样**图片，小字号截图可能读不准 —— 前端提示用户放大截图。
+    关闭开关：`ai.images.enabled=false`，此时上传返回 1200、带 imageIds 的请求降级为纯文本并记 warning。
+  - 只收 png / jpeg：ImageIO 能直接读宽高；webp 需要额外解码库，未引入。
 
 ### 知识（free-knowledge）要点
 

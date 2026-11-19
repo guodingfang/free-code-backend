@@ -80,6 +80,7 @@ public class PagePlanServiceImpl implements PagePlanService {
     private final AiJson aiJson;
     private final UpstreamErrorMapper errorMapper;
     private final PagePlanResourceBuilder resourceBuilder;
+    private final com.free.ai.service.AiImageService aiImageService;
 
     public PagePlanVO plan(PagePlanDTO dto, Long userId) {
         ensureConfigured();
@@ -168,6 +169,8 @@ public class PagePlanServiceImpl implements PagePlanService {
                 : new ReplanContext(parent.getId(), round, previousPlan, answers, feedback);
         List<ChatMessage> messages = planScene.buildMessages(dto, history, knowledgePayload,
                 catalog, resources, referencePages, replan);
+        // 参考图：把最后一条 user 消息换成多模态（imageIds 为空时原样返回）
+        messages = aiImageService.decorate(messages, dto.getImageIds(), userId);
         AiProperties.SceneOptions options = sceneOptions();
         ChatRequest request = ChatRequest.builder()
                 .model(modelOf(options))
