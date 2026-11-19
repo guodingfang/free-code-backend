@@ -4,7 +4,6 @@ import com.free.knowledge.config.KnowledgeProperties;
 import com.free.knowledge.service.OriginalFileStore;
 import com.free.knowledge.util.HashUtils;
 import com.mongodb.client.gridfs.model.GridFSFile;
-import com.mongodb.client.gridfs.model.GridFSUploadOptions;
 import lombok.extern.slf4j.Slf4j;
 import org.bson.Document;
 import org.bson.types.ObjectId;
@@ -51,9 +50,11 @@ public class GridFsOriginalFileStore implements OriginalFileStore {
                 .append(META_VERSION, version)
                 .append("sha256", sha256)
                 .append("source", "ocr");
-        GridFSUploadOptions options = new GridFSUploadOptions().metadata(meta);
+        // 注意：第 4 个参数要传 metadata（Document）本身。
+        // 传 GridFSUploadOptions 会被整体序列化进 metadata，导致 metadata.documentId
+        // 被包一层 —— 之后 deleteByDocument 的查询就永远命中不到（踩过）。
         ObjectId id = gridFsTemplate.store(new ByteArrayInputStream(content),
-                safeFileName(fileName), contentType, options);
+                safeFileName(fileName), contentType, meta);
         return new StoredOriginal(id.toHexString(), content.length, sha256);
     }
 
