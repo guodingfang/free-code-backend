@@ -26,4 +26,11 @@ public class DocumentUploadDTO {
     private List<String> tags;
 
     private String sensitivity;
+
+    @Schema(description = "OCR 模式：auto（默认，文本层为空才 OCR）/ force（跳过文本层强制 OCR）/ off")
+    private String ocr;
+
+    @Schema(description = "true 时强制走异步 OCR 任务（返回 taskId，正文稍后补齐）；"
+            + "缺省按页数阈值自动判断")
+    private Boolean async;
 }

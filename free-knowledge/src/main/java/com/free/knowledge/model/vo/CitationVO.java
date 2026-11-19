@@ -17,6 +17,9 @@ public class CitationVO {
 
     private String headingPath;
 
+    /** 起始页（1 起）；非 OCR 文档为 null。前端据此跳转原页 */
+    private Integer pageNo;
+
     /** 纯文本摘要（≤300 字，超长以 … 结尾），与检索命中项一致 */
     private String snippet;
 

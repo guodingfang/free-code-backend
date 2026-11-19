@@ -1,5 +1,6 @@
 package com.free.knowledge.service.impl;
 
+import com.fasterxml.jackson.databind.ObjectMapper;
 import com.free.common.constant.ResultCode;
 import com.free.common.exception.BusinessException;
 import com.free.knowledge.client.confluence.ConfluenceClient;
@@ -17,7 +18,11 @@ import com.free.knowledge.parser.DocumentFormat;
 import com.free.knowledge.parser.DocumentParseResult;
 import com.free.knowledge.parser.DocumentParserRegistry;
 import com.free.knowledge.service.DocumentService;
+import com.free.knowledge.service.OcrService;
+import com.free.knowledge.service.OriginalFileStore;
+import com.free.knowledge.service.TaskService;
 import com.free.knowledge.service.support.KnowledgeConstants;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
 import org.springframework.mock.web.MockMultipartFile;
@@ -42,8 +47,22 @@ class DocumentSourceServiceImplTest {
     private final ConfluenceClient confluenceClient = mock(ConfluenceClient.class);
     private final YuqueMarkdownNormalizer yuqueNormalizer = new YuqueMarkdownNormalizer();
     private final KnowledgeProperties properties = new KnowledgeProperties();
+    private final OcrService ocrService = mock(OcrService.class);
+    private final OriginalFileStore originalFileStore = mock(OriginalFileStore.class);
+    private final TaskService taskService = mock(TaskService.class);
+    private final ObjectMapper objectMapper = new ObjectMapper();
     private final DocumentSourceServiceImpl service = new DocumentSourceServiceImpl(
-            registry, documentService, confluenceClient, yuqueNormalizer, properties);
+            registry, documentService, confluenceClient, yuqueNormalizer, properties,
+            ocrService, originalFileStore, taskService, objectMapper);
+
+    /** upload 现在先判格式再决定同步/异步；默认 stub 成 PDF，个别用例自行覆盖 */
+    @BeforeEach
+    void stubDetectedFormat() {
+        when(registry.detect(any())).thenReturn(DocumentFormat.PDF);
+        // 同步路径走 parse(input, parserId)：委托回单参 stub，保持各用例原有断言
+        when(registry.parse(any(), any())).thenAnswer(
+                invocation -> registry.parse(invocation.getArgument(0)));
+    }
 
     @Test
     void uploadBuildsCommandWithFileNameAndShaVersion() {

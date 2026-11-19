@@ -137,8 +137,8 @@ knowledge:
     # /health 探测超时必须短，状态接口不能拖住前端
     probe-timeout: ${KNOWLEDGE_OCR_PROBE_TIMEOUT:2s}
     max-pages: ${KNOWLEDGE_OCR_MAX_PAGES:50}
-    # 同步上限；等 rq_task(document_ocr) 上线后再下调到 5
-    max-sync-pages: ${KNOWLEDGE_OCR_MAX_SYNC_PAGES:50}
+    # 同步上限：超过则入队 rq_task(document_ocr)，由 Worker 异步识别
+    max-sync-pages: ${KNOWLEDGE_OCR_MAX_SYNC_PAGES:5}
     dpi: ${KNOWLEDGE_OCR_DPI:200}
     max-pixels-per-page: ${KNOWLEDGE_OCR_MAX_PIXELS:40000000}
     max-image-bytes: ${KNOWLEDGE_OCR_MAX_IMAGE_BYTES:10485760}

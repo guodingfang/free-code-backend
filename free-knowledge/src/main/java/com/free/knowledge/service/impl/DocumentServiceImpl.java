@@ -15,6 +15,8 @@ import com.free.knowledge.mapper.RqChunkMapper;
 import com.free.knowledge.mapper.RqDocumentMapper;
 import com.free.knowledge.mapper.RqDocumentVersionMapper;
 import com.free.knowledge.model.command.DocumentImportCommand;
+import com.free.knowledge.model.command.DocumentStagingCommand;
+import com.free.knowledge.model.command.OcrVersionMeta;
 import com.free.knowledge.model.document.DocumentContentDoc;
 import com.free.knowledge.model.dto.DocumentChunkListDTO;
 import com.free.knowledge.model.dto.DocumentImportDTO;
@@ -39,6 +41,7 @@ import com.free.knowledge.service.DocumentService;
 import com.free.knowledge.service.DocumentAclService;
 import com.free.knowledge.service.JobService;
 import com.free.knowledge.service.MetricSuggestionService;
+import com.free.knowledge.service.OriginalFileStore;
 import com.free.knowledge.service.support.ChunkTypeClassifier;
 import com.free.knowledge.service.support.ContentHash;
 import com.free.knowledge.service.support.DocumentSourceFields;
@@ -88,6 +91,7 @@ public class DocumentServiceImpl implements DocumentService {
     private final MetricSuggestionService metricSuggestionService;
     private final DocumentAclService documentAclService;
     private final AuditClient auditClient;
+    private final OriginalFileStore originalFileStore;
 
     @Override
     public PageResult<DocumentVO> list(DocumentListDTO dto) {
@@ -263,6 +267,10 @@ public class DocumentServiceImpl implements DocumentService {
             suggestMetricCandidates(document.getId(), version);
 
             document.setCurrentVersion(version);
+            // 暂存文档（异步 OCR 先建 draft）拿到正文后转为 active，与同步导入的最终状态一致
+            if (KnowledgeConstants.STATUS_DRAFT.equals(document.getStatus())) {
+                document.setStatus(KnowledgeConstants.STATUS_ACTIVE);
+            }
             documentMapper.updateById(document);
 
             jobService.succeed(jobId, KnowledgeConstants.INGEST_CHUNKED,
@@ -283,6 +291,77 @@ public class DocumentServiceImpl implements DocumentService {
     @Override
     public String getTitle(Long id) {
         return requireDocument(id).getTitle();
+    }
+
+    @Override
+    @Transactional
+    public Long createStaging(DocumentStagingCommand command, Long userId, String username) {
+        String title = command.title() == null ? "" : command.title().trim();
+        if (title.isEmpty()) {
+            throw new BusinessException(ResultCode.PARAM_ERROR, "title 不能为空");
+        }
+        if (title.length() > MAX_TITLE_LENGTH) {
+            throw new BusinessException(ResultCode.PARAM_ERROR, "title 不能超过 255 字符");
+        }
+        long documentId = IdWorker.getId();
+        RqDocument document = new RqDocument();
+        document.setId(documentId);
+        document.setCode("DOC-" + documentId);
+        document.setSourceType(normalizeSourceType(command.sourceType()));
+        document.setSourceRef(DocumentSourceFields.trimToNull(command.sourceRef()));
+        document.setSourceSpace(DocumentSourceFields.trimToNull(command.sourceSpace()));
+        document.setSourceVersion(DocumentSourceFields.trimToNull(command.sourceVersion()));
+        // draft + currentVersion=0：正文还没到，列表里可见但不可检索
+        document.setStatus(KnowledgeConstants.STATUS_DRAFT);
+        document.setOwnerId(userId);
+        document.setOwnerName(username);
+        document.setCurrentVersion(0);
+        document.setTitle(title);
+        document.setModuleId(command.moduleId());
+        document.setDocType(normalizeEnum(command.docType(), KnowledgeConstants.DOC_TYPES,
+                "other", "docType"));
+        document.setSensitivity(normalizeEnum(command.sensitivity(),
+                KnowledgeConstants.SENSITIVITIES, KnowledgeConstants.SENSITIVITY_INTERNAL,
+                "sensitivity"));
+        document.setTags(command.tags() == null ? List.of() : normalizeTags(command.tags()));
+        documentMapper.insert(document);
+        return documentId;
+    }
+
+    @Override
+    @Transactional
+    public void attachOcrMeta(Long documentId, Integer version, OcrVersionMeta meta) {
+        if (documentId == null || version == null || meta == null) {
+            return;
+        }
+        RqDocumentVersion row = findVersion(documentId, version);
+        if (row == null) {
+            log.warn("补写 OCR 元数据失败：版本不存在 documentId={}, version={}", documentId, version);
+            return;
+        }
+        row.setPageCount(meta.pageCount());
+        row.setOriginalRef(meta.originalRef());
+        row.setOriginalSize(meta.originalSize());
+        row.setOriginalSha256(meta.originalSha256());
+        versionMapper.updateById(row);
+    }
+
+    @Override
+    public java.util.Optional<OcrOriginalRef> findOriginal(Long documentId, Integer version) {
+        if (documentId == null) {
+            return java.util.Optional.empty();
+        }
+        RqDocument document = requireDocument(documentId);
+        int target = version != null ? version : safeInt(document.getCurrentVersion());
+        if (target <= 0) {
+            return java.util.Optional.empty();
+        }
+        RqDocumentVersion row = findVersion(documentId, target);
+        if (row == null || row.getOriginalRef() == null || row.getOriginalRef().isBlank()) {
+            return java.util.Optional.empty();
+        }
+        return java.util.Optional.of(new OcrOriginalRef(
+                row.getOriginalRef(), row.getPageCount(), document.getSourceRef()));
     }
 
     @Override
@@ -479,6 +558,8 @@ public class DocumentServiceImpl implements DocumentService {
         documentMapper.deleteById(id);
         // 派生索引清理是 fail-open：Qdrant 不可用时旧 point 会被检索回表复核丢弃
         qdrantClient.deleteByDocumentId(id);
+        // OCR 原件同理：删不掉只告警，不影响文档本身被删除
+        originalFileStore.deleteByDocument(id, null);
         auditClient.record("DOCUMENT_DELETE", "删除文档", "document", id, null);
     }
 
@@ -557,6 +638,8 @@ public class DocumentServiceImpl implements DocumentService {
             chunk.setChunkNo(draft.chunkNo());
             chunk.setChunkType(draft.chunkType());
             chunk.setHeadingPath(truncate(draft.headingPath(), 500));
+            chunk.setPageStart(draft.pageStart());
+            chunk.setPageEnd(draft.pageEnd());
             chunk.setText(draft.text());
             chunk.setTextLen(draft.text().length());
             chunk.setModuleId(document.getModuleId());

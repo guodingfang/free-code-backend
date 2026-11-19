@@ -152,11 +152,9 @@ public class OcrServiceImpl implements OcrService {
                 throw new BusinessException(ResultCode.PARAM_ERROR,
                         "PDF 页数超过 OCR 上限（" + pageCount + " > " + config.getMaxPages() + "）");
             }
-            if (config.getMaxSyncPages() > 0 && pageCount > config.getMaxSyncPages()) {
-                throw new BusinessException(ResultCode.PARAM_ERROR,
-                        "扫描件超过同步处理上限（" + pageCount + " > " + config.getMaxSyncPages()
-                                + " 页），请拆分文档后重试");
-            }
+            // 注意：这里**不**检查 maxSyncPages —— 那是同步路径的限制，
+            // 异步任务（document_ocr）本来就是为了处理超过同步上限的扫描件。
+            // 同步路径由 PdfOcrDocumentParser 自己按 maxSyncPages 拦。
             float scale = Math.max(config.getDpi(), 72) / PDF_DPI_BASE;
             PDFRenderer renderer = new PDFRenderer(document);
             for (int index = 0; index < pageCount; index++) {
@@ -193,6 +191,36 @@ public class OcrServiceImpl implements OcrService {
     @Override
     public String markdown(List<OcrPage> pages) {
         return OcrMarkdownBuilder.build(pages, properties.getOcr().isPageMarkers());
+    }
+
+    @Override
+    public byte[] renderPage(byte[] pdf, int pageNo) {
+        KnowledgeProperties.Ocr config = properties.getOcr();
+        if (pdf == null || pdf.length == 0) {
+            throw new BusinessException(ResultCode.PARAM_ERROR, "PDF 内容为空");
+        }
+        if (pageNo <= 0) {
+            throw new BusinessException(ResultCode.PARAM_ERROR, "page 必须是 1 起");
+        }
+        try (PDDocument document = Loader.loadPDF(pdf)) {
+            if (document.isEncrypted()) {
+                throw new BusinessException(ResultCode.PARAM_ERROR,
+                        "PDF 已加密，无法预览原页");
+            }
+            int pageCount = document.getNumberOfPages();
+            if (pageNo > pageCount) {
+                throw new BusinessException(ResultCode.PARAM_ERROR,
+                        "页码超出范围（" + pageNo + " > " + pageCount + "）");
+            }
+            float scale = Math.max(config.getDpi(), 72) / PDF_DPI_BASE;
+            assertPagePixels(document.getPage(pageNo - 1), scale, config);
+            PDFRenderer renderer = new PDFRenderer(document);
+            return renderJpeg(renderer, pageNo - 1, config.getDpi());
+        } catch (BusinessException e) {
+            throw e;
+        } catch (IOException e) {
+            throw new BusinessException(ResultCode.PARAM_ERROR, "PDF 文件损坏或无法读取");
+        }
     }
 
     @Override

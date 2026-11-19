@@ -1,5 +1,6 @@
 package com.free.knowledge.service.impl;
 
+import com.fasterxml.jackson.databind.ObjectMapper;
 import com.free.common.constant.ResultCode;
 import com.free.common.exception.BusinessException;
 import com.free.knowledge.client.confluence.ConfluenceClient;
@@ -7,17 +8,27 @@ import com.free.knowledge.client.yuque.YuqueClient;
 import com.free.knowledge.client.yuque.YuqueMarkdownNormalizer;
 import com.free.knowledge.config.KnowledgeProperties;
 import com.free.knowledge.model.command.DocumentImportCommand;
+import com.free.knowledge.model.command.DocumentStagingCommand;
 import com.free.knowledge.model.dto.ConfluenceImportDTO;
+import com.free.knowledge.model.dto.DocumentOcrPayload;
 import com.free.knowledge.model.dto.DocumentUploadDTO;
+import com.free.knowledge.model.dto.TaskEnqueueDTO;
 import com.free.knowledge.model.vo.ConfluenceStatusVO;
 import com.free.knowledge.model.vo.ImportResultVO;
 import com.free.knowledge.model.vo.SourceDocumentRef;
+import com.free.knowledge.model.vo.TaskVO;
+import com.free.knowledge.parser.DocumentFormat;
 import com.free.knowledge.parser.DocumentParseResult;
 import com.free.knowledge.parser.DocumentParserRegistry;
 import com.free.knowledge.parser.ParseInput;
 import com.free.knowledge.service.DocumentService;
 import com.free.knowledge.service.DocumentSourceService;
+import com.free.knowledge.service.OcrService;
+import com.free.knowledge.service.OriginalFileStore;
+import com.free.knowledge.service.TaskService;
 import com.free.knowledge.service.support.KnowledgeConstants;
+import com.free.knowledge.service.support.PdfInspector;
+import com.free.knowledge.service.support.TaskTypes;
 import com.free.knowledge.util.HashUtils;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -44,6 +55,10 @@ public class DocumentSourceServiceImpl implements DocumentSourceService {
     private final ConfluenceClient confluenceClient;
     private final YuqueMarkdownNormalizer yuqueNormalizer;
     private final KnowledgeProperties properties;
+    private final OcrService ocrService;
+    private final OriginalFileStore originalFileStore;
+    private final TaskService taskService;
+    private final ObjectMapper objectMapper;
 
     @Override
     public ImportResultVO upload(MultipartFile file, DocumentUploadDTO dto, Long userId, String username) {
@@ -71,7 +86,20 @@ public class DocumentSourceServiceImpl implements DocumentSourceService {
         }
 
         ParseInput input = ParseInput.upload(bytes, fileName, file.getContentType());
-        DocumentParseResult parsed = parserRegistry.parse(input);
+        DocumentFormat format = parserRegistry.detect(input);
+        OcrMode ocrMode = OcrMode.parse(dto.getOcr());
+        String parserId = parserIdOf(format);
+
+        if (format == DocumentFormat.IMAGE && ocrMode == OcrMode.OFF) {
+            throw new BusinessException(ResultCode.OCR_UNAVAILABLE,
+                    "图片只能通过 OCR 提取正文，当前请求指定 ocr=off");
+        }
+        if (shouldRunAsync(format, ocrMode, dto, bytes)) {
+            return enqueueOcrTask(input, format, ocrMode, dto, bytes, fileName, userId, username);
+        }
+
+        String forcedParser = ocrMode == OcrMode.FORCE ? parserId : null;
+        DocumentParseResult parsed = parserRegistry.parse(input, forcedParser);
         String title = resolveTitle(dto, parsed, fileName);
         List<String> tags = splitTags(dto.getTags());
 
@@ -91,6 +119,156 @@ public class DocumentSourceServiceImpl implements DocumentSourceService {
                 HashUtils.sha256(bytes).substring(0, 16),
                 true);
         return documentService.importMarkdown(command, userId, username);
+    }
+
+    /** OCR 模式：auto 走「文本层优先」，force 跳过文本层，off 完全禁用 */
+    enum OcrMode {
+        AUTO, FORCE, OFF;
+
+        static OcrMode parse(String raw) {
+            if (raw == null || raw.isBlank()) {
+                return AUTO;
+            }
+            return switch (raw.trim().toLowerCase(java.util.Locale.ROOT)) {
+                case "force" -> FORCE;
+                case "off" -> OFF;
+                case "auto" -> AUTO;
+                default -> throw new BusinessException(ResultCode.PARAM_ERROR,
+                        "ocr 只接受 auto / force / off，当前值：" + raw);
+            };
+        }
+    }
+
+    private String parserIdOf(DocumentFormat format) {
+        return switch (format) {
+            case PDF -> "pdf-ocr";
+            case IMAGE -> "image-ocr";
+            default -> null;
+        };
+    }
+
+    /**
+     * 是否走异步：只有「确实需要 OCR」且「页数超过同步上限」或调用方显式要求时才入队。
+     * <p>
+     * 数字 PDF、Markdown、DOCX 永远同步 —— 它们不需要 OCR，异步只会让用户多等一次轮询。
+     */
+    private boolean shouldRunAsync(DocumentFormat format, OcrMode ocrMode,
+                                   DocumentUploadDTO dto, byte[] bytes) {
+        if (!properties.getOcr().isAsyncEnabled()) {
+            return false;
+        }
+        boolean explicitlyAsync = Boolean.TRUE.equals(dto.getAsync());
+        boolean needsOcr = switch (format) {
+            case IMAGE -> true;
+            case PDF -> {
+                PdfInspector.PdfInspection inspection = PdfInspector.inspect(bytes);
+                // 加密 / 损坏的 PDF 交给同步路径报具体错误，不浪费一次入队
+                if (!inspection.readable() || inspection.encrypted()) {
+                    yield false;
+                }
+                yield ocrMode == OcrMode.FORCE || !inspection.hasTextLayer();
+            }
+            default -> false;
+        };
+        if (!needsOcr) {
+            return false;
+        }
+        if (explicitlyAsync) {
+            return true;
+        }
+        if (format == DocumentFormat.IMAGE) {
+            return false;
+        }
+        int maxSync = Math.max(properties.getOcr().getMaxSyncPages(), 1);
+        return PdfInspector.inspect(bytes).pageCount() > maxSync;
+    }
+
+    /**
+     * 异步 OCR：存原件 → 建暂存文档 → 入队 {@code document_ocr} → 立刻返回 taskId。
+     * <p>
+     * 正文稍后由 {@code DocumentOcrTaskHandler} 补齐；在这之前文档是 draft、version=0，
+     * 列表可见但不可检索。
+     */
+    private ImportResultVO enqueueOcrTask(ParseInput input, DocumentFormat format, OcrMode ocrMode,
+                                          DocumentUploadDTO dto, byte[] bytes, String fileName,
+                                          Long userId, String username) {
+        if (!ocrService.isConfigured()) {
+            throw new BusinessException(ResultCode.OCR_UNAVAILABLE,
+                    "OCR 未启用或未配置（knowledge.ocr.enabled / KNOWLEDGE_OCR_BASE_URL），"
+                            + "无法异步处理扫描件与图片");
+        }
+        if (!properties.getOcr().isStoreOriginal()) {
+            throw new BusinessException(ResultCode.PARAM_ERROR,
+                    "异步 OCR 需要保存原件（knowledge.ocr.store-original=true）");
+        }
+        String sha16 = HashUtils.sha256(bytes).substring(0, 16);
+        List<String> tags = splitTags(dto.getTags());
+        String title = resolveStagingTitle(dto, fileName);
+
+        Long documentId = dto.getDocumentId();
+        if (documentId == null) {
+            documentId = documentService.createStaging(new DocumentStagingCommand(
+                    title, dto.getModuleId(), dto.getDocType(), tags, dto.getSensitivity(),
+                    KnowledgeConstants.SOURCE_UPLOAD, fileName, null, sha16), userId, username);
+        } else {
+            // 追加到已有文档：确认存在，标题沿用原标题（与同步路径一致）
+            String existingTitle = documentService.getTitle(documentId);
+            if (existingTitle != null && !existingTitle.isBlank()) {
+                title = existingTitle;
+            }
+        }
+
+        OriginalFileStore.StoredOriginal stored = originalFileStore.store(
+                bytes, fileName, input.mediaType(), documentId, null);
+
+        DocumentOcrPayload payload = new DocumentOcrPayload(
+                documentId, stored.ref(), stored.size(), stored.sha256(),
+                fileName, input.mediaType(), parserIdOf(format),
+                properties.getOcr().getLang(), properties.getOcr().getDpi(),
+                properties.getOcr().isPageMarkers(),
+                title, dto.getDocType(), dto.getSensitivity(), tags, dto.getModuleId());
+
+        TaskEnqueueDTO enqueue = new TaskEnqueueDTO();
+        enqueue.setTaskType(TaskTypes.DOCUMENT_OCR);
+        enqueue.setBizId(documentId);
+        enqueue.setModuleId(dto.getModuleId());
+        enqueue.setPayload(objectMapper.valueToTree(payload));
+        // 同一份文件重复提交同一文档时复用已有任务，避免重复识别
+        enqueue.setIdempotencyKey("ocr:" + documentId + ":" + stored.sha256());
+        TaskVO task = taskService.enqueue(enqueue, userId, username);
+
+        ImportResultVO vo = new ImportResultVO();
+        vo.setDocumentId(documentId);
+        vo.setCode("DOC-" + documentId);
+        vo.setVersion(0);
+        vo.setCharCount(0);
+        vo.setHeadingCount(0);
+        vo.setChunkCount(0);
+        vo.setIngestStatus(KnowledgeConstants.INGEST_PENDING);
+        vo.setSourceType(KnowledgeConstants.SOURCE_UPLOAD);
+        vo.setSourceRef(fileName);
+        vo.setSourceVersion(sha16);
+        vo.setUnchanged(false);
+        vo.setPageCount(null);
+        vo.setTaskId(task.getId());
+        vo.setOcrPending(true);
+        log.info("已入队 OCR 任务: documentId={}, taskId={}, bytes={}, format={}",
+                documentId, task.getId(), bytes.length, format);
+        return vo;
+    }
+
+    private String resolveStagingTitle(DocumentUploadDTO dto, String fileName) {
+        if (dto.getTitle() != null && !dto.getTitle().isBlank()) {
+            return dto.getTitle().trim();
+        }
+        if (dto.getDocumentId() != null) {
+            String existing = documentService.getTitle(dto.getDocumentId());
+            if (existing != null && !existing.isBlank()) {
+                return existing.trim();
+            }
+        }
+        String base = stripExtension(fileName);
+        return base.isBlank() || "upload".equals(base) ? "未命名文档" : base;
     }
 
     @Override

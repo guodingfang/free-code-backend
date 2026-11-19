@@ -402,6 +402,19 @@ free-knowledge 用 `page/`、`embedding/`、`qdrant/`；free-page 用 `knowledge
   （`docker-compose.override.yml` 只把 8086 映射到 127.0.0.1）。可用性探测走
   `GET /api/knowledge/documents/ocr/status`（30s 缓存，不触发识别）。
   ⚠️ 本机 aliyun 镜像源对 `python:3.12-slim` 返回 403，`free-ocr` 镜像需换内网源或已有基础镜像。
+  **大扫描件走异步**：`>knowledge.ocr.max-sync-pages`（默认 5）页或显式 `async=true` 时，
+  upload 先存原件到 Mongo GridFS（bucket `rq_doc_originals`）、建 `draft` 暂存文档、入队
+  `rq_task(task_type=document_ocr)` 并立刻返回 `{version:0, ocrPending:true, taskId}`；
+  `DocumentOcrTaskHandler` 领取后逐页识别、写回正文（复用 `importMarkdown`，draft→active）、
+  补写 `page_count / original_ref / original_size / original_sha256`。
+  `max-sync-pages` 只约束同步路径（`PdfOcrDocumentParser` 自己检查），异步不受它限制 ——
+  这是踩过的坑：早期把检查放在 `recognizePdf` 里，导致 8 页扫描件的异步任务被同步上限拦成 failed。
+  **页码溯源**：`knowledge.ocr.page-markers=true` 时正文插 `<!-- page:N -->`，`MarkdownParser` 按行切段赋
+  `DocumentBlock.pageNo`（不依赖 commonmark 的 HTML 块判定），`MarkdownChunker` 跨页先 flush，
+  保证 `rq_chunk.page_start/page_end` 精确到页。删除文档时一并删 GridFS 原件（fail-open）。
+  `GET /documents/original?id=&version=&page=` 返回原件或该页 JPEG（二进制接口，不走 R 信封）；
+  非 OCR 文档 1100。`sql/V20`/`V21` 的列已同步进 `V8`（字典序 V2 < V8，否则全新卷缺列）。
+  未做：`reindex?reocr=true`、按页取消（取消仅在任务开始前生效）。
   来源追踪写 `rq_document.source_ref/source_space/source_version`
   （upload=文件名 / sha256 前 16 位；confluence=pageId / spaceKey / 页面版本号）；
   相同内容重复导入返回 `unchanged=true` 且不建版本，`manual` 导入不覆盖 upload/confluence 来源。

@@ -125,6 +125,12 @@ public class KnowledgeProperties {
         private int minCharsPerPage = 20;
         /** 是否把扫描件原文存 Mongo GridFS（异步重试 / 页码溯源用，P2 生效） */
         private boolean storeOriginal = true;
+        /** 原件所在的 GridFS bucket；独立 bucket 便于按生命周期清理 */
+        private String originalBucket = "rq_doc_originals";
+        /** 原件保留天数；0 表示跟随文档（删除文档时一并删） */
+        private int originalRetentionDays = 30;
+        /** 异步任务：单文档 OCR 超过 {@link #maxSyncPages} 页时入队，这条控制是否启用异步 */
+        private boolean asyncEnabled = true;
         /** /ocr/status 探测结果缓存秒数 */
         private int statusCacheSeconds = 30;
         /** 预留：Markdown 里插入 `<!-- page:N -->` 页标记（P2 与 chunk 页范围一起打开） */

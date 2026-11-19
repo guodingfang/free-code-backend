@@ -32,9 +32,20 @@ public class RqDocumentVersion extends BaseEntity {
 
     private Integer chunkCount;
 
+    /** 页数：PDF 页数 / 单图 1 / 其它 NULL（只有 OCR 场景有值） */
+    private Integer pageCount;
+
     private String parserVersion;
 
     private String chunkerVersion;
+
+    /** GridFS 原件 id（bucket rq_doc_originals）；非 OCR 文档为 null */
+    private String originalRef;
+
+    private Long originalSize;
+
+    /** 原件 sha256，OCR 缓存 / 去重键 */
+    private String originalSha256;
 
     /** pending / chunked / embedded / failed */
     private String ingestStatus;

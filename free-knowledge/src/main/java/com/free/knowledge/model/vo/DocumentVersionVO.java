@@ -23,6 +23,12 @@ public class DocumentVersionVO {
 
     private Integer chunkCount;
 
+    /** 页数：PDF 页数 / 单图 1 / 非 OCR 文档为 null */
+    private Integer pageCount;
+
+    /** 是否保存了原件（扫描件 / 图片才有），前端据此决定是否展示「查看原页」 */
+    private Boolean hasOriginal;
+
     private String parserVersion;
 
     private String chunkerVersion;

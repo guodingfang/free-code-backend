@@ -66,7 +66,17 @@ public interface DocumentConverter {
     })
     DocumentDetailVO toDetailVO(RqDocument document, RqDocumentVersion currentVersion);
 
+    @Mapping(target = "hasOriginal", ignore = true)
     DocumentVersionVO toVersionVO(RqDocumentVersion version);
+
+    /**
+     * 原件是否存在只暴露布尔值：GridFS id 不给前端，避免把内部存储当作可猜测的下载地址。
+     */
+    @AfterMapping
+    default void applyOriginalFlag(@MappingTarget DocumentVersionVO vo, RqDocumentVersion version) {
+        String ref = version.getOriginalRef();
+        vo.setHasOriginal(ref != null && !ref.isBlank());
+    }
 
     /** 切块：预览截断与对外 embedding 状态在 {@link #applyChunkPreview} 中处理 */
     @Mappings({
@@ -90,7 +100,11 @@ public interface DocumentConverter {
     @Mappings({
             @Mapping(target = "documentId", source = "version.documentId"),
             @Mapping(target = "code", source = "document.code"),
-            @Mapping(target = "unchanged", ignore = true)
+            @Mapping(target = "pageCount", source = "version.pageCount"),
+            @Mapping(target = "unchanged", ignore = true),
+            // 异步 OCR 才有的字段，由调用方按需 set
+            @Mapping(target = "taskId", ignore = true),
+            @Mapping(target = "ocrPending", ignore = true)
     })
     ImportResultVO toImportResult(RqDocument document, RqDocumentVersion version);
 

@@ -1328,8 +1328,55 @@ free-knowledge 只做「页图渲染 + 调用 + 编排」，不内嵌 OCR 原生
 | 1200 | OCR 成功但没有正文（空白页 / 扫描质量过低） | 提示更换清晰度或改可复制文本的格式 |
 | 1001 | 格式/魔数不符、超过文件/页数/像素上限、加密 PDF | 按消息提示 |
 
-尚未做（P2/P3）：异步任务（`rq_task(document_ocr)` + 原件 GridFS）、页标记与 `rq_chunk.page_start/page_end`、
-页码引用与原件预览、逐页混合、表格结构识别、云 OCR / VLM 适配器。
+尚未做（P2/P3）：逐页混合（只 OCR 空白页）、表格结构识别、云 OCR / VLM 适配器、按 sensitivity 隔离的 OCR 缓存。
+
+### 3.2 OCR 异步链路与原页溯源（P2 已落地）
+
+同步链路上限受网关/容器超时约束，大扫描件走异步：
+
+```text
+POST /documents/upload（>5 页 或 async=true）
+  ├ 存原件 → Mongo GridFS bucket rq_doc_originals
+  ├ createStaging：rq_document(status=draft, current_version=0)
+  ├ 入队 rq_task(task_type=document_ocr)
+  └ 立刻返回 {documentId, version=0, ocrPending=true, taskId}
+
+TaskWorker 领取
+  └ DocumentOcrTaskHandler
+     ├ 读原件（GridFS）
+     ├ OcrService.recognizePdf / recognizeImage（逐页回调进度 ocr:3/8）
+     ├ 拼 Markdown（page-markers=true 时插 `<!-- page:N -->`）
+     ├ DocumentService.importMarkdown（追加版本，复用全部入库逻辑）
+     └ attachOcrMeta：写 page_count / original_ref / original_size / original_sha256
+        并把 draft 文档转 active
+```
+
+关键设计：
+
+- **不另造入库链路**：异步只是「正文稍后到」，走的仍是 `importMarkdown`，切块 / hash / 指标关联 / 向量化全部复用。
+- **幂等**：任务重试时 `importMarkdown` 按 contentHash 命中已有版本返回 `unchanged=true`，不会重复建版本。
+- **同步上限只约束同步路径**：`max-sync-pages`（默认 5）由 `PdfOcrDocumentParser` 检查；
+  `OcrService.recognizePdf` 只检查 `max-pages`（默认 50）。异步任务不受 `max-sync-pages` 限制。
+- **页标记 → 切块页范围**：`<!-- page:N -->` 由 `MarkdownParser` 按行切段解析（不依赖 commonmark 对 HTML 块的处理），
+  给 `DocumentBlock.pageNo` 赋值；`MarkdownChunker` 在跨页处**先 flush**，保证每个切块的 `page_start/page_end` 精确到页。
+  页标记由 `knowledge.ocr.page-markers` 控制，默认关闭（关掉时页码为空，行为与之前一致）。
+- **原件生命周期**：删除文档时一并删除 GridFS 原件（fail-open，删不掉只告警）；
+  `knowledge.ocr.original-retention-days` 预留给按天清理孤儿原件。
+- **原页预览**：`GET /documents/original?id=&version=&page=` 用同一套 DPI / 像素上限渲染，
+  保证「用户看到的图」和「OCR 看到的图」是同一张。
+
+数据变更（`sql/V20`、`sql/V21`，均已同步进 `V8` 建表，避免字典序导致全新卷缺列）：
+
+| 表 | 新增 |
+| --- | --- |
+| `rq_document_version` | `page_count`、`original_ref`、`original_size`、`original_sha256` |
+| `rq_chunk` | `page_start`、`page_end`、`idx_doc_page(document_id, version, page_start)` |
+
+前端契约：`ImportResultVO` 增 `taskId/ocrPending/pageCount`；`DocumentVersionVO` 增 `pageCount/hasOriginal`；
+`ChunkVO` 增 `pageStart/pageEnd`；`CitationVO` 增 `pageNo`。
+
+仍未做：`reindex?reocr=true`（换引擎后从原件重识别）、按页取消（取消目前只在任务开始前生效）。
+
 
 ### 4. 数据与迁移
 

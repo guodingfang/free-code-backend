@@ -38,14 +38,31 @@ public class DocumentParserRegistry {
     }
 
     public DocumentParseResult parse(ParseInput input) {
+        return parse(input, null);
+    }
+
+    /**
+     * 按指定解析器解析。
+     * <p>
+     * {@code parserId} 为 null 时按格式走有序链（文本层 → OCR 兜底）；
+     * 指定时只跑该解析器，用于 {@code ocr=force}（跳过文本层强制 OCR）。
+     */
+    public DocumentParseResult parse(ParseInput input, String parserId) {
         DocumentFormat format = detector.detect(input);
         List<DocumentParser> chain = parsers.get(format);
         if (chain == null || chain.isEmpty()) {
             throw DocumentParseException.unsupported("暂不支持该文档格式: " + format);
         }
+        List<DocumentParser> candidates = parserId == null
+                ? chain
+                : chain.stream().filter(parser -> parserId.equals(parser.parserId())).toList();
+        if (candidates.isEmpty()) {
+            throw DocumentParseException.unsupported(
+                    "格式 " + format + " 没有解析器 " + parserId);
+        }
 
         BusinessException lastEmpty = null;
-        for (DocumentParser parser : chain) {
+        for (DocumentParser parser : candidates) {
             try {
                 DocumentParseResult result = parser.parse(input);
                 if (result == null || result.markdown() == null || result.markdown().isBlank()) {
@@ -66,6 +83,9 @@ public class DocumentParserRegistry {
                 }
                 // 1200：格式合法但没有正文，可能是扫描件，交给链路上的下一个解析器
                 lastEmpty = e;
+                if (parserId != null) {
+                    break;
+                }
             }
         }
         throw lastEmpty == null

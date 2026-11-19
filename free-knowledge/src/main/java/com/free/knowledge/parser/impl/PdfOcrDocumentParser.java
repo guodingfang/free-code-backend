@@ -8,6 +8,7 @@ import com.free.knowledge.parser.DocumentParseResult;
 import com.free.knowledge.parser.DocumentParser;
 import com.free.knowledge.parser.ParseInput;
 import com.free.knowledge.service.OcrService;
+import com.free.knowledge.service.support.PdfInspector;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Component;
 
@@ -60,6 +61,16 @@ public class PdfOcrDocumentParser implements DocumentParser {
             throw new DocumentParseException(ResultCode.OCR_UNAVAILABLE.getCode(),
                     "未提取到正文（可能是扫描件），且 OCR 未启用或未配置"
                             + "（knowledge.ocr.enabled / KNOWLEDGE_OCR_BASE_URL）");
+        }
+        // 同步上限只约束同步路径：超过时引导调用方改用异步任务，
+        // 而不是让请求在这里等上几分钟再被网关掐断
+        int maxSyncPages = ocrService.maxSyncPages();
+        PdfInspector.PdfInspection inspection = PdfInspector.inspect(input.content());
+        if (maxSyncPages > 0 && inspection.readable()
+                && inspection.pageCount() > maxSyncPages) {
+            throw DocumentParseException.invalid(
+                    "扫描件共 " + inspection.pageCount() + " 页，超过同步处理上限（" + maxSyncPages
+                            + " 页）；请改用异步导入（上传时 async=true），或拆分文档后重试");
         }
         List<OcrPage> pages = ocrService.recognizePdf(input.content(), null);
         String markdown = ocrService.markdown(pages);

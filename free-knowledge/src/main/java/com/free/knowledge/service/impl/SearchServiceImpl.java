@@ -484,6 +484,7 @@ public class SearchServiceImpl implements SearchService {
         vo.setDocumentTitle(document.getTitle());
         vo.setVersion(chunk.getVersion());
         vo.setHeadingPath(chunk.getHeadingPath());
+        vo.setPageNo(chunk.getPageStart());
         vo.setSnippet(SearchSnippetHighlighter.snippet(chunk.getText()));
         vo.setScore(score);
         return vo;

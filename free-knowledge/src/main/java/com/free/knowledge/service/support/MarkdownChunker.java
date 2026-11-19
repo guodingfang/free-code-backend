@@ -33,20 +33,36 @@ public class MarkdownChunker {
 
         for (Section section : sections) {
             StringBuilder buffer = new StringBuilder();
+            // [start, end]；null 表示当前 buffer 还没碰到带页码的块
+            Integer[] pageRange = {null, null};
             for (DocumentBlock block : section.blocks) {
+                Integer blockPage = block.getPageNo();
+                // 跨页先把上一页的内容结算掉：保证每个切块的页码区间是精确的，
+                // 而不是"这一段横跨 3 页"的近似值
+                if (blockPage != null && pageRange[0] != null
+                        && !blockPage.equals(pageRange[0])) {
+                    flushText(section.headingPath, buffer, pageRange, drafts, sequence);
+                }
                 if (block.isTable()) {
-                    flushText(section.headingPath, buffer, drafts, sequence);
+                    flushText(section.headingPath, buffer, pageRange, drafts, sequence);
                     for (String tableChunk : splitTable(block.getText())) {
-                        addDraft(drafts, sequence, section.headingPath, tableChunk, true);
+                        addDraft(drafts, sequence, section.headingPath, tableChunk, true,
+                                blockPage, blockPage);
                     }
                 } else {
                     if (!buffer.isEmpty()) {
                         buffer.append("\n\n");
                     }
                     buffer.append(block.getText().trim());
+                    if (blockPage != null) {
+                        if (pageRange[0] == null) {
+                            pageRange[0] = blockPage;
+                        }
+                        pageRange[1] = blockPage;
+                    }
                 }
             }
-            flushText(section.headingPath, buffer, drafts, sequence);
+            flushText(section.headingPath, buffer, pageRange, drafts, sequence);
         }
         return drafts;
     }
@@ -70,19 +86,24 @@ public class MarkdownChunker {
         return sections;
     }
 
-    private void flushText(String headingPath, StringBuilder buffer, List<ChunkDraft> drafts, int[] sequence) {
+    private void flushText(String headingPath, StringBuilder buffer, Integer[] pageRange,
+                           List<ChunkDraft> drafts, int[] sequence) {
         String body = buffer.toString().trim();
         buffer.setLength(0);
+        Integer pageStart = pageRange[0];
+        Integer pageEnd = pageRange[1];
+        pageRange[0] = null;
+        pageRange[1] = null;
         if (body.isEmpty()) {
             return;
         }
         for (String window : splitText(body)) {
-            addDraft(drafts, sequence, headingPath, window, false);
+            addDraft(drafts, sequence, headingPath, window, false, pageStart, pageEnd);
         }
     }
 
     private void addDraft(List<ChunkDraft> drafts, int[] sequence, String headingPath,
-                          String rawText, boolean table) {
+                          String rawText, boolean table, Integer pageStart, Integer pageEnd) {
         String text = rawText == null ? "" : rawText.trim();
         if (text.isEmpty()) {
             return;
@@ -92,7 +113,8 @@ public class MarkdownChunker {
             text = text.substring(0, hardLimit);
         }
         String type = classifier.classify(headingPath, text, table);
-        drafts.add(new ChunkDraft(sequence[0]++, headingPath == null ? "" : headingPath, text, type));
+        drafts.add(new ChunkDraft(sequence[0]++, headingPath == null ? "" : headingPath, text,
+                type, pageStart, pageEnd));
     }
 
     /**
@@ -252,6 +274,13 @@ public class MarkdownChunker {
         }
     }
 
-    public record ChunkDraft(int chunkNo, String headingPath, String text, String chunkType) {
+    /**
+     * 切块草稿。
+     *
+     * @param pageStart 起始页（1 起）；非 OCR 文档为 null
+     * @param pageEnd   结束页；跨页块取最大值
+     */
+    public record ChunkDraft(int chunkNo, String headingPath, String text, String chunkType,
+                             Integer pageStart, Integer pageEnd) {
     }
 }

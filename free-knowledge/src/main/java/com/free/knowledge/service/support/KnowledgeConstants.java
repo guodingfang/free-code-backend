@@ -16,6 +16,7 @@ public final class KnowledgeConstants {
 
     public static final String DOC_TYPE_REQUIREMENT = "requirement";
     public static final String SENSITIVITY_INTERNAL = "internal";
+    public static final String STATUS_DRAFT = "draft";
     public static final String STATUS_ACTIVE = "active";
     public static final String STATUS_ARCHIVED = "archived";
 

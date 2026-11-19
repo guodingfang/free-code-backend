@@ -1,8 +1,10 @@
 package com.free.knowledge.controller;
 
+import com.free.common.constant.ResultCode;
 import com.free.common.core.PageResult;
 import com.free.common.core.R;
 import com.free.common.dto.IdDTO;
+import com.free.common.exception.BusinessException;
 import com.free.common.security.RequirePerm;
 import com.free.common.security.UserContext;
 import com.free.knowledge.model.dto.ConfluenceImportDTO;
@@ -29,15 +31,18 @@ import com.free.knowledge.model.vo.ReindexResultVO;
 import com.free.knowledge.model.vo.YuqueStatusVO;
 import com.free.knowledge.model.vo.YuqueSyncResultVO;
 import com.free.knowledge.service.ConfluenceSyncService;
+import com.free.knowledge.service.DocumentAclService;
 import com.free.knowledge.service.DocumentService;
 import com.free.knowledge.service.DocumentSourceService;
 import com.free.knowledge.service.OcrService;
+import com.free.knowledge.service.OriginalFileStore;
 import com.free.knowledge.service.YuqueSyncService;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.MediaType;
+import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.ModelAttribute;
 import org.springframework.web.bind.annotation.PostMapping;
@@ -58,6 +63,8 @@ public class DocumentController {
     private final ConfluenceSyncService confluenceSyncService;
     private final OcrService ocrService;
     private final YuqueSyncService yuqueSyncService;
+    private final DocumentAclService documentAclService;
+    private final OriginalFileStore originalFileStore;
 
     @Operation(summary = "文档列表",
             description = "分页查询文档。keyword 匹配标题；docType / moduleId / status / sensitivity 精确筛选")
@@ -158,6 +165,36 @@ public class DocumentController {
     public R<DocumentContentVO> content(@RequestParam Long id,
                                         @RequestParam(required = false) Integer version) {
         return R.ok(documentService.content(id, version));
+    }
+
+    @Operation(summary = "扫描件原件 / 原页图",
+            description = "OCR 文档可回看原件：不传 page 返回原件字节（PDF 或图片），"
+                    + "传 page 返回该页 JPEG（1 起）。非 OCR 文档返回 1100。"
+                    + "这是二进制接口，不走统一 R 信封")
+    @GetMapping("/original")
+    public ResponseEntity<byte[]> original(@RequestParam Long id,
+                                           @RequestParam(required = false) Integer version,
+                                           @RequestParam(required = false) Integer page) {
+        documentAclService.assertRead(id);
+        DocumentService.OcrOriginalRef original = documentService.findOriginal(id, version)
+                .orElseThrow(() -> new BusinessException(ResultCode.NOT_FOUND,
+                        "该文档没有保存原件（仅扫描件 / 图片会保存），或版本不存在"));
+        byte[] content = originalFileStore.load(original.ref())
+                .orElseThrow(() -> new BusinessException(ResultCode.NOT_FOUND,
+                        "原件不存在或已被清理"));
+        if (page == null) {
+            return ResponseEntity.ok()
+                    .contentType(MediaType.APPLICATION_OCTET_STREAM)
+                    .header("Content-Disposition",
+                            "inline; filename=\"original-" + id + "\"")
+                    .body(content);
+        }
+        byte[] image = ocrService.renderPage(content, page);
+        return ResponseEntity.ok()
+                .contentType(MediaType.IMAGE_JPEG)
+                .header("Content-Disposition",
+                        "inline; filename=\"page-" + page + ".jpg\"")
+                .body(image);
     }
 
     @Operation(summary = "切块分页",

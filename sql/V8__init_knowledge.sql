@@ -67,8 +67,13 @@ CREATE TABLE IF NOT EXISTS `rq_document_version` (
     `char_count` INT NOT NULL DEFAULT 0,
     `heading_count` INT NOT NULL DEFAULT 0,
     `chunk_count` INT NOT NULL DEFAULT 0,
+    -- OCR（P2）：扫描件 PDF / 图片的原件与页数，见 V20（V20 字典序早于本文件，故此处直接建列）
+    `page_count` INT DEFAULT NULL COMMENT '页数：PDF 页数 / 单图 1 / 其它 NULL',
     `parser_version` VARCHAR(32) NOT NULL DEFAULT 'md-v1',
     `chunker_version` VARCHAR(32) NOT NULL DEFAULT 'chunk-v1',
+    `original_ref` VARCHAR(100) DEFAULT NULL COMMENT 'GridFS 原件 id（bucket rq_doc_originals）',
+    `original_size` BIGINT DEFAULT NULL COMMENT '原件字节数',
+    `original_sha256` CHAR(64) DEFAULT NULL COMMENT '原件 sha256（OCR 缓存 / 去重键）',
     `ingest_status` VARCHAR(20) NOT NULL DEFAULT 'pending'
         COMMENT 'pending / chunked / embedded / failed',
     `error_message` VARCHAR(1000) DEFAULT NULL,
@@ -95,6 +100,9 @@ CREATE TABLE IF NOT EXISTS `rq_chunk` (
     `chunk_type` VARCHAR(32) NOT NULL DEFAULT 'narrative'
         COMMENT 'requirement / metric_def / acceptance / table / narrative',
     `heading_path` VARCHAR(500) DEFAULT NULL COMMENT '标题路径，如 “2. 指标定义 > 2.1 合约电量”',
+    -- OCR（P2）：命中切块能定位到 PDF 页；非 OCR 文档为 NULL。见 V21
+    `page_start` INT DEFAULT NULL COMMENT '起始页（1 起），非 OCR 文档为 NULL',
+    `page_end` INT DEFAULT NULL COMMENT '结束页（1 起），跨页块取最大值',
     `text` MEDIUMTEXT NOT NULL,
     `text_len` INT NOT NULL DEFAULT 0,
     `module_id` BIGINT DEFAULT NULL,
@@ -116,6 +124,7 @@ CREATE TABLE IF NOT EXISTS `rq_chunk` (
     KEY `idx_module` (`module_id`),
     KEY `idx_chunk_type` (`chunk_type`),
     KEY `idx_embedding_status` (`embedding_status`),
+    KEY `idx_doc_page` (`document_id`, `version`, `page_start`),
     FULLTEXT KEY `ft_heading_text` (`heading_path`, `text`) WITH PARSER ngram
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='文档切块（P0 关键词检索单元）';
 

@@ -53,6 +53,17 @@ public interface OcrService {
      */
     String markdown(List<OcrPage> pages);
 
+    /**
+     * 渲染 PDF 的指定页为 JPEG，供「原页图预览」使用。
+     * <p>
+     * 与识别共用同一套 DPI / 像素上限校验：前端拿到的图和 OCR 看到的图是同一张，
+     * 避免「图上是 A、引用说 B」。
+     *
+     * @param pageNo 1 起
+     * @throws com.free.common.exception.BusinessException 1001 页码越界 / 加密 / 损坏
+     */
+    byte[] renderPage(byte[] pdf, int pageNo);
+
     /** 同步返回的最大页数；超过时解析器给出可执行的提示 */
     int maxSyncPages();
 

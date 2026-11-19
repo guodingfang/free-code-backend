@@ -21,6 +21,7 @@ import com.free.knowledge.service.DocumentAclService;
 import com.free.knowledge.service.DocLinkService;
 import com.free.knowledge.service.JobService;
 import com.free.knowledge.service.MetricSuggestionService;
+import com.free.knowledge.service.OriginalFileStore;
 import com.free.knowledge.service.support.ChunkTypeClassifier;
 import com.free.knowledge.service.support.KnowledgeConstants;
 import com.free.knowledge.service.support.MarkdownChunker;
@@ -59,6 +60,7 @@ class DocumentServiceImplTest {
     private final MetricSuggestionService metricSuggestionService = mock(MetricSuggestionService.class);
     private final DocumentAclService documentAclService = mock(DocumentAclService.class);
     private final AuditClient auditClient = mock(AuditClient.class);
+    private final OriginalFileStore originalFileStore = mock(OriginalFileStore.class);
     private final KnowledgeProperties properties = new KnowledgeProperties();
     private final ChunkTypeClassifier classifier = new ChunkTypeClassifier();
     private final MarkdownParser markdownParser = new MarkdownParser();
@@ -69,7 +71,7 @@ class DocumentServiceImplTest {
             documentMapper, versionMapper, chunkMapper, contentRepository,
             markdownParser, chunker, classifier, properties, jobService,
             docLinkService, converter, qdrantClient, metricLinkSuggester, metricSuggestionService,
-            documentAclService, auditClient);
+            documentAclService, auditClient, originalFileStore);
     {
         when(documentAclService.canRead(any())).thenReturn(true);
     }

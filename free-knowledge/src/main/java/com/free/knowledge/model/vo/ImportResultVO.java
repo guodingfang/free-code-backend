@@ -40,4 +40,13 @@ public class ImportResultVO {
 
     /** 内容 hash 未变化，未创建新版本 */
     private Boolean unchanged;
+
+    /** 异步 OCR 任务 id；同步返回时为 null */
+    private Long taskId;
+
+    /** true 表示正文还在识别中（version=0、ingestStatus=pending），前端应轮询任务 */
+    private Boolean ocrPending;
+
+    /** OCR 页数（PDF 页数 / 单图 1）；非 OCR 文档为 null */
+    private Integer pageCount;
 }
