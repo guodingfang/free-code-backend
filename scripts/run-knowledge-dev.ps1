@@ -1,0 +1,143 @@
+﻿<#
+.SYNOPSIS
+  Start free-knowledge (8084) locally with OCR / Yuque / embedding env vars set.
+
+.DESCRIPTION
+  Run Configuration in the IDE loses env vars easily and is hard to review, so keep one
+  copy here.
+
+  This file is intentionally ASCII-only: Windows PowerShell 5.1 reads .ps1 as ANSI
+  unless the file has a BOM, and any CJK comment would be mangled into a syntax error.
+
+  Credentials are NOT stored here:
+    - Yuque cookie is read at runtime from $env:YUQUE_COOKIE_FILE (default ~/.yuque/.yuque-cookie)
+    - Confluence base-url / token are inherited from the current process environment
+
+  Each capability degrades independently:
+    - OCR off        -> scanned PDF / images return 1203, other formats unaffected
+    - Yuque off      -> frontend greys out the entry (reads /documents/yuque/status)
+    - Confluence off -> Confluence entry greyed out
+
+.PARAMETER Jar
+  Path to the free-knowledge fat jar. Defaults to the snapshot jar under target/.
+
+.PARAMETER Port
+  Listen port, default 8084.
+
+.PARAMETER NoOcr / NoYuque / NoConfluence
+  Explicitly disable one capability (for troubleshooting).
+
+.PARAMETER SkipEmbedding
+  Disable embedding + Qdrant (saves resources when only testing OCR / Yuque).
+
+.EXAMPLE
+  pwsh -File scripts/run-knowledge-dev.ps1
+  pwsh -File scripts/run-knowledge-dev.ps1 -NoYuque -SkipEmbedding
+#>
+param(
+    [string]$Jar = "",
+    [int]$Port = 8084,
+    [switch]$NoOcr,
+    [switch]$NoYuque,
+    [switch]$NoConfluence,
+    [switch]$SkipEmbedding
+)
+
+$ErrorActionPreference = 'Stop'
+$root = Split-Path -Parent $PSScriptRoot
+Set-Location $root
+
+# ---- jar ----
+if (-not $Jar) {
+    $candidate = Join-Path $root 'free-knowledge\target\free-knowledge-0.0.1-SNAPSHOT.jar'
+    if (-not (Test-Path $candidate)) {
+        throw "jar not found: $candidate`nBuild it first: mvn -pl free-knowledge -am -DskipTests package"
+    }
+    $Jar = $candidate
+}
+
+# ---- java ----
+if (-not $env:JAVA_HOME) {
+    $env:JAVA_HOME = 'C:\Users\guodi\.jdks\ms-17.0.20.1'
+}
+$java = Join-Path $env:JAVA_HOME 'bin\java.exe'
+if (-not (Test-Path $java)) {
+    throw "java not found: $java (check JAVA_HOME)"
+}
+
+$env:SERVER_PORT = "$Port"
+
+# ---- OCR (separate Python service free-ocr, default 8086) ----
+if ($NoOcr) {
+    $env:KNOWLEDGE_OCR_ENABLED = 'false'
+    Write-Host '[ocr] disabled explicitly'
+} else {
+    $env:KNOWLEDGE_OCR_ENABLED = 'true'
+    $env:KNOWLEDGE_OCR_BASE_URL = 'http://localhost:8086'
+    # Set this only when free-ocr runs with FREE_OCR_INTERNAL_TOKEN.
+    $env:KNOWLEDGE_OCR_API_KEY = ''
+    $env:KNOWLEDGE_OCR_MAX_SYNC_PAGES = '5'
+    # Page markers are required for chunk page_start / page_end (page-level citation).
+    $env:KNOWLEDGE_OCR_PAGE_MARKERS = 'true'
+    Write-Host '[ocr] enabled -> http://localhost:8086'
+}
+
+# ---- Yuque ----
+if ($NoYuque) {
+    $env:KNOWLEDGE_YUQUE_ENABLED = 'false'
+    Write-Host '[yuque] disabled explicitly'
+} else {
+    if ($env:YUQUE_COOKIE_FILE) {
+        $cookieFile = $env:YUQUE_COOKIE_FILE
+    } else {
+        $cookieFile = Join-Path $HOME '.yuque\.yuque-cookie'
+    }
+    if (-not (Test-Path $cookieFile)) {
+        Write-Warning "[yuque] cookie file not found: $cookieFile -> staying disabled"
+        $env:KNOWLEDGE_YUQUE_ENABLED = 'false'
+    } else {
+        # Cookie files often contain CRLF; the config item is a single HTTP header line.
+        $cookie = ((Get-Content $cookieFile -Raw).Trim() -replace "`r?`n", '')
+        $env:KNOWLEDGE_YUQUE_COOKIE = $cookie
+        $env:KNOWLEDGE_YUQUE_ENABLED = 'true'
+        $env:KNOWLEDGE_YUQUE_BASE_URL = 'https://fxcktc.yuque.com'
+        $env:KNOWLEDGE_YUQUE_HOST_ALLOWLIST = 'fxcktc.yuque.com'
+        Write-Host "[yuque] enabled -> https://fxcktc.yuque.com (cookie len=$($cookie.Length))"
+    }
+}
+
+# ---- Confluence (credentials come from outside; never stored here) ----
+if ($NoConfluence) {
+    $env:KNOWLEDGE_CONFLUENCE_ENABLED = 'false'
+    Write-Host '[confluence] disabled explicitly'
+} elseif ($env:KNOWLEDGE_CONFLUENCE_BASE_URL -and $env:KNOWLEDGE_CONFLUENCE_TOKEN) {
+    $env:KNOWLEDGE_CONFLUENCE_ENABLED = 'true'
+    Write-Host "[confluence] enabled -> $($env:KNOWLEDGE_CONFLUENCE_BASE_URL)"
+} else {
+    $env:KNOWLEDGE_CONFLUENCE_ENABLED = 'false'
+    Write-Host '[confluence] KNOWLEDGE_CONFLUENCE_BASE_URL / TOKEN not set -> staying disabled'
+}
+
+# ---- embedding ----
+if ($SkipEmbedding) {
+    $env:KNOWLEDGE_EMBEDDING_ENABLED = 'false'
+    $env:QDRANT_ENABLED = 'false'
+    Write-Host '[embedding] disabled'
+} else {
+    $env:KNOWLEDGE_EMBEDDING_ENABLED = 'true'
+    $env:KNOWLEDGE_EMBEDDING_BASE_URL = 'http://localhost:11434/v1'
+    $env:KNOWLEDGE_EMBEDDING_MODEL = 'bge-m3'
+    $env:KNOWLEDGE_EMBEDDING_DIM = '1024'
+    $env:KNOWLEDGE_EMBEDDING_BATCH_SIZE = '4'
+    $env:KNOWLEDGE_EMBEDDING_READ_TIMEOUT = '120s'
+    $env:QDRANT_ENABLED = 'true'
+    $env:QDRANT_URL = 'http://localhost:6333'
+    $env:QDRANT_API_KEY = 'free-code-qdrant-dev'
+    Write-Host '[embedding] enabled -> ollama:11434 + qdrant:6333'
+}
+
+Write-Host ''
+Write-Host "starting free-knowledge on :$Port  jar=$Jar"
+Write-Host '------------------------------------------------------------'
+
+& $java '-Dfile.encoding=UTF-8' -jar $Jar
