@@ -25,6 +25,12 @@ public class SearchHitVO {
 
     private String headingPath;
 
+    /** 起始页（1 起）；非 OCR 文档为 null。与 citations[].pageNo 同一口径 */
+    private Integer pageNo;
+
+    /** 结束页（1 起）；跨页块取最大值 */
+    private Integer pageEnd;
+
     /** 单行摘要，最多 300 字符；纯文本，不含 HTML */
     private String snippet;
 

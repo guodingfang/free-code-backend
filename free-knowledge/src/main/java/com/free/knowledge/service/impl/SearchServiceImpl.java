@@ -467,6 +467,8 @@ public class SearchServiceImpl implements SearchService {
         vo.setChunkNo(chunk.getChunkNo());
         vo.setChunkType(chunk.getChunkType());
         vo.setHeadingPath(chunk.getHeadingPath());
+        vo.setPageNo(chunk.getPageStart());
+        vo.setPageEnd(chunk.getPageEnd());
         String snippet = SearchSnippetHighlighter.snippet(chunk.getText());
         vo.setSnippet(snippet);
         vo.setHighlights(SearchSnippetHighlighter.highlights(snippet, query));
