@@ -336,8 +336,29 @@ free-knowledge 用 `page/`、`embedding/`、`qdrant/`；free-page 用 `knowledge
   `AI_HOST_ALLOWLIST` 为空时信任当前 `base-url`。
   `max_tokens` **包含 reasoning token**，太小会得到空 content + `finish_reason=length`；
   页面场景要回吐整份 PageSchema，默认 `max-tokens: 131072`（结构化场景 8192/12288）。
-- 评测基线（P2 生成质量看板）：`GET /api/ai/eval/drift/{status,latest,runs,trend,detail}`
-  只读；`POST /api/ai/eval/drift/publish` 由 `docs/eval/live-gate.mjs` 跑完自动调用。
+- 自成长看板（P1）：`GET /api/ai/eval/growth/{summary,trend}` 只读，数据来自 Mongo
+  `ai_gen_metrics`——**每次生成**完成时由 `AiChatServiceImpl.recordGrowthMetric` 落一条轻量记录
+  （场景 / 错误数 / 警告码 / 自修轮数 / 耗时 / 指纹，不存 schema 与 prompt 原文）。
+  与 `drift/*` 的分工：drift 是「跑评测」的宏观基线（一年几十条），growth 是「每次生成」的微观观测
+  （一天几十条）。指标口径：`errorFreeRate`（零校验错误比例）、`avgWarnings`、`propTypeRate`
+  （出现 `PROP_TYPE` 的比例，当前最大劣化来源）、`avgRepairRounds`。
+  ⚠️ **`fingerprint`（= 模型 + promptVersion + 场景）变化时前端必须断开折线**，
+  否则换模型 / 改 prompt 会被画成同一条曲线，趋势是假的。
+  ⚠️ 无数据时字段为 `null` 而非 0（`code` 仍为 0），前端据 `sampleCount === 0` 显示空态。
+  组件知识指标（平均置信度 / useWhen 覆盖率）不在这个接口里，由前端另调
+  `GET /api/knowledge/components/knowledge/stats` 合并——避免为一个展示指标引入跨服务 token 依赖。
+  前端契约见 `docs/前端对接-AI自成长看板.md`。
+- 参考页面选样（`PageReferenceServiceImpl`）：**必须走 `rq_page_index` 的 `ft_page_summary`
+  ngram 全文索引**（`RqPageIndexMapper.searchByFulltext`），不能用 `LIKE`。
+  需求是整句中文，`LIKE '%整句%'` 恒为 0 命中，旧实现因此退回「最近索引的 N 个」，
+  等于每轮都给模型看几个与需求无关的页面——那不是缺少帮助，是主动误导。
+  ⚠️ **零命中时返回空，不回退**（宁空勿错）；只有「无 query 只有 moduleId」时才允许按最近取。
+  另有两道精度护栏：`knowledge.reference.min-ratio`（默认 0.35，丢弃低于本次最高分该比例的候选）
+  与通用词剔除（`系统/页面/组件/生成` 等，见 `GENERIC_TERMS`——ngram 只看 2-gram，
+  「系统里有哪些组件」会因"组件"二字命中任何页面，剔除后无可检索内容则返回空）。
+  验收脚本 `scripts/check-reference-selection.py`（需 `KNOWLEDGE_INTERNAL_TOKEN`）。
+- 评测基线（P2 生成质量看板）：`GET /api/ai/eval/drift/{status,latest,runs,trend,detail}` 只读；
+  `POST /api/ai/eval/drift/publish` 由 `docs/eval/live-gate.mjs` 跑完自动调用。
   数据**优先读 Mongo `ai_eval_runs`**（`payloadJson` 存 schema/apply/gate/drift/cases 五段，
   同 `runId` 覆盖幂等），读不到再回落磁盘 `ai.eval.live-root`（默认 `../docs/eval/live`），
   合并时同 `runId` 以 Mongo 为准、按 `generatedAt` 倒序。因为落库了，**jar / 容器部署不需要挂
