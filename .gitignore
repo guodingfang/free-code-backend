@@ -39,3 +39,9 @@ build/
 
 ### 本地 compose 覆盖（端口/调试，禁止提交） ###
 docker-compose.override.yml
+
+### 本地 java -jar 启动的 stdout/stderr（排查用，禁止提交） ###
+logs/
+
+### scripts/run-*.ps1 -Detach 的 pid 与日志（本地产物，禁止提交） ###
+.run/

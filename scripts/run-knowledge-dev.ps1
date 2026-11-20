@@ -1,4 +1,4 @@
-﻿<#
+<#
 .SYNOPSIS
   Start free-knowledge (8084) locally with OCR / Yuque / embedding env vars set.
 
@@ -28,11 +28,27 @@
   Explicitly disable one capability (for troubleshooting).
 
 .PARAMETER SkipEmbedding
+
   Disable embedding + Qdrant (saves resources when only testing OCR / Yuque).
+
+.PARAMETER Detach
+
+  Start java as a detached process and return immediately, instead of running in
+  the foreground.
+
+  Why this exists: when this script runs in the foreground (`& $java ...`), java is
+  a child of this PowerShell process. If the caller is a background job / task that
+  gets stopped (DSH job cleanup, closed terminal, stopped IDE run config), the whole
+  process tree is killed and the service silently disappears. Detach breaks that
+  parent link so the service keeps running.
+
+  The pid is written to <repo>/.run/free-knowledge.pid, so you can stop it later
+  without hunting for the port owner.
 
 .EXAMPLE
   pwsh -File scripts/run-knowledge-dev.ps1
   pwsh -File scripts/run-knowledge-dev.ps1 -NoYuque -SkipEmbedding
+  pwsh -File scripts/run-knowledge-dev.ps1 -Detach
 #>
 param(
     [string]$Jar = "",
@@ -40,7 +56,8 @@ param(
     [switch]$NoOcr,
     [switch]$NoYuque,
     [switch]$NoConfluence,
-    [switch]$SkipEmbedding
+    [switch]$SkipEmbedding,
+    [switch]$Detach
 )
 
 $ErrorActionPreference = 'Stop'
@@ -139,5 +156,74 @@ if ($SkipEmbedding) {
 Write-Host ''
 Write-Host "starting free-knowledge on :$Port  jar=$Jar"
 Write-Host '------------------------------------------------------------'
+
+if ($Detach) {
+    # Detached: java must not be a child of this shell, otherwise stopping the
+    # caller (job / terminal / IDE run config) takes the service down with it.
+    $logDir = Join-Path $root '.run'
+    New-Item -ItemType Directory -Force -Path $logDir | Out-Null
+    $outLog = Join-Path $logDir 'free-knowledge.out.log'
+    $errLog = Join-Path $logDir 'free-knowledge.err.log'
+    $proc = Start-Process -FilePath $java `
+        -ArgumentList '-Dfile.encoding=UTF-8', '-jar', $Jar `
+        -RedirectStandardOutput $outLog -RedirectStandardError $errLog `
+        -WindowStyle Hidden -PassThru
+    $pidFile = Join-Path $logDir 'free-knowledge.pid'
+    Set-Content -Path $pidFile -Value $proc.Id -Encoding ASCII
+
+    # Do not trust "Start-Process returned" as "it started". Spring Boot binds the
+    # port several seconds in, so a short liveness check misses the common failure
+    # (port taken) and leaves a pid file pointing at a dead process while an older
+    # instance keeps serving WITHOUT this script's env vars.
+    #
+    # Judge only by OUR OWN log: probing /health could hit the other instance and
+    # look like success.
+    $startedPattern = 'Started KnowledgeApplication'
+    $failedPattern = 'APPLICATION FAILED TO START'
+    $healthy = $false
+    $deadline = (Get-Date).AddSeconds(120)
+    while ((Get-Date) -lt $deadline) {
+        if ($proc.HasExited) { break }
+        $tail = Get-Content $outLog -ErrorAction SilentlyContinue
+        if ($tail -and ($tail | Select-String -SimpleMatch $failedPattern -Quiet)) { break }
+        if ($tail -and ($tail | Select-String -SimpleMatch $startedPattern -Quiet)) {
+            $healthy = $true
+            break
+        }
+        Start-Sleep -Seconds 2
+    }
+
+    if (-not $healthy) {
+        Remove-Item $pidFile -Force -ErrorAction SilentlyContinue
+        Write-Host 'FAILED: free-knowledge did not start.' -ForegroundColor Red
+        $owner = Get-NetTCPConnection -State Listen -LocalPort $Port -ErrorAction SilentlyContinue |
+            Select-Object -First 1
+        if ($owner -and $owner.OwningProcess -ne $proc.Id) {
+            Write-Host ''
+            Write-Host "Port $Port is held by pid $($owner.OwningProcess)."
+            $oc = Get-CimInstance Win32_Process -Filter "ProcessId=$($owner.OwningProcess)" -ErrorAction SilentlyContinue
+            if ($oc -and $oc.CommandLine) { Write-Host "  $($oc.CommandLine)" }
+            Write-Host 'That instance does NOT have this script env vars (OCR / Yuque may be off).'
+            Write-Host 'Stop it first, then re-run:'
+            Write-Host "  Stop-Process -Id $($owner.OwningProcess) -Force"
+        }
+        Write-Host ''
+        Write-Host "Last lines of $outLog :"
+        Get-Content $outLog -ErrorAction SilentlyContinue | Select-Object -Last 15 |
+            ForEach-Object { Write-Host "  $_" }
+        exit 1
+    }
+
+    Write-Host "detached pid=$($proc.Id)  (started OK)"
+    Write-Host "  stdout -> $outLog"
+    Write-Host "  stderr -> $errLog"
+    Write-Host "  pidfile -> $pidFile"
+    Write-Host ''
+    Write-Host 'Tail the log with:'
+    Write-Host "  Get-Content '$outLog' -Wait -Tail 50"
+    Write-Host 'Stop it with:'
+    Write-Host "  Stop-Process -Id (Get-Content '$pidFile')"
+    exit 0
+}
 
 & $java '-Dfile.encoding=UTF-8' -jar $Jar
