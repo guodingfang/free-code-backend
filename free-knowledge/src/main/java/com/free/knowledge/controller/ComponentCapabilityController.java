@@ -1,6 +1,7 @@
 package com.free.knowledge.controller;
 
 import com.free.common.core.R;
+import com.free.common.security.RequirePerm;
 import com.free.knowledge.model.dto.ComponentCapabilityListDTO;
 import com.free.knowledge.service.ComponentCapabilityService;
 import io.swagger.v3.oas.annotations.Operation;
@@ -35,9 +36,19 @@ public class ComponentCapabilityController {
         return R.ok(componentCapabilityService.detail(type));
     }
 
+    @Operation(summary = "组件知识统计",
+            description = "组件总数、平均置信度、useWhen / semanticDesc 覆盖率；"
+                    + "用于 AI 自成长看板判断「组件知识是否在积累」。"
+                    + "avgConfidence 长期停在 0.3 说明知识自生长没有生效")
+    @GetMapping("/knowledge/stats")
+    public R<?> knowledgeStats() {
+        return R.ok(componentCapabilityService.stats());
+    }
+
     @Operation(summary = "同步组件能力",
             description = "从 free-page POST /api/components/list（includeSchema=1）拉取已发布组件并 upsert；"
                     + "用组件描述符派生契约。schemaSource 为 registry / manual 的契约不会被覆盖")
+    @RequirePerm("knowledge:ops:manage")
     @PostMapping("/sync")
     public R<?> sync() {
         return R.ok(componentCapabilityService.sync());

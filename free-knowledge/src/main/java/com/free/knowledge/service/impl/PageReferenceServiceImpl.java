@@ -1,6 +1,7 @@
 package com.free.knowledge.service.impl;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+import com.free.knowledge.config.KnowledgeProperties;
 import com.free.knowledge.mapper.RqPageIndexMapper;
 import com.free.knowledge.model.document.PageLogicDoc;
 import com.free.knowledge.model.dto.PageReferenceQueryDTO;
@@ -46,6 +47,7 @@ public class PageReferenceServiceImpl implements PageReferenceService {
 
     private final RqPageIndexMapper pageIndexMapper;
     private final MongoTemplate mongoTemplate;
+    private final KnowledgeProperties properties;
 
     @Override
     public List<PageReferenceVO> reference(PageReferenceQueryDTO dto) {
@@ -57,22 +59,7 @@ public class PageReferenceServiceImpl implements PageReferenceService {
                 ? rawKeyword.substring(0, 100) : rawKeyword;
         Long moduleId = dto == null ? null : dto.getModuleId();
 
-        LambdaQueryWrapper<RqPageIndex> wrapper = new LambdaQueryWrapper<RqPageIndex>()
-                .eq(moduleId != null, RqPageIndex::getModuleId, moduleId)
-                .and(keyword != null, w -> w
-                        .like(RqPageIndex::getPageName, keyword)
-                        .or()
-                        .like(RqPageIndex::getSummary, keyword))
-                .orderByDesc(RqPageIndex::getLastIndexedAt)
-                .last("LIMIT " + limit);
-        List<RqPageIndex> indexes = pageIndexMapper.selectList(wrapper);
-        // 整句需求通常匹配不到页面名：同模块内退回“最近索引的页面”
-        if (indexes.isEmpty() && keyword != null && moduleId != null) {
-            indexes = pageIndexMapper.selectList(new LambdaQueryWrapper<RqPageIndex>()
-                    .eq(RqPageIndex::getModuleId, moduleId)
-                    .orderByDesc(RqPageIndex::getLastIndexedAt)
-                    .last("LIMIT " + limit));
-        }
+        List<RqPageIndex> indexes = selectIndexes(keyword, moduleId, limit);
         if (indexes.isEmpty()) {
             return List.of();
         }
@@ -85,6 +72,75 @@ public class PageReferenceServiceImpl implements PageReferenceService {
             result.add(toVO(index, logic));
         }
         return result;
+    }
+
+    /**
+     * 选出这次生成要参考哪些页面。
+     * <p>
+     * 有需求原文时走 ngram 全文索引（{@code ft_page_summary}），按相关度取；
+     * 没有原文（只有 moduleId）时才允许按模块取最近索引的页面——那时「最近」至少不算错，
+     * 因为没有可比对的需求。
+     * <p>
+     * ⚠️ 关键：**有原文但零命中时返回空，不回退到「最近 N 个」**。
+     * 旧实现回退了，于是每轮生成都给模型 3 个碰巧最近索引、与需求无关的页面当范例，
+     * 这会把模型往错误写法上带。宁可没有示例，也不要错误的示例。
+     */
+    /**
+     * 需求里没有区分度的通用词。ngram 只看 2-gram 是否出现，不看语义，
+     * 因此「系统里有哪些组件」会因为摘要里的"组件"二字命中任何页面。
+     * <p>
+     * 只剔除**纯功能词**（不含任何业务含义的），保留「营收 / 明细 / 趋势 / 排行」这类业务词。
+     * 剔完剩余长度不足 2 字时视为「这条需求没有可检索内容」，返回空 —— 这才是正确行为：
+     * 闲聊 / 问答类请求本来就不该拿页面当范例。
+     * <p>
+     * 这是语料很少时的必要补丁；语料变多后 IDF 会自然压低通用词的权重，
+     * 到那时可以把这份名单收窄。
+     */
+    private static final List<String> GENERIC_TERMS = List.of(
+            "一个", "一些", "哪些", "什么", "怎么", "如何", "帮我", "请", "麻烦",
+            "需要", "可以", "想要", "我要", "给我", "生成", "做",
+            "系统", "页面", "组件", "功能", "模块", "东西", "内容"
+    );
+
+    /**
+     * 剔除通用词后返回可检索的核心需求；没有实质内容时返回 null。
+     */
+    private static String coreKeyword(String keyword) {
+        String core = keyword;
+        for (String term : GENERIC_TERMS) {
+            core = core.replace(term, " ");
+        }
+        core = core.replaceAll("[\\s，。、；：！？,.;:!?\"'（）()\\[\\]]+", "");
+        return core.length() < 2 ? null : core;
+    }
+
+    private List<RqPageIndex> selectIndexes(String keyword, Long moduleId, int limit) {
+        if (StringUtils.hasText(keyword)) {
+            String core = coreKeyword(keyword);
+            if (core == null) {
+                log.debug("参考页面：需求剔除通用词后无可检索内容，本次不给示例。keyword={}", keyword);
+                return List.of();
+            }
+            double minRatio = properties.getReference().getMinRatio();
+            try {
+                List<RqPageIndex> matched = pageIndexMapper.searchByFulltext(
+                        core, moduleId, limit, minRatio);
+                if (matched != null && !matched.isEmpty()) {
+                    return matched;
+                }
+                log.debug("参考页面：全文检索零命中，本次不给示例。moduleId={}, core={}",
+                        moduleId, core);
+            } catch (RuntimeException e) {
+                // 全文索引不可用（如建表脚本未执行）时降级为「无示例」，不阻断生成
+                log.warn("参考页面全文检索失败，本次不给示例: {}", e.getMessage());
+            }
+            return List.of();
+        }
+        LambdaQueryWrapper<RqPageIndex> wrapper = new LambdaQueryWrapper<RqPageIndex>()
+                .eq(moduleId != null, RqPageIndex::getModuleId, moduleId)
+                .orderByDesc(RqPageIndex::getLastIndexedAt)
+                .last("LIMIT " + limit);
+        return pageIndexMapper.selectList(wrapper);
     }
 
     private PageLogicDoc loadLogic(RqPageIndex index) {

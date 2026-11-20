@@ -12,6 +12,7 @@ import com.free.ai.service.support.SseEventWriter;
 import com.free.ai.service.support.DeltaPacer;
 import com.free.ai.service.AiChatService;
 import com.free.ai.service.ConversationService;
+import com.free.ai.service.EvalGrowthService;
 import com.free.ai.service.QuotaService;
 import com.free.ai.service.PageRepairService;
 import com.free.ai.service.PageParseRepairService;
@@ -25,6 +26,7 @@ import com.free.ai.client.chat.MappedError;
 import com.free.ai.client.chat.UpstreamErrorMapper;
 import com.free.ai.config.AiProperties;
 import com.free.ai.model.document.AiConversationDoc;
+import com.free.ai.model.document.AiGenMetric;
 import com.free.ai.model.document.AiMessageDoc;
 import com.free.ai.model.dto.ChatStreamDTO;
 import com.free.ai.model.vo.AiConfigVO;
@@ -42,7 +44,7 @@ import com.free.ai.semantic.PlatformResourceCatalog;
 import com.free.ai.semantic.SemanticContextEnricher;
 import com.free.ai.support.AiJson;
 import com.free.ai.validation.PageSchemaValidator;
-import com.free.ai.validation.ValidationResult;
+import com.free.ai.validation.ValidationIssue;import com.free.ai.validation.ValidationResult;
 import com.free.common.constant.ResultCode;
 import com.free.common.exception.BusinessException;
 import lombok.RequiredArgsConstructor;
@@ -100,6 +102,7 @@ public class AiChatServiceImpl implements AiChatService {
     private final ComponentStyleNormalizer componentStyleNormalizer;
     private final ScheduledExecutorService aiHeartbeatScheduler;
     private final Semaphore aiStreamSemaphore;
+    private final EvalGrowthService evalGrowthService;
 
     public AiConfigVO config() {
         boolean enabled = isConfigured();
@@ -480,6 +483,8 @@ public class AiChatServiceImpl implements AiChatService {
         state.writer.complete();
         release(state, usage.totalTokens());
 
+        recordGrowthMetric(state, parsed, durationMs, usage.totalTokens(), truncated);
+
         if (sent) {
             log.info("AI 流完成 conversationId={}, scene={}, model={}, tokens={}, durationMs={}, resultType={}, saved={}",
                     state.conversationId, state.sceneCode, state.requestedModel,
@@ -763,6 +768,71 @@ public class AiChatServiceImpl implements AiChatService {
         quotaService.addTokens(state.ticket, totalTokens);
         quotaService.release(state.ticket);
         aiStreamSemaphore.release();
+    }
+
+    /**
+     * 记录一次生成的观测点（自成长看板的数据来源）。
+     * <p>
+     * 只记判定指标，不存 schema / prompt 原文：单条几百字节，
+     * 一天几十条也撑不爆 Mongo。
+     * <p>
+     * 指纹 = 模型 + prompt 版本 + 场景。它把「指标变化」归因到具体变量；
+     * 没有它，换模型与改 prompt 会落在同一条曲线上，趋势等于噪声。
+     */
+    private void recordGrowthMetric(StreamState state, ParsedResult parsed,
+                                    long durationMs, int totalTokens, boolean truncated) {
+        try {
+            AiGenMetric metric = new AiGenMetric();
+            metric.setScene(state.sceneCode);
+            metric.setUserId(state.userId);
+            metric.setRepairRounds(state.repairRounds);
+            metric.setParseRepaired(state.parseRepairRounds > 0);
+            metric.setTruncated(truncated);
+            metric.setLatencyMs(durationMs);
+            metric.setTotalTokens(totalTokens);
+            metric.setModel(state.requestedModel);
+
+            ValidationResult validation = parsed.getValidation();
+            if (validation != null) {
+                metric.setErrorCount(validation.getErrors() == null ? 0 : validation.getErrors().size());
+                metric.setWarningCount(validation.getWarnings() == null ? 0 : validation.getWarnings().size());
+                metric.setErrorCodes(codes(validation.getErrors()));
+                metric.setWarningCodes(codes(validation.getWarnings()));
+            }
+
+            // promptVersion 在 StreamState 里已有（场景 handler 提供），不必再查注册表
+            metric.setPromptVersion(state.promptVersion);
+            metric.setFingerprint(fingerprint(state.requestedModel, state.promptVersion, state.sceneCode));
+            metric.setCreatedAt(LocalDateTime.now());
+            evalGrowthService.record(metric);
+        } catch (RuntimeException e) {
+            // 埋点是旁路，任何异常都不能影响已经发送成功的结果
+            log.warn("生成指标记录失败 scene={}: {}", state.sceneCode, e.getMessage());
+        }
+    }
+
+    /** 环境指纹：只有这三项都相同，两次生成的指标才可直接比较 */
+    private static String fingerprint(String model, String promptVersion, String scene) {
+        String raw = (model == null ? "-" : model)
+                + "|" + (promptVersion == null ? "-" : promptVersion)
+                + "|" + (scene == null ? "-" : scene);
+        return Integer.toHexString(raw.hashCode());
+    }
+
+    private static List<String> codes(List<ValidationIssue> issues) {
+        if (issues == null || issues.isEmpty()) {
+            return new ArrayList<>();
+        }
+        List<String> codes = new ArrayList<>();
+        for (ValidationIssue issue : issues) {
+            if (issue == null || issue.getCode() == null || issue.getCode().isBlank()) {
+                continue;
+            }
+            if (!codes.contains(issue.getCode())) {
+                codes.add(issue.getCode());
+            }
+        }
+        return codes;
     }
 
     /** 兜底释放时用：从已收到的内容重新估算 token，避免依赖可能还没算出来的局部变量 */

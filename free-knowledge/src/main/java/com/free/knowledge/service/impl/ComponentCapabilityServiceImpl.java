@@ -1,6 +1,7 @@
 package com.free.knowledge.service.impl;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
 import com.baomidou.mybatisplus.core.toolkit.Wrappers;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.free.common.constant.ResultCode;
@@ -213,5 +214,47 @@ public class ComponentCapabilityServiceImpl implements ComponentCapabilityServic
             return null;
         }
         return value.length() <= max ? value : value.substring(0, max);
+    }
+
+    @Override
+    public Map<String, Object> stats() {
+        Map<String, Object> result = new HashMap<>();
+        try {
+            // 一条 SQL 出全部计数：避免为了一个看板开 N 次查询
+            QueryWrapper<RqComponentCapability> wrapper = new QueryWrapper<RqComponentCapability>()
+                    .select("COUNT(*) AS total",
+                            "AVG(confidence) AS avgConfidence",
+                            "SUM(CASE WHEN use_when IS NOT NULL AND use_when <> '' THEN 1 ELSE 0 END)"
+                                    + " AS withUseWhen",
+                            "SUM(CASE WHEN semantic_desc IS NOT NULL AND semantic_desc <> '' THEN 1 ELSE 0 END)"
+                                    + " AS withSemanticDesc");
+            List<Map<String, Object>> rows = mapper.selectMaps(wrapper);
+            Map<String, Object> row = rows == null || rows.isEmpty() ? Map.of() : rows.get(0);
+            long total = number(row.get("total")).longValue();
+            result.put("componentCount", total);
+            result.put("avgConfidence", round(number(row.get("avgConfidence"))));
+            result.put("withUseWhenCount", number(row.get("withUseWhen")).longValue());
+            result.put("withSemanticDescCount", number(row.get("withSemanticDesc")).longValue());
+            result.put("useWhenCoverage", total == 0 ? 0.0
+                    : round((double) number(row.get("withUseWhen")).longValue() / total));
+        } catch (RuntimeException e) {
+            log.warn("组件知识统计失败: {}", e.getMessage());
+            result.put("componentCount", 0);
+            result.put("avgConfidence", 0.0);
+            result.put("withUseWhenCount", 0);
+            result.put("withSemanticDescCount", 0);
+            result.put("useWhenCoverage", 0.0);
+        }
+        return result;
+    }
+
+    private static Number number(Object value) {
+        return value instanceof Number num ? num : BigDecimal.ZERO;
+    }
+
+    private static double round(Number value) {
+        return BigDecimal.valueOf(value.doubleValue())
+                .setScale(4, java.math.RoundingMode.HALF_UP)
+                .doubleValue();
     }
 }

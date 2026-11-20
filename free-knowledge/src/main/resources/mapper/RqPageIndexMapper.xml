@@ -1,0 +1,44 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
+        "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.free.knowledge.mapper.RqPageIndexMapper">
+
+    <!--
+      参考页面选样：走 `ft_page_summary`（page_name + summary，ngram 解析器）。
+
+      为什么不用 LIKE：
+        需求是整句中文（"做一个营收分析页，支持按交易单元、日期和交易类型筛选…"），
+        LIKE '%整句%' 在真实数据上恒为 0 命中，旧实现因此退回「最近索引的 N 个」，
+        每轮都给模型看与需求无关的页面。ngram 按 2-gram 切分，中文无需分词即可召回。
+
+      为什么还要相关性门槛：
+        ngram 会让通用词（组件 / 页面 / 系统）也命中。实测「系统里有哪些组件」
+        对只有 1 条记录的库也能拿到分数（摘要里含"共 24 个组件"）。
+        因此取本次候选里的最高分做参照，低于 minRatio × maxScore 的丢弃。
+
+      ⚠️ 语料极少时（如库里只有 1 个页面），相对门槛无法区分相关与不相关，
+         此时 few-shot 本身没有价值；真正的精度来自语料变多后 IDF 自然抑制通用词。
+
+      排序：全文相关度 → component_count（结构越完整越适合当范例）→ 新鲜度
+    -->
+    <select id="searchByFulltext" resultType="com.free.knowledge.model.entity.RqPageIndex">
+        WITH scored AS (
+            SELECT i.*,
+                   MATCH(i.page_name, i.summary) AGAINST (#{query} IN NATURAL LANGUAGE MODE) AS ft_score
+            FROM rq_page_index i
+            WHERE i.deleted = 0
+              AND MATCH(i.page_name, i.summary) AGAINST (#{query} IN NATURAL LANGUAGE MODE) &gt; 0
+            <if test="moduleId != null">
+                AND i.module_id = #{moduleId}
+            </if>
+        )
+        SELECT scored.*
+        FROM scored
+        WHERE scored.ft_score &gt;= (SELECT MAX(s.ft_score) FROM scored s) * #{minRatio}
+        ORDER BY scored.ft_score DESC,
+                 scored.component_count DESC,
+                 scored.last_indexed_at DESC
+        LIMIT #{limit}
+    </select>
+
+</mapper>

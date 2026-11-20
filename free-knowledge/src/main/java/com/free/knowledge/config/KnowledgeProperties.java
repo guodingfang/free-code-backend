@@ -30,6 +30,22 @@ public class KnowledgeProperties {
     private Confluence confluence = new Confluence();
     private Ocr ocr = new Ocr();
     private Yuque yuque = new Yuque();
+    private Reference reference = new Reference();
+
+    /**
+     * 参考页面（供 free-ai 规划时做 few-shot）。
+     */
+    @Data
+    public static class Reference {
+        /**
+         * 相关性门槛：丢弃低于「本次最高分 × minRatio」的候选。
+         * <p>
+         * ngram 会让「组件 / 页面 / 系统」这类通用词也命中，实测「系统里有哪些组件」
+         * 对只有 1 条记录的库也能拿到分数。用相对门槛把它们压掉。
+         * 设 0 表示不做过滤（不推荐，等于只看是否命中）。
+         */
+        private double minRatio = 0.35;
+    }
 
     @Data
     public static class Ingest {
