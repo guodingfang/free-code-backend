@@ -10,6 +10,7 @@ import com.free.knowledge.client.yuque.YuqueClient;
 import com.free.knowledge.client.yuque.YuqueMarkdownNormalizer;
 import com.free.knowledge.config.KnowledgeProperties;
 import com.free.knowledge.model.command.DocumentImportCommand;
+import com.free.knowledge.model.command.OcrVersionMeta;
 import com.free.knowledge.model.dto.ConfluenceImportDTO;
 import com.free.knowledge.model.dto.DocumentUploadDTO;
 import com.free.knowledge.model.vo.ImportResultVO;
@@ -264,5 +265,83 @@ class DocumentSourceServiceImplTest {
                 .isInstanceOfSatisfying(BusinessException.class,
                         e -> assertThat(e.getCode()).isEqualTo(ResultCode.PARAM_ERROR.getCode()));
         verify(documentService, never()).importMarkdown(any(), any(), any());
+    }
+
+    @Test
+    void syncOcrUploadStoresOriginalSoOriginalPreviewWorks() {
+        // 图片只走同步 OCR；若不存原件，「查看原页」在图片/小扫描件上不可用
+        when(registry.detect(any())).thenReturn(DocumentFormat.IMAGE);
+        when(registry.parse(any())).thenReturn(new DocumentParseResult(
+                "截图正文", DocumentFormat.IMAGE, "image-ocr", "ocr-v1-abc", null, List.of()));
+        ImportResultVO imported = new ImportResultVO();
+        imported.setDocumentId(500L);
+        imported.setVersion(1);
+        when(documentService.importMarkdown(any(), eq(7L), eq("tester"))).thenReturn(imported);
+        when(originalFileStore.store(any(), anyString(), anyString(), eq(500L), eq(1)))
+                .thenReturn(new OriginalFileStore.StoredOriginal("ref-1", 1024L, "sha-1"));
+
+        DocumentUploadDTO dto = new DocumentUploadDTO();
+        MockMultipartFile file = new MockMultipartFile(
+                "file", "shot.png", "image/png", pngBytes());
+
+        ImportResultVO result = service.upload(file, dto, 7L, "tester");
+
+        ArgumentCaptor<OcrVersionMeta> meta = ArgumentCaptor.forClass(OcrVersionMeta.class);
+        verify(documentService).attachOcrMeta(eq(500L), eq(1), meta.capture());
+        assertThat(meta.getValue().originalRef()).isEqualTo("ref-1");
+        assertThat(meta.getValue().originalSha256()).isEqualTo("sha-1");
+        // 图片固定 1 页
+        assertThat(meta.getValue().pageCount()).isEqualTo(1);
+        // 响应里也要把页数带上，前端不用再查一次
+        assertThat(result.getPageCount()).isEqualTo(1);
+    }
+
+    @Test
+    void nonOcrUploadDoesNotStoreOriginal() throws Exception {
+        when(registry.parse(any())).thenReturn(new DocumentParseResult(
+                "# 需求", DocumentFormat.PDF, "pdf", "pdf-v1", null, List.of()));
+        when(documentService.importMarkdown(any(), any(), any())).thenReturn(new ImportResultVO());
+
+        DocumentUploadDTO dto = new DocumentUploadDTO();
+        MockMultipartFile file = new MockMultipartFile(
+                "file", "a.pdf", "application/pdf", "%PDF-1.7".getBytes(StandardCharsets.UTF_8));
+
+        service.upload(file, dto, 7L, "tester");
+
+        // 数字 PDF 有文本层，不需要原件
+        verify(originalFileStore, never()).store(any(), any(), any(), any(), any());
+        verify(documentService, never()).attachOcrMeta(any(), any(), any());
+    }
+
+    @Test
+    void originalStoreFailureDoesNotBreakImport() throws Exception {
+        when(registry.detect(any())).thenReturn(DocumentFormat.IMAGE);
+        when(registry.parse(any())).thenReturn(new DocumentParseResult(
+                "截图正文", DocumentFormat.IMAGE, "image-ocr", "ocr-v1-abc", null, List.of()));
+        ImportResultVO imported = new ImportResultVO();
+        imported.setDocumentId(500L);
+        imported.setVersion(1);
+        when(documentService.importMarkdown(any(), any(), any())).thenReturn(imported);
+        when(originalFileStore.store(any(), any(), any(), any(), any()))
+                .thenThrow(new IllegalStateException("mongo down"));
+
+        DocumentUploadDTO dto = new DocumentUploadDTO();
+        MockMultipartFile file = new MockMultipartFile(
+                "file", "shot.png", "image/png", pngBytes());
+
+        // 原件存不下只告警，不能让用户重传一次
+        assertThat(service.upload(file, dto, 7L, "tester")).isNotNull();
+        verify(documentService).importMarkdown(any(), any(), any());
+    }
+
+    private byte[] pngBytes() {
+        try (java.io.ByteArrayOutputStream out = new java.io.ByteArrayOutputStream()) {
+            javax.imageio.ImageIO.write(
+                    new java.awt.image.BufferedImage(10, 10,
+                            java.awt.image.BufferedImage.TYPE_INT_RGB), "png", out);
+            return out.toByteArray();
+        } catch (java.io.IOException e) {
+            throw new IllegalStateException(e);
+        }
     }
 }

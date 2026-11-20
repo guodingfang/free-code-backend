@@ -9,6 +9,7 @@ import com.free.knowledge.client.yuque.YuqueMarkdownNormalizer;
 import com.free.knowledge.config.KnowledgeProperties;
 import com.free.knowledge.model.command.DocumentImportCommand;
 import com.free.knowledge.model.command.DocumentStagingCommand;
+import com.free.knowledge.model.command.OcrVersionMeta;
 import com.free.knowledge.model.dto.ConfluenceImportDTO;
 import com.free.knowledge.model.dto.DocumentOcrPayload;
 import com.free.knowledge.model.dto.DocumentUploadDTO;
@@ -118,7 +119,47 @@ public class DocumentSourceServiceImpl implements DocumentSourceService {
                 null,
                 HashUtils.sha256(bytes).substring(0, 16),
                 true);
-        return documentService.importMarkdown(command, userId, username);
+        ImportResultVO result = documentService.importMarkdown(command, userId, username);
+        // 同步走 OCR 的文档也要存原件，否则「查看原页」只有异步大文件可用 ——
+        // 而图片和 ≤maxSyncPages 的扫描件全走同步，等于最常用的场景看不了原页。
+        attachOriginalForSyncOcr(parsed.parserId(), format, bytes, fileName,
+                input.mediaType(), result, properties);
+        return result;
+    }
+
+    /**
+     * 同步 OCR 路径补写原件与页数。
+     * <p>
+     * 失败只告警：原件是增强能力，不能因为存不下就让用户重新上传一次。
+     */
+    private void attachOriginalForSyncOcr(String parserId, DocumentFormat format, byte[] bytes,
+                                          String fileName, String contentType,
+                                          ImportResultVO result, KnowledgeProperties config) {
+        if (result == null || result.getDocumentId() == null || result.getVersion() == null
+                || result.getVersion() <= 0) {
+            return;
+        }
+        if (!isOcrParser(parserId) || !config.getOcr().isStoreOriginal()) {
+            return;
+        }
+        try {
+            int pageCount = format == DocumentFormat.IMAGE
+                    ? 1
+                    : PdfInspector.inspect(bytes).pageCount();
+            OriginalFileStore.StoredOriginal stored = originalFileStore.store(
+                    bytes, fileName, contentType, result.getDocumentId(), result.getVersion());
+            documentService.attachOcrMeta(result.getDocumentId(), result.getVersion(),
+                    new OcrVersionMeta(pageCount > 0 ? pageCount : null,
+                            stored.ref(), stored.size(), stored.sha256()));
+            result.setPageCount(pageCount > 0 ? pageCount : null);
+        } catch (RuntimeException e) {
+            log.warn("同步 OCR 文档补写原件失败（不影响入库）: documentId={}, error={}",
+                    result.getDocumentId(), e.getMessage());
+        }
+    }
+
+    private boolean isOcrParser(String parserId) {
+        return parserId != null && parserId.endsWith("-ocr");
     }
 
     /** OCR 模式：auto 走「文本层优先」，force 跳过文本层，off 完全禁用 */

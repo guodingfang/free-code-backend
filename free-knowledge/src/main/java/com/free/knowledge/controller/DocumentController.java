@@ -182,9 +182,15 @@ public class DocumentController {
         byte[] content = originalFileStore.load(original.ref())
                 .orElseThrow(() -> new BusinessException(ResultCode.NOT_FOUND,
                         "原件不存在或已被清理"));
-        if (page == null) {
+        // 图片文档只有 1 页，原图本身就是"第 1 页"，不应该走 PDF 渲染
+        if (page == null || isImageOriginal(original.fileName(), content)) {
+            if (page != null && page != 1) {
+                throw new BusinessException(ResultCode.PARAM_ERROR,
+                        "图片文档只有 1 页，page 只能是 1");
+            }
+            MediaType mediaType = detectImageMediaType(content);
             return ResponseEntity.ok()
-                    .contentType(MediaType.APPLICATION_OCTET_STREAM)
+                    .contentType(mediaType)
                     .header("Content-Disposition",
                             "inline; filename=\"original-" + id + "\"")
                     .body(content);
@@ -195,6 +201,28 @@ public class DocumentController {
                 .header("Content-Disposition",
                         "inline; filename=\"page-" + page + ".jpg\"")
                 .body(image);
+    }
+
+    /** 原件本身就是图片（扫描件 PDF 才需要渲染成页图） */
+    private boolean isImageOriginal(String fileName, byte[] content) {
+        if (fileName != null) {
+            String lower = fileName.toLowerCase(java.util.Locale.ROOT);
+            if (lower.endsWith(".png") || lower.endsWith(".jpg") || lower.endsWith(".jpeg")
+                    || lower.endsWith(".bmp") || lower.endsWith(".tif") || lower.endsWith(".tiff")) {
+                return true;
+            }
+        }
+        // 文件名不可靠时按魔数兜底（PDF 一定以 %PDF- 开头）
+        return content.length >= 4
+                && !(content[0] == '%' && content[1] == 'P' && content[2] == 'D' && content[3] == 'F');
+    }
+
+    private MediaType detectImageMediaType(byte[] content) {
+        if (content.length >= 3 && (content[0] & 0xFF) == 0xFF
+                && (content[1] & 0xFF) == 0xD8 && (content[2] & 0xFF) == 0xFF) {
+            return MediaType.IMAGE_JPEG;
+        }
+        return MediaType.IMAGE_PNG;
     }
 
     @Operation(summary = "切块分页",
