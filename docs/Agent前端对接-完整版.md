@@ -776,7 +776,23 @@ GET /api/agent/conversations/{id}
   "data": {
     "conversation": {},
     "messages": [
-      { "role": "user", "content": "生成营收页面", "run_id": "uuid" },
+      {
+        "role": "user",
+        "content": "按这张截图生成页面",
+        "run_id": "uuid",
+        "image_ids": ["6aff9f1a77f96942514a31c0"],
+        "images": [
+          {
+            "imageId": "6aff9f1a77f96942514a31c0",
+            "filename": "出清方案管理.png",
+            "contentType": "image/png",
+            "size": 546229,
+            "width": 3840,
+            "height": 2160,
+            "expiresAt": "2026-11-27 09:15:06"
+          }
+        ]
+      },
       {
         "role": "assistant",
         "run_id": "uuid",
@@ -805,7 +821,62 @@ GET /api/agent/conversations/{id}
 | `messages[].kind` | 同 `run.result.agent.kind`，仅 assistant 有 |
 | `messages[].summary` | 该轮结果摘要快照，**无需再 GET 即可渲染气泡** |
 | `messages[].run_status` | 该轮终态，可区分成功/失败/中断 |
+| `messages[].image_ids` | 该轮带过的参考图 id（内部去重依据，展示请用 `images`） |
+| `messages[].images` | 参考图元数据快照，用于刷新后恢复缩略图（见下） |
 | `last_run_status` | 最近一轮状态；`null` 表示还没有 Run |
+
+#### `messages[].images`（参考图快照）
+
+**2026-11-20 新增**。图片本身 7 天 TTL 后从服务端消失，所以元数据在**写入时**被抓成快照：
+
+```json
+{
+  "imageId": "6aff9f1a77f96942514a31c0",
+  "filename": "出清方案管理.png",
+  "contentType": "image/png",
+  "size": 546229,
+  "width": 3840,
+  "height": 2160,
+  "expiresAt": "2026-11-27 09:15:06"
+}
+```
+
+| 字段 | 说明 |
+|---|---|
+| `imageId` | 调 `GET /api/ai/images/raw?id=` 取图 |
+| `filename` | 预览标题；过期时用于「已过期：xxx.png」文案 |
+| `contentType` | `image/png` / `image/jpeg` |
+| `size` | 字节数 |
+| `width` / `height` | 像素尺寸 |
+| `expiresAt` | 过期时间；过了这个点 `raw` 会返回 1100 |
+
+⚠️ 这几个字段是**驼峰**（与 free-ai 的 `AiImageVO` 完全一致，前端可复用同一个 TS 类型），
+而消息自身的字段仍是 snake_case（`conversation_id` / `run_status` …）。
+
+⚠️ 拿不到元数据时（图片已过期 / 已删除 / free-ai 暂时不可用），对象只剩 `imageId`，
+其余字段为 `null`——**不要因为 `filename` 为空就不渲染**，用 id 也能取图或显示占位。
+
+不带图的轮次 `images` 是 `[]`（空数组），不是 `null`。
+
+#### `run.image_ids`
+
+`GET /api/agent/runs/{id}` 与 `run.completed` 的 Run 对象新增 `image_ids`，
+点「查看这一轮结果」时可直接显示当轮配图。
+
+#### 多轮时图片会不会自动延续
+
+**不会。** 当前语义（2026-11-20 确认）：
+
+```text
+第 1 轮：带 imageIds → 模型看到图
+第 2 轮：不带 imageIds → 不发图；历史里有 [附带参考图] 文本标记，
+                        模型知道「当时有图」，但看不到图内容
+第 2 轮：再带同一个 imageId → 后端**跳过**（已成功用过，省 token）
+                        除非请求带 resendImages: true
+```
+
+所以要跨轮继续用图，前端要么每轮重新带上 `imageIds`，要么引导用户重新附加。
+`resendImages: true` 是「强制重发」的逃生口（例如「完全按截图重新生成」）。
 
 `content` 本身已是可读的一句话（含页名、区块名、校验结论），
 即使不处理 `summary` 也能读懂历史。
