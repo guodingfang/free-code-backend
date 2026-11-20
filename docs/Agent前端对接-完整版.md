@@ -20,7 +20,7 @@
 5. [SSE 实时执行](#5-sse-实时执行)
 6. [查询 Run](#6-查询-run)
 7. [Run 历史](#7-run-历史)
-8. [会话与多轮](#8-会话与多轮)
+8. [会话与多轮](#8-会话与多轮)（含 [8.7 会话整理](#87-会话整理重命名--归档--删除--分组)）
 9. [run.result 契约](#9-runresult-契约)
 10. [页面修改快路径](#10-页面修改快路径)
 11. [知识检索与引用](#11-知识检索与引用)
@@ -261,8 +261,17 @@ Python 只做编排与状态；权限、ACL、数据、写页面都在 Java。
 | 方法 | 路径 | 用途 | 现状 |
 |---|---|---|---|
 | POST | `/api/agent/conversations` | 新建会话 | 使用 |
-| POST | `/api/agent/conversations/list` | 会话列表 | 使用 |
+| POST | `/api/agent/conversations/list` | 会话列表（支持 `groupId` / `includeArchived`） | 使用 |
 | GET | `/api/agent/conversations/{id}` | 会话详情与消息 | 使用 |
+| POST | `/api/agent/conversations/rename` | 重命名会话 | **新增** |
+| POST | `/api/agent/conversations/archive` | 归档 / 取消归档 | **新增** |
+| POST | `/api/agent/conversations/move` | 移到分组 / 移回未分组 | **新增** |
+| POST | `/api/agent/conversations/delete` | 软删会话（幂等） | **新增** |
+| POST | `/api/agent/conversation-groups/create` | 新建分组 | **新增** |
+| POST | `/api/agent/conversation-groups/list` | 分组列表（按 sort_order） | **新增** |
+| POST | `/api/agent/conversation-groups/update` | 分组改名 | **新增** |
+| POST | `/api/agent/conversation-groups/reorder` | 分组排序 | **新增** |
+| POST | `/api/agent/conversation-groups/delete` | 删分组（会话回未分组） | **新增** |
 | POST | `/api/agent/stream` | SSE 实时执行 | **主入口** |
 | GET | `/api/agent/runs/{id}` | 查询 Run（对账/回看） | 使用 |
 | POST | `/api/agent/runs` | 同步执行 | 备用（有超时风险） |
@@ -837,6 +846,131 @@ if (detail.last_run_status === 'running') {
 
 会话同样按用户隔离，越权返回 404。
 
+### 8.7 会话整理（重命名 / 归档 / 删除 / 分组）
+
+**2026-11-20 新增**。此前这四个能力都没有（`rename`/`delete` 探到 405）。
+
+#### 会话对象新增 4 个字段
+
+```json
+{
+  "id": "uuid",
+  "user_id": "1",
+  "title": "营收改版",
+  "page_id": "2116091024491933698",
+  "last_run_id": "uuid",
+  "created_at": "...",
+  "updated_at": "...",
+  "archived": false,
+  "deleted": false,
+  "deleted_at": null,
+  "group_id": null
+}
+```
+
+| 字段 | 说明 |
+|---|---|
+| `archived` | 归档标记。**归档后默认列表不返回**，需要显式带上 `includeArchived` |
+| `deleted` | 软删标记。软删后列表与详情都取不到，但数据保留 |
+| `deleted_at` | 删除时间；未删除为 `null` |
+| `group_id` | 所属分组；`null` = 未分组 |
+
+存量会话反序列化时自动补默认值（`archived=false`、`deleted=false`、`group_id=null`），
+**不需要前端做兼容判断**。
+
+#### 会话操作（4 个端点）
+
+```http
+POST /api/agent/conversations/rename   { "id": "...", "title": "营收改版" }
+POST /api/agent/conversations/archive  { "id": "...", "archived": true }
+POST /api/agent/conversations/move     { "id": "...", "groupId": "g-1" }   // null = 移回未分组
+POST /api/agent/conversations/delete   { "id": "..." }
+```
+
+- `rename` / `archive` / `move` 的 `data` 是**更新后的完整会话对象**，可直接替换本地缓存。
+- `delete` 的 `data` 是 `{ "id": "...", "deleted": true }`。
+- **`delete` 幂等**：重复调用返回同样结果，不会第二次变成 404。
+
+⚠️ **`rename` 不会刷新 `updated_at`**，这是刻意的：列表按 `updated_at` 倒序，
+改名不该把会话顶到最前面。所以**改名后不要按 `updated_at` 重排列表**，只替换标题。
+
+#### 分组（独立实体，5 个端点）
+
+分组是**用户私有、一级、无嵌套**的实体，与会话分开存：
+
+```http
+POST /api/agent/conversation-groups/create   { "name": "产品需求" }
+POST /api/agent/conversation-groups/list     { }
+POST /api/agent/conversation-groups/update   { "id": "g-1", "name": "产品需求（旧）" }
+POST /api/agent/conversation-groups/reorder  { "ids": ["g-2", "g-1", "g-3"] }
+POST /api/agent/conversation-groups/delete   { "id": "g-1" }
+```
+
+分组对象：
+
+```json
+{ "id": "g-1", "user_id": "1", "name": "产品需求", "sort_order": 0,
+  "created_at": "...", "updated_at": "..." }
+```
+
+`list` 返回 `{ "list": [...], "total": n }`，**已按 `sort_order` 升序**。
+
+⚠️ 路由前缀是 `/conversation-groups` 而不是 `/conversations/groups` ——
+后者会和 `GET /conversations/{id}` 的路径变量冲突。
+
+`delete` 的返回：
+
+```json
+{ "id": "g-1", "deleted": true, "movedConversationIds": ["c-1", "c-2"] }
+```
+
+⚠️ **删分组不会删会话**：其下会话的 `group_id` 被置空、回到"未分组"。
+`movedConversationIds` 就是被移动的会话，前端可直接把本地缓存的 `group_id` 清空。
+
+#### 列表新增两个过滤参数
+
+```json
+{
+  "page": 1,
+  "pageSize": 20,
+  "groupId": "g-1",          // 可选：只看某个分组
+  "includeArchived": false   // 可选：默认 false，归档会话不返回
+}
+```
+
+```text
+先过滤再分页：total 是过滤后的数量，可直接用于分页器
+不传 groupId：返回全部（含未分组）
+```
+
+#### 渲染建议
+
+后端只返回**扁平的会话列表 + 每个会话的 `group_id`**，不返回嵌套结构。
+左侧分组树由前端拼装：
+
+```ts
+const groups = await listConversationGroups();       // 已按 sort_order 排好
+const { list } = await listConversations({ pageSize: 100, includeArchived: false });
+
+const byGroup = new Map<string | null, Conversation[]>();
+for (const conv of list) {
+  const key = conv.group_id ?? null;
+  byGroup.set(key, [...(byGroup.get(key) ?? []), conv]);
+}
+
+// 渲染：未分组置顶或置底（产品定），然后按 groups 顺序
+```
+
+#### 错误码
+
+| 场景 | 返回 |
+|---|---|
+| 会话/分组不存在、或不属于当前用户 | `404` + `code=1100` |
+| 标题/名称空或超长、分组同名、分组数超 50 | `400` + `code=1001` |
+| 缺 `Authorization` | `401` + `code=1002` |
+
+⚠️ **不存在与越权返回完全一样的响应**，前端无法据 code 判断"这个 id 是别人的"。
+
 ---
 
 ## 9. run.result 契约
@@ -1299,13 +1433,14 @@ const needsPolling = run.status === 'running';
 
 ```text
 1. SSE 无断线续传（中断后 GET 对账即可）
-2. 会话不支持重命名 / 删除
-3. 管理员不能查看其他用户的 Run / 会话
-4. 未保存的编辑器内容要在首轮通过 pageSchema 传一次
-5. 不调 approve 时 Run 只产草稿，不写页面
-6. 同步 POST /runs 无法取消（无 runId 可取消）
-7. summary 是快照：会话消息里存的是当轮值，不会随后续改动变化
-8. 单用户最多 3 个并发 Agent 任务（429），超限不排队；名额与编辑器 AI 生成共享
+2. 管理员不能查看其他用户的 Run / 会话
+3. 未保存的编辑器内容要在首轮通过 pageSchema 传一次
+4. 不调 approve 时 Run 只产草稿，不写页面
+5. 同步 POST /runs 无法取消（无 runId 可取消）
+6. summary 是快照：会话消息里存的是当轮值，不会随后续改动变化
+7. 单用户最多 3 个并发 Agent 任务（429），超限不排队；名额与编辑器 AI 生成共享
+8. 会话软删后没有"回收站/恢复"端点（数据保留，需要时可加 restore）
+9. 分组只支持一级，不支持嵌套
 ```
 
 ### 后端后续计划
@@ -1315,7 +1450,7 @@ MCP 标准 OAuth2
 SSE 断线续传（Last-Event-ID）
 Agent 操作审计（独立审计页）
 管理员查看全部 Run / 会话
-会话重命名 / 删除
+会话软删的恢复端点（restore）
 同步 /runs 的任务化
 free-ai 页面场景转内部接口
 Agent 转发 free-ai 文本 delta（改善感知速度）
