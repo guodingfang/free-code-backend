@@ -26,7 +26,8 @@
     "P2-G09 表格列数：已独立压到 8 列，live 通过",
     "live 基线：run3 Schema 11/11、应用 11/11、drift stable 10/11（G08 高漂移）",
     "应用烟测：11 条全部 PASS；前端 class/ECharts/DataEngine warning 已清零",
-    "P2-G07 应用烟测偶发只出表格、图表未渲染，重跑可通过"
+    "P2-G07 应用烟测偶发只出表格、图表未渲染，重跑可通过",
+    "P2-G08 排行页（2026-11-21 修订）：原 expect 要求 requiredDataSources=trading_unit_list，但 prompt 只写“带日期筛选”、没有“按交易单元筛选”，该断言要求了描述里不存在的需求，已移除；同时给 page-generate / page-generate-from-plan / page-plan 三个 prompt 加了“排行 / 排名 / 榜单类需求用 TablePro 承载（排名作为单独列）”的规则"
   ],
   "samples": [
     {
@@ -229,7 +230,6 @@
       "expect": {
         "requiredTypes": ["PageContainer", "SearchForm", "TablePro"],
         "forbiddenTypes": ["Button"],
-        "requiredDataSources": ["trading_unit_list"],
         "requiredVariables": ["searchParams"],
         "maxErrors": 0,
         "maxWarnings": 12,

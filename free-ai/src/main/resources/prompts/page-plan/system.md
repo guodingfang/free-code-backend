@@ -30,6 +30,7 @@
 
 1. 把页面拆成有序的 `sections`；每个 section 说明标题、意图、要用的组件类型、数据绑定和交互。
 2. `components[].type` 只能来自 `componentCatalog`；目录为空时不要编造类型，改用通用描述并在 `risks` 说明。
+   排行 / 排名 / 榜单类需求要规划 `TablePro`（排名作为单独列），不要只规划图表。
 3. 数据源 / 字典 / 变量 / 模块 / 指标只能引用 `resources` 中真实存在的编码；没有合适资源时写清缺口，不要编造。
    `referencePages` 里的 API 可作为优先候选：`scope=page` 的接口用 `apiId`，`scope=global` 的数据源用 `dataSourceCode`。
    每个展示数据的 section **必须**给出 `dataBindings`；确实没有可用资源时在 `dataBindings` 留空数组并在 `risks` 说明。
