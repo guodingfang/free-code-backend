@@ -67,19 +67,23 @@ public class PageReferenceServiceImpl implements PageReferenceService {
         List<PageReferenceVO> result = new ArrayList<>();
         // 先取已发布页面的骨架（权威），再用生成范例池补齐（覆盖面大得多）
         List<RqPageIndex> indexes = selectIndexes(keyword, moduleId, limit);
-        Set<String> seenNames = new LinkedHashSet<>();
+        // 去重键必须是 schema 指纹，不能是页面名：
+        // 实测范例与已发布页面经常同名（都叫「营收总览」），按名字去重会把好范例直接丢掉，
+        // 表现为「范例池有数据但生成时从不命中」。
+        Set<String> seenHashes = new LinkedHashSet<>();
         for (RqPageIndex index : indexes) {
             PageLogicDoc logic = loadLogic(index);
             if (logic == null) {
                 continue;
             }
-            PageReferenceVO vo = toVO(index, logic);
-            seenNames.add(String.valueOf(vo.getPageName()));
-            result.add(vo);
+            if (StringUtils.hasText(index.getSchemaHash())) {
+                seenHashes.add(index.getSchemaHash());
+            }
+            result.add(toVO(index, logic));
         }
         // 已发布页面往往只有个位数，覆盖不了「按需求找相似页面」；
-        // 范例池的 key 就是需求原文，正好补上这块。已出现同名页面不重复给。
-        appendExemplars(result, seenNames, keyword, moduleId, limit);
+        // 范例池的 key 就是需求原文，正好补上这块。
+        appendExemplars(result, seenHashes, keyword, moduleId, limit);
         return result;
     }
 
@@ -90,7 +94,7 @@ public class PageReferenceServiceImpl implements PageReferenceService {
      * 抽成与 {@link PageLogicDoc} 同构的结构，再走同一个 {@code toVO}，
      * 保证「范例」与「已发布页面」在下游 prompt 里是同一种形状。
      */
-    private void appendExemplars(List<PageReferenceVO> result, Set<String> seenNames,
+    private void appendExemplars(List<PageReferenceVO> result, Set<String> seenHashes,
                                  String keyword, Long moduleId, int limit) {
         if (!StringUtils.hasText(keyword) || result.size() >= limit) {
             return;
@@ -102,6 +106,7 @@ public class PageReferenceServiceImpl implements PageReferenceService {
             log.warn("范例池检索失败，本次只用已发布页面: {}", e.getMessage());
             return;
         }
+        int appended = 0;
         for (GenExemplarDoc exemplar : exemplars) {
             if (result.size() >= limit) {
                 break;
@@ -113,11 +118,13 @@ public class PageReferenceServiceImpl implements PageReferenceService {
             rawSchema.forEach((key, value) -> schemaMap.put(String.valueOf(key), value));
             try {
                 PageSchemaExtractor.Extracted extracted = schemaExtractor.extract(schemaMap);
-                String name = StringUtils.hasText(extracted.pageName())
-                        ? extracted.pageName() : "生成范例";
-                if (!seenNames.add(name)) {
+                // 与已发布页面严格同一份 schema 才跳过（按指纹判断，不看名字）
+                if (StringUtils.hasText(extracted.schemaHash())
+                        && !seenHashes.add(extracted.schemaHash())) {
                     continue;
                 }
+                String name = StringUtils.hasText(extracted.pageName())
+                        ? extracted.pageName() : "生成范例";
                 RqPageIndex synthetic = new RqPageIndex();
                 synthetic.setPageId(null);
                 synthetic.setPageName(name);
@@ -136,9 +143,14 @@ public class PageReferenceServiceImpl implements PageReferenceService {
                 logic.setBindings(extracted.bindings());
                 result.add(toVO(synthetic, logic));
                 genExemplarService.markHit(exemplar);
+                appended++;
             } catch (RuntimeException e) {
                 log.debug("范例转参考页面失败 id={}: {}", exemplar.getId(), e.getMessage());
             }
+        }
+        if (appended > 0) {
+            // 可核对证据：范例真的进了 prompt，否则「池子有数据但没用上」无法发现
+            log.info("参考页面补入 {} 条生成范例（共 {} 条参考）", appended, result.size());
         }
     }
 
