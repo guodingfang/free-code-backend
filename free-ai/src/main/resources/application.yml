@@ -161,8 +161,14 @@ ai:
     max-schema-bytes: 262144
     max-history-messages: 8
     max-history-chars: 12000
-    daily-requests: 200
-    daily-tokens: 2000000
+    # 开发期放开额度：等价于不限（10 万次 / 2000 亿 token）。
+    # ⚠️ 生产必须用 AI_LIMITS_DAILY_REQUESTS / AI_LIMITS_DAILY_TOKENS 收紧到真实配额，
+    #    否则单用户可无限消耗上游 token（预算风险）。
+    # 为什么不设 0 或负数：QuotaServiceImpl 的 Lua 用 `req >= limit` 判定，
+    # 0 / 负数会立即拒绝；「不限」只能用足够大的数表达，
+    # 也不要靠禁用检查来实现（那会留下一条永不执行、也就永远没被验证的代码路径）。
+    daily-requests: ${AI_LIMITS_DAILY_REQUESTS:100000}
+    daily-tokens: ${AI_LIMITS_DAILY_TOKENS:200000000000}
     # 心跳（heartbeat-seconds）会周期性续期，TTL 只需覆盖两次心跳之间；
     # 进程崩溃 / 线程卡死后由该 TTL 自动释放，避免长期挡住同一用户
     stream-lock-ttl: 120s
