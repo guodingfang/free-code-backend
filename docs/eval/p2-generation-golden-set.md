@@ -79,16 +79,20 @@ node docs/eval/run-p2-generation-eval.mjs --only=P2-G01,P2-G02
 
 > G08 属于模型选型抖动：排行页有时只出图表、有时出表格；G03/G07/G09 已修复。
 
-> 最新 live 产物：[`live/2026-11-11-run3/`](./live/2026-11-11-run3/)  
-> 历史基线：[`live/2026-11-11/`](./live/2026-11-11/)、[`live/2026-11-11-run2/`](./live/2026-11-11-run2/)
+> 历史 live 产物目录（`live/`）已清理，结果改存 Mongo `ai_eval_runs` / `ai_eval_baselines`。
+> 看板与漂移都从库里读，不再依赖磁盘目录。
 
 ## 5. 应用烟测（11 条）
 
-脚本：[`run-p2-apply-smoke.mjs`](./run-p2-apply-smoke.mjs)
+> ⚠️ **本轮已清理**：应用烟测脚本（`run-p2-apply-smoke.mjs`）与它的产物
+> （`p2-apply-smoke-summary.json`、两张截图）已删除。它需要本机跑着编辑器（9538）和 Chrome，
+> 属于一次性人工验证手段，不适合留在仓库里当"可重复执行"的东西。
+>
+> 下表是**当时那轮**的验证记录，保留作历史参考 —— 不代表现在能复现。
 
-流程：生成 → 创建临时页面 → 写入 Schema → 签发票据 → 打开编辑器 → 收集 console / ECharts / 异常 → 截图 → 删除临时页面。
+流程（当时）：生成 → 创建临时页面 → 写入 Schema → 签发票据 → 打开编辑器 → 收集 console / ECharts / 异常 → 截图 → 删除临时页面。
 
-当前结果：**11/11 PASS**。
+当时结果：**11/11 PASS**。
 
 | 用例 | 场景 | 组件数 | canvas | 结果 |
 | --- | --- | --- | --- | --- |
@@ -104,16 +108,12 @@ node docs/eval/run-p2-generation-eval.mjs --only=P2-G01,P2-G02
 | P2-G10 极简描述 | page_generate | 20 | 0 | PASS |
 | P2-G11 页面修改 | page_modify | 25 | 1 | PASS |
 
-汇总：[`p2-apply-smoke-summary.json`](./p2-apply-smoke-summary.json)  
-G01 截图：[`p2-apply-smoke.png`](./p2-apply-smoke.png)  
-G11 截图：[`p2-apply-smoke-p2-g11.png`](./p2-apply-smoke-p2-g11.png)
-
-已知 warning（不影响 PASS）：
+当时已知 warning（不影响 PASS）：
 
 - `[DataEngine] ...`：当前环境没有 `newEnergyShaanxi` 业务服务，登录态/404 都可能出现；
 - 网络超时：同上，业务接口不可达。
 
-前端修复已验证：本轮 11 条应用烟测中 `class`、ECharts 尺寸、DataEngine 控制台错误均为 **0**。
+当时已验证：11 条应用烟测中 `class`、ECharts 尺寸、DataEngine 控制台错误均为 **0**。
 
 ## 6. 已知缺口
 
@@ -124,70 +124,68 @@ G11 截图：[`p2-apply-smoke-p2-g11.png`](./p2-apply-smoke-p2-g11.png)
 - 应用烟测已覆盖 11 条，前端 `class/ECharts/DataEngine` warning 已清零；
 - G07 应用烟测有偶发“只出表格、图表未渲染”，重跑可通过。
 
-## 7. CI 门禁与漂移
+## 7. 评测执行与漂移
 
-### CI 门禁
+> 这一节原先写的是 `ci-gate.mjs` + `drift.mjs` + `live-gate.mjs` 三段式，
+> 那套流程依赖**提交到仓库的 baseline JSON** 与**磁盘 live 目录**，两样都已清理。
+> 现在只有一条命令，用例、结果、基线全部走库。
 
-```bash
-node docs/eval/ci-gate.mjs
-```
-
-读取：
-
-- `p2-generation-baseline-results.json`
-- `p2-apply-smoke-summary.json`
-- `p2-gate-policy.json`
-
-当前策略：Schema ≥8/11、parseOk ≥90%、validation errors = 0、应用烟测 ≥10/11、P95 ≤180s、平均 token ≤60k。不通过时非 0 退出。
-
-CI workflow：[`../../.github/workflows/p2-eval.yml`](../../.github/workflows/p2-eval.yml)
-
-### 漂移检测
+### 一条命令
 
 ```bash
-node docs/eval/drift.mjs \
-  --baseline=docs/eval/drift-fixtures/base.json \
-  --current=docs/eval/drift-fixtures/current.json
+node docs/eval/run-p2-generation-eval.mjs
 ```
 
-输出：
+它按顺序做四件事：
+
+1. 从 `GET /api/ai/eval/cases/active` 取生效用例集（库为空时回落到本目录的 JSON）；
+2. 逐条生成并校验；
+3. 从 `GET /api/ai/eval/baseline/latest` 取上一次结构基线，逐用例算漂移；
+4. `POST /api/ai/eval/drift/publish` 落库，再把本次结构存为新基线。
+
+常用参数：
+
+```bash
+--only=P2-G01,P2-G02      只跑指定用例
+--target=legacy|plan|agent  走哪条链路（默认 legacy 直连 free-ai）
+--cases-from=file         强制只用仓库里的 JSON（验证尚未导入库的新版用例）
+--drift=false             跳过漂移比对
+--publish=false           不落库
+--save-baseline=false     不覆盖基线（只想看看漂移结果时用）
+```
+
+### 漂移判定口径
+
+`drift-lib.mjs` 是唯一实现（`computeDrift` / `summarizeDrift`）：
 
 - `breaking`：接口/数据源被移除、sourceType 变化；
-- `warning`：组件/字段/childTypes/series/表格列变化；
+- `warning`：组件类型/变量/父子/series/表格列/绑定字段的增删；
 - `info`：元素数量、样式 key 数量变化；
-- `driftScore`：0–1，越高变化越大。
+- `driftScore`：0–1，只在一侧出现的特征数 ÷ 两侧并集大小。
 
-`--fail-on=breaking` 时只有 breaking 会非 0 退出。Live gate 默认只输出 drift 报告，严格模式用 `--drift-fail-on=breaking`。
+阈值与豁免名单在 `p2-drift-policy.json`（部署配置，留文件不进口）：
 
-首轮真实对比（`live/2026-11-11` → `live/2026-11-11-run2`）：
+- `threshold`：默认 0.35，`driftScore ≤ threshold` 且无 breaking 才算 stable；
+- `allowBreakingCases`：已知不稳定用例（`P2-G08`、`P2-G10`），其 breaking 记为 `knownBreaking`，不阻断。
 
-- stable 8/11；
-- G08 breaking 2：接口/ChartPro 变化；
-- G10 breaking 1：`schedule_select_tree` 移除；
-- 其余 warning 多为表格列/组件选型变化。
+### 查看结果
 
-已知不稳定用例：`P2-G08`、`P2-G10`。它们在 `p2-drift-policy.json` 的 `allowBreakingCases` 中，默认只记为 `knownBreaking`，不阻断；严格模式 `--drift-fail-on=breaking` 会忽略白名单。
-
-第二次对比（`run2` → `run3`）：stable 10/11、breaking 0；G08 driftScore 0.667，仍是高漂移但不阻断。
-
-### live 全量门禁
-
-```bash
-node docs/eval/live-gate.mjs
+```text
+GET /api/ai/eval/drift/status      数据来源（mongo / files / none）
+GET /api/ai/eval/drift/latest      最近一次：schemaPassed / stable / breaking / avgDriftScore
+GET /api/ai/eval/drift/detail?runId=&caseId=   单条用例的 breaking / warning 明细
+GET /api/ai/eval/baseline/list     基线历史
 ```
 
-依次执行：
+### live 全量编排（`live-gate.mjs`）
 
-1. 健康检查：free-page / free-ai / free-knowledge / 编辑器；
-2. 11 条 Schema 生成；
-3. 11 条应用烟测；
-4. 汇总后跑 `ci-gate.mjs`。
+⚠️ **不再推荐使用**：它走 `/api/ai/chat/stream` + `scene=page_generate`，而 Agent 实际走
+`page_generate_from_plan`，用它跑出来的结论对不上真实链路。
+文件暂时保留（里面有未提交的 publish 实现），但**不要把它当作可用的门禁入口**。
+需要全量评测请直接用上面的 `run-p2-generation-eval.mjs`。
 
-CI workflow：[`../../.github/workflows/p2-live-eval.yml`](../../.github/workflows/p2-live-eval.yml)
-
-需要 self-hosted runner 上已有服务与编辑器；`schedule` 每天 02:00 北京时间。
-
-跑完可以加 `--alert`，调用 free-ai 的 `/api/ai/eval/alert/run` 发飞书/Webhook 告警；需要先配置 `AI_EVAL_ALERT_WEBHOOK`。
+CI：`p2-eval.yml` 现在只跑单测；`p2-live-eval.yml` 仍指向 `live-gate.mjs`，
+在它被替换或修好之前，那个 workflow 的结论不可信。
 
 ## 8. 下一步
 

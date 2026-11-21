@@ -1,8 +1,0 @@
-{
-  "minSchemaPass": 8,
-  "minParseOkRate": 0.9,
-  "maxValidationErrors": 0,
-  "minApplyPass": 10,
-  "maxP95LatencyMs": 180000,
-  "maxAvgTokens": 60000
-}

@@ -319,14 +319,17 @@ free-ai/src/main/resources/prompts/
 
 | 文件 | 作用 |
 | --- | --- |
-| [EvalDriftService.java](free-ai/src/main/java/com/free/ai/service/EvalDriftService.java) | 读 live 基线、latest/runs/trend/detail |
+| [EvalDriftService.java](free-ai/src/main/java/com/free/ai/service/EvalDriftService.java) | 读评测结果（库优先、磁盘兜底），latest/runs/trend/detail |
 | [EvalAlertService.java](free-ai/src/main/java/com/free/ai/service/EvalAlertService.java) | 钉钉/飞书/通用 Webhook |
-| [EvalBaselineService.java](free-ai/src/main/java/com/free/ai/service/EvalBaselineService.java) | 基线审批记录 |
-| [run-p2-generation-eval.mjs](docs/eval/run-p2-generation-eval.mjs) | Schema 批量 runner |
-| [run-p2-apply-smoke.mjs](docs/eval/run-p2-apply-smoke.mjs) | 生成 → 编辑器应用烟测 |
-| [ci-gate.mjs](docs/eval/ci-gate.mjs) | 门禁阈值 |
-| [drift.mjs](docs/eval/drift.mjs) | 漂移对比 |
-| [live-gate.mjs](docs/eval/live-gate.mjs) | live 全量编排 |
+| [EvalBaselineService.java](free-ai/src/main/java/com/free/ai/service/EvalBaselineService.java) | 结构基线存取（`ai_eval_baselines`） |
+| [EvalCaseService.java](free-ai/src/main/java/com/free/ai/service/EvalCaseService.java) | 用例集存取与版本（`ai_eval_case_sets`） |
+| [run-p2-generation-eval.mjs](docs/eval/run-p2-generation-eval.mjs) | 主执行器：取库里的用例 → 生成 → 与库里的基线比对漂移 → publish |
+| [drift-lib.mjs](docs/eval/drift-lib.mjs) | 漂移打分（唯一实现，执行器与基线比对共用） |
+| [ab-variant.mjs](docs/eval/ab-variant.mjs) | 变体 A/B（两臂各跑一轮，喂给自动裁决） |
+| [p2-generation-golden-set.json](docs/eval/p2-generation-golden-set.json) | 用例离线兜底（库为空 / 无 token 时用） |
+
+> 评测结果与基线都落库（`ai_eval_runs` / `ai_eval_baselines`），前端看板有数据即说明入库正常。
+> 原先的 `live-gate.mjs` / `drift.mjs` / `ci-gate.mjs` / `run-p2-apply-smoke.mjs` 及 `live/` 产物目录已清理。
 
 ---
 
