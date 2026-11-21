@@ -33,6 +33,7 @@ public class AiProperties {
     private Knowledge knowledge = new Knowledge();
     private Validation validation = new Validation();
     private Semantics semantics = new Semantics();
+    private Variants variants = new Variants();
 
     @Data
     public static class Provider {
@@ -262,5 +263,26 @@ public class AiProperties {
         private int maxContractDepth = 3;
         /** 契约裁剪的字段数上限 */
         private int maxContractFields = 50;
+    }
+
+    /**
+     * 自动演进的变体（P5 自治闭环）。
+     * <p>
+     * 变体 = 一段可被采纳的附加指令。采纳后由 {@code GenVariantInjector}
+     * 拼进页面场景的 prompt；A/B 用真实生成的错误数/警告数裁决，
+     * 所以「自动采纳」不会只凭直觉改行为。
+     */
+    @Data
+    public static class Variants {
+        /** 总开关：关掉后已采纳的变体也不注入（用于一键回退到基线行为） */
+        private boolean enabled = true;
+        /** 最多同时注入几条已采纳变体，防止 prompt 无限膨胀 */
+        private int maxAdopted = 3;
+        /** 注入内容总字符上限 */
+        private int maxInjectChars = 2000;
+        /** A/B 判定阈值：候选比基线多修好这么多条错误/警告才算「显著更好」 */
+        private int adoptThreshold = 1;
+        /** A/B 每组跑几条用例 */
+        private int abCaseCount = 3;
     }
 }

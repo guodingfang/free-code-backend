@@ -32,8 +32,17 @@ import java.util.Map;
 @RequiredArgsConstructor
 public class ComponentCatalogEnricher {
 
-    /** 类型提示总字符预算：约等于 1500 token，相对页面生成 2 万基线可接受 */
-    private static final int TYPE_HINT_BUDGET_CHARS = 6000;
+    /**
+     * 类型提示总字符预算。
+     * <p>
+     * 实测 55 个组件全量约 6000 字符就够；给到 12000 是留余量，避免组件变多后
+     * **按目录顺序任意截断** —— 那会让靠后的业务组件（TablePro / ChartPro）
+     * 拿不到提示，而模型恰好最容易猜错它们的属性类型。
+     * <p>
+     * 12000 字符 ≈ 3000 token，相对页面生成 2 万 token 基线约 +15%；
+     * 换来的是「不再有组件被静默丢弃」，值得。
+     */
+    private static final int TYPE_HINT_BUDGET_CHARS = 12000;
     /** 单个 prop 的枚举值最多列出几个（再多就用省略号，避免长枚举吃掉预算） */
     private static final int MAX_ENUM_VALUES = 8;
     /** 只有这些基础类型值得注入：unknown/object/array 提示了也没用 */
@@ -55,10 +64,13 @@ public class ComponentCatalogEnricher {
             return;
         }
         Budget budget = new Budget(TYPE_HINT_BUDGET_CHARS);
+        int withHints = 0;
+        int total = 0;
         for (JsonNode item : catalog) {
             if (!(item instanceof ObjectNode node)) {
                 continue;
             }
+            total++;
             String type = node.path("type").asText("");
             if (!StringUtils.hasText(type)) {
                 continue;
@@ -95,13 +107,17 @@ public class ComponentCatalogEnricher {
                 }
                 if (propTypes.isEmpty()) {
                     node.remove("propTypes");
+                } else {
+                    withHints++;
                 }
             } catch (RuntimeException e) {
                 log.debug("组件契约补全失败: type={}, error={}", type, e.getMessage());
             }
         }
         if (budget.used() > 0) {
-            log.debug("组件类型提示注入 {} 字符（预算 {}）", budget.used(), TYPE_HINT_BUDGET_CHARS);
+            // 同时给出「多少组件带提示 / 多少被预算截断」，否则截断是静默的
+            log.info("组件类型提示注入 {} 字符（预算 {}），{}/{} 个组件带 propTypes",
+                    budget.used(), TYPE_HINT_BUDGET_CHARS, withHints, total);
         }
     }
 

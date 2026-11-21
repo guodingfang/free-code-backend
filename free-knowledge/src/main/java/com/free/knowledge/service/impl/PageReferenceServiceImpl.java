@@ -3,11 +3,14 @@ package com.free.knowledge.service.impl;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.free.knowledge.config.KnowledgeProperties;
 import com.free.knowledge.mapper.RqPageIndexMapper;
+import com.free.knowledge.model.document.GenExemplarDoc;
 import com.free.knowledge.model.document.PageLogicDoc;
 import com.free.knowledge.model.dto.PageReferenceQueryDTO;
 import com.free.knowledge.model.entity.RqPageIndex;
 import com.free.knowledge.model.vo.PageReferenceVO;
+import com.free.knowledge.service.GenExemplarService;
 import com.free.knowledge.service.PageReferenceService;
+import com.free.knowledge.service.support.PageSchemaExtractor;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.data.domain.Sort;
@@ -48,6 +51,8 @@ public class PageReferenceServiceImpl implements PageReferenceService {
     private final RqPageIndexMapper pageIndexMapper;
     private final MongoTemplate mongoTemplate;
     private final KnowledgeProperties properties;
+    private final GenExemplarService genExemplarService;
+    private final PageSchemaExtractor schemaExtractor;
 
     @Override
     public List<PageReferenceVO> reference(PageReferenceQueryDTO dto) {
@@ -59,19 +64,82 @@ public class PageReferenceServiceImpl implements PageReferenceService {
                 ? rawKeyword.substring(0, 100) : rawKeyword;
         Long moduleId = dto == null ? null : dto.getModuleId();
 
-        List<RqPageIndex> indexes = selectIndexes(keyword, moduleId, limit);
-        if (indexes.isEmpty()) {
-            return List.of();
-        }
         List<PageReferenceVO> result = new ArrayList<>();
+        // 先取已发布页面的骨架（权威），再用生成范例池补齐（覆盖面大得多）
+        List<RqPageIndex> indexes = selectIndexes(keyword, moduleId, limit);
+        Set<String> seenNames = new LinkedHashSet<>();
         for (RqPageIndex index : indexes) {
             PageLogicDoc logic = loadLogic(index);
             if (logic == null) {
                 continue;
             }
-            result.add(toVO(index, logic));
+            PageReferenceVO vo = toVO(index, logic);
+            seenNames.add(String.valueOf(vo.getPageName()));
+            result.add(vo);
         }
+        // 已发布页面往往只有个位数，覆盖不了「按需求找相似页面」；
+        // 范例池的 key 就是需求原文，正好补上这块。已出现同名页面不重复给。
+        appendExemplars(result, seenNames, keyword, moduleId, limit);
         return result;
+    }
+
+    /**
+     * 用范例池补齐参考页面。
+     * <p>
+     * 范例的 schema 是完整 PageSchema，这里复用 {@link PageSchemaExtractor}
+     * 抽成与 {@link PageLogicDoc} 同构的结构，再走同一个 {@code toVO}，
+     * 保证「范例」与「已发布页面」在下游 prompt 里是同一种形状。
+     */
+    private void appendExemplars(List<PageReferenceVO> result, Set<String> seenNames,
+                                 String keyword, Long moduleId, int limit) {
+        if (!StringUtils.hasText(keyword) || result.size() >= limit) {
+            return;
+        }
+        List<GenExemplarDoc> exemplars;
+        try {
+            exemplars = genExemplarService.search(keyword, moduleId, limit - result.size());
+        } catch (RuntimeException e) {
+            log.warn("范例池检索失败，本次只用已发布页面: {}", e.getMessage());
+            return;
+        }
+        for (GenExemplarDoc exemplar : exemplars) {
+            if (result.size() >= limit) {
+                break;
+            }
+            if (!(exemplar.getSchema() instanceof Map<?, ?> rawSchema)) {
+                continue;
+            }
+            Map<String, Object> schemaMap = new LinkedHashMap<>();
+            rawSchema.forEach((key, value) -> schemaMap.put(String.valueOf(key), value));
+            try {
+                PageSchemaExtractor.Extracted extracted = schemaExtractor.extract(schemaMap);
+                String name = StringUtils.hasText(extracted.pageName())
+                        ? extracted.pageName() : "生成范例";
+                if (!seenNames.add(name)) {
+                    continue;
+                }
+                RqPageIndex synthetic = new RqPageIndex();
+                synthetic.setPageId(null);
+                synthetic.setPageName(name);
+                synthetic.setModuleId(exemplar.getModuleId());
+                synthetic.setSchemaHash(extracted.schemaHash());
+                synthetic.setComponentCount(extracted.componentCount());
+                PageLogicDoc logic = new PageLogicDoc();
+                logic.setPageId(null);
+                logic.setVersion(extracted.version());
+                logic.setSchemaHash(extracted.schemaHash());
+                logic.setSummary(extracted.summary());
+                logic.setElements(extracted.elements());
+                logic.setApis(extracted.apis());
+                logic.setDicts(extracted.dicts());
+                logic.setVariables(extracted.variables());
+                logic.setBindings(extracted.bindings());
+                result.add(toVO(synthetic, logic));
+                genExemplarService.markHit(exemplar);
+            } catch (RuntimeException e) {
+                log.debug("范例转参考页面失败 id={}: {}", exemplar.getId(), e.getMessage());
+            }
+        }
     }
 
     /**

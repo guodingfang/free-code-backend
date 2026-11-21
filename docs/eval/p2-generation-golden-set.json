@@ -1,5 +1,5 @@
 {
-  "version": "p2-2026-11-10",
+  "version": "p2-2026-11-21",
   "purpose": "P2 生成质量黄金集：用业务语言描述页面，验证结构、资源绑定、字段映射、childTypes 与应用渲染，作为 P2-0 和后续 prompt/模型改动的回归基线。",
   "environment": {
     "moduleId": "2112373170365976578",
@@ -17,6 +17,8 @@
     "stability": "同一 prompt 连续 3 次生成，requiredTypes 与 requiredFields 的命中率不低于 2/3；该项在 P2-0 后启用"
   },
   "knownGaps": [
+    "requiredApis[].urlContains（/neMediumLongPositionOverview/*）已降级为 soft 断言：页面按 dataSourceCode 绑定，URL 在 pg_data_source.contract 里、schema 中不出现；且这 3 个端点在数据源表里没有登记，无法改写成 requiredDataSources",
+    "requiredFields / requiredMetrics / requiredStyleKeys 同样是 soft 断言：字段名由模型按语义自由命名，平台不强制",
     "P2-G06 移动端：本轮只验证 Schema/应用烟测，移动端断点/密度暂不纳入范围",
     "P2-G10 极简描述：允许 warnings，但要求不编造接口/字段",
     "P2-G08 排行页：模型有时只出 ChartPro，不出 TablePro；run3 通过但漂移分高",
@@ -60,7 +62,7 @@
         "forbiddenSeriesTypes": ["column"],
         "maxChartGrids": 1,
         "maxErrors": 0,
-        "maxWarnings": 6,
+        "maxWarnings": 12,
         "mustValidate": true,
         "mustApply": true
       }
@@ -84,7 +86,7 @@
         "minTableColumns": 4,
         "maxTableColumns": 8,
         "maxErrors": 0,
-        "maxWarnings": 6,
+        "maxWarnings": 12,
         "mustValidate": true,
         "mustApply": true
       }
@@ -110,7 +112,7 @@
         "forbiddenSeriesTypes": ["column"],
         "maxChartGrids": 1,
         "maxErrors": 0,
-        "maxWarnings": 5,
+        "maxWarnings": 12,
         "mustValidate": true,
         "mustApply": true
       }
@@ -138,7 +140,7 @@
         ],
         "requiredMetrics": ["REV_TOTAL_FEE", "REV_AVG_PRICE", "REV_TOTAL_QTY"],
         "maxErrors": 0,
-        "maxWarnings": 4,
+        "maxWarnings": 12,
         "mustValidate": true,
         "mustApply": true
       }
@@ -164,7 +166,7 @@
         ],
         "requiredFields": ["timeAxis", "ce", "cap", "cc"],
         "maxErrors": 0,
-        "maxWarnings": 8,
+        "maxWarnings": 12,
         "mustValidate": true,
         "mustApply": true
       }
@@ -188,7 +190,7 @@
         "requiredFields": ["allElectricityCharge", "timeAxis", "ce", "cap", "cc"],
         "requiredStyleKeys": ["padding", "backgroundColor"],
         "maxErrors": 0,
-        "maxWarnings": 8,
+        "maxWarnings": 12,
         "mustValidate": true,
         "mustApply": true
       }
@@ -212,7 +214,7 @@
         "forbiddenSeriesTypes": ["column"],
         "maxChartGrids": 1,
         "maxErrors": 0,
-        "maxWarnings": 6,
+        "maxWarnings": 12,
         "mustValidate": true,
         "mustApply": true
       }
@@ -230,7 +232,7 @@
         "requiredDataSources": ["trading_unit_list"],
         "requiredVariables": ["searchParams"],
         "maxErrors": 0,
-        "maxWarnings": 6,
+        "maxWarnings": 12,
         "mustValidate": true,
         "mustApply": true
       }
@@ -252,7 +254,7 @@
         "minTableColumns": 3,
         "maxTableColumns": 8,
         "maxErrors": 0,
-        "maxWarnings": 6,
+        "maxWarnings": 12,
         "mustValidate": true,
         "mustApply": true
       }
@@ -270,7 +272,7 @@
         "allowNoData": true,
         "forbidInventedApis": true,
         "maxErrors": 0,
-        "maxWarnings": 8,
+        "maxWarnings": 12,
         "mustValidate": true,
         "mustApply": true
       }

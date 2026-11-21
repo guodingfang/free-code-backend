@@ -86,7 +86,7 @@ public class PageSchemaValidator {
         Map<String, String> pathById = new LinkedHashMap<>();
         collectElements(elements, "/elements", byId, pathById, errors, seen);
         checkElementsMap(elementsMap, byId, errors, seen);
-        checkSingleRoot(elements, errors, seen);
+        checkSingleRoot(elements, errors, warnings, seen);
         if (elements.isEmpty()) {
             add(warnings, seen, issue("SCHEMA_SHAPE", "/elements", null,
                     "页面没有元素，生成结果为空白页"));
@@ -116,8 +116,21 @@ public class PageSchemaValidator {
      * 前端会渲染成一整列同级元素。这里判成可修复的结构错误，由 repair 再生成一轮；
      * 修复失败时至少 {@code validated=false}，不会静默交付一个扁平页面。
      */
-    private void checkSingleRoot(JsonNode elements, List<ValidationIssue> errors, Set<String> seen) {
-        if (elements == null || !elements.isArray() || elements.size() < 2) {
+    private void checkSingleRoot(JsonNode elements, List<ValidationIssue> errors, List<ValidationIssue> warnings,
+                                 Set<String> seen) {
+        if (elements == null || !elements.isArray() || elements.isEmpty()) {
+            return;
+        }
+        if (elements.size() == 1) {
+            String rootType = text(elements.get(0), "type");
+            // 归一步骤（SchemaTreeNormalizer.ensurePageContainerRoot）已保证根是 PageContainer；
+            // 走到这里说明归一没生效，用 warning 暴露而不是报错——
+            // 报错会触发一轮昂贵的 repair 重新生成，而结构本身仍可渲染。
+            if (StringUtils.hasText(rootType) && !"PageContainer".equals(rootType)) {
+                add(warnings, seen, issue("SCHEMA_SHAPE", "/elements/0", text(elements.get(0), "id"),
+                        "页面根节点应为 PageContainer，实际为 " + rootType
+                                + "（Div/Flex/Row 是布局容器，不能当页面根）"));
+            }
             return;
         }
         boolean hasContainer = false;

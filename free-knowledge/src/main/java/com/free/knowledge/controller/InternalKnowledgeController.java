@@ -5,6 +5,8 @@ import com.free.knowledge.model.dto.KnowledgeRetrieveDTO;
 import com.free.knowledge.model.dto.MetricResolveDTO;
 import com.free.knowledge.model.dto.PageIndexRebuildDTO;
 import com.free.knowledge.model.dto.PageReferenceQueryDTO;
+import com.free.knowledge.service.ComponentCapabilityService;
+import com.free.knowledge.service.GenExemplarService;
 import com.free.knowledge.service.MetricService;
 import com.free.knowledge.service.PageIndexService;
 import com.free.knowledge.service.PageReferenceService;
@@ -17,6 +19,11 @@ import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
+
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
 
 /**
  * 服务间内部接口。网关不路由 /internal/**；调用方必须带 X-Internal-Token。
@@ -34,6 +41,7 @@ public class InternalKnowledgeController {
     private final SearchService searchService;
     private final MetricService metricService;
     private final PageReferenceService pageReferenceService;
+    private final GenExemplarService genExemplarService;
 
     @Operation(summary = "重建页面索引（内部）",
             description = "建议由 free-page 发布回调直接推送 schema；也支持只传 pageId 由本服务回查")
@@ -60,9 +68,31 @@ public class InternalKnowledgeController {
 
     @Operation(summary = "参考页面（内部）",
             description = "供 free-ai 参考同模块已发布页面的 API / 字典 / 变量 / 绑定；"
-                    + "已脱敏，不返回 headers / interceptors / mockData")
+                    + "已脱敏，不返回 headers / interceptors / mockData。"
+                    + "已发布页面不足时会用「生成范例池」补齐（key 是需求原文）")
     @PostMapping("/pages/reference")
     public R<?> referencePages(@RequestBody PageReferenceQueryDTO dto) {
         return R.ok(pageReferenceService.reference(dto));
+    }
+
+    @Operation(summary = "范例入库（内部）",
+            description = "由挖掘脚本从「校验零错误」的历史生成结果里批量上报；"
+                    + "按 schemaHash 幂等，重复上报不会让池子虚增。"
+                    + "只收零错误产物 —— 有 error 的结果不可信，当范例会教坏模型")
+    @PostMapping("/exemplars/ingest")
+    public R<?> ingestExemplars(@RequestBody Map<String, Object> body) {
+        Object items = body == null ? null : body.get("items");
+        if (!(items instanceof List<?> list)) {
+            return R.ok(genExemplarService.ingest(List.of()));
+        }
+        List<Map<String, Object>> normalized = new ArrayList<>();
+        for (Object item : list) {
+            if (item instanceof Map<?, ?> raw) {
+                Map<String, Object> row = new LinkedHashMap<>();
+                raw.forEach((key, value) -> row.put(String.valueOf(key), value));
+                normalized.add(row);
+            }
+        }
+        return R.ok(genExemplarService.ingest(normalized));
     }
 }

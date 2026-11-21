@@ -41,10 +41,13 @@ import com.free.ai.semantic.BindingNormalizer;
 import com.free.ai.semantic.SchemaTreeNormalizer;
 import com.free.ai.semantic.PageStyleNormalizer;
 import com.free.ai.semantic.PlatformResourceCatalog;
+import com.free.ai.semantic.GenVariantInjector;
 import com.free.ai.semantic.SemanticContextEnricher;
 import com.free.ai.support.AiJson;
 import com.free.ai.validation.PageSchemaValidator;
-import com.free.ai.validation.ValidationIssue;import com.free.ai.validation.ValidationResult;
+import com.free.ai.validation.RepairPolicy;
+import com.free.ai.validation.ValidationIssue;
+import com.free.ai.validation.ValidationResult;
 import com.free.common.constant.ResultCode;
 import com.free.common.exception.BusinessException;
 import lombok.RequiredArgsConstructor;
@@ -65,6 +68,7 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.ScheduledFuture;
 import java.util.concurrent.Semaphore;
@@ -76,6 +80,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
 @RequiredArgsConstructor
 public class AiChatServiceImpl implements AiChatService {
 
+    private final GenVariantInjector variantInjector;
     private final AiProperties properties;
     private final SceneRegistry sceneRegistry;
     private final HistoryBuilder historyBuilder;
@@ -211,6 +216,8 @@ public class AiChatServiceImpl implements AiChatService {
                 if (referencePages != null && !referencePages.isEmpty()) {
                     dto.getContext().getExtra().put("referencePages", referencePages);
                 }
+                // 已采纳的自动演进变体：无变体时原样返回，不改变既有行为
+                dto.setMessage(variantInjector.apply(dto.getMessage()));
             }
 
             // 再补齐 Plan 引用到的字典项 / 数据源契约 / 指标定义
@@ -538,45 +545,64 @@ public class AiChatServiceImpl implements AiChatService {
         ValidationResult result = safeValidate(parsed);
         int rounds = 0;
         int maxRounds = Math.max(0, config.getMaxRepairRounds());
-        long elapsed = System.currentTimeMillis() - state.startedAt;
         long budget = streamTimeout().toMillis();
         double ratio = Math.max(0.1, Math.min(0.95, config.getRepairBudgetRatio()));
-        boolean budgetLeft = elapsed < (long) (budget * ratio);
 
-        if (!truncated && !result.getErrors().isEmpty() && rounds < maxRounds && budgetLeft) {
+        // 多轮修复：每轮都重新校验，直到零错误 / 轮次用尽 / 预算不足。
+        // 每次循环前重算预算 —— 早期实现只在进循环前算一次，
+        // 多轮时最后一轮可能已经超出总超时预算。
+        while (!truncated && rounds < maxRounds && needsRepair(result)) {
+            long elapsed = System.currentTimeMillis() - state.startedAt;
+            if (elapsed >= (long) (budget * ratio)) {
+                log.info("页面校验修复提前结束（预算不足） conversationId={}, rounds={}, elapsedMs={}",
+                        state.conversationId, rounds, elapsed);
+                break;
+            }
             PageRepairService.RepairOutcome outcome =
                     pageRepairService.repair(parsed.getSchema(), result,
                             state.platformResources, state.referencePages);
-            if (outcome != null && outcome.parsed() != null && outcome.parsed().isParseOk()
-                    && outcome.parsed().getSchema() != null && outcome.parsed().getSchema().isObject()) {
-                ParsedResult repaired = outcome.parsed();
-                if (repaired.getWarnings() == null) {
-                    repaired.setWarnings(new ArrayList<>());
-                }
-                if (parsed.getWarnings() != null) {
-                    for (String warning : parsed.getWarnings()) {
-                        if (!repaired.getWarnings().contains(warning)) {
-                            repaired.getWarnings().add(warning);
-                        }
+            if (outcome == null || outcome.parsed() == null || !outcome.parsed().isParseOk()
+                    || outcome.parsed().getSchema() == null || !outcome.parsed().getSchema().isObject()) {
+                // 修复没产出可用结果：保留原结果，别把好的换坏的
+                break;
+            }
+            ParsedResult repaired = outcome.parsed();
+            if (repaired.getWarnings() == null) {
+                repaired.setWarnings(new ArrayList<>());
+            }
+            if (parsed.getWarnings() != null) {
+                for (String warning : parsed.getWarnings()) {
+                    if (!repaired.getWarnings().contains(warning)) {
+                        repaired.getWarnings().add(warning);
                     }
                 }
-                repaired.getWarnings().add("已自动修复 1 轮，请复核修改内容");
-                state.repairPromptTokens += outcome.promptTokens();
-                state.repairCompletionTokens += outcome.completionTokens();
-                parsed = repaired;
-                content = repaired.getRawContent() != null ? repaired.getRawContent() : content;
-                rounds = 1;
-                result = safeValidate(parsed);
-                log.info("页面校验自动修复完成 conversationId={}, scene={}, validated={}, errors={}, warnings={}",
-                        state.conversationId, state.sceneCode, result.isValidated(),
-                        result.getErrors() == null ? 0 : result.getErrors().size(),
-                        result.getWarnings() == null ? 0 : result.getWarnings().size());
             }
+            state.repairPromptTokens += outcome.promptTokens();
+            state.repairCompletionTokens += outcome.completionTokens();
+            parsed = repaired;
+            content = repaired.getRawContent() != null ? repaired.getRawContent() : content;
+            rounds++;
+            result = safeValidate(parsed);
+            log.info("页面校验自动修复第 {} 轮完成 conversationId={}, scene={}, "
+                            + "validated={}, errors={}, warnings={}",
+                    rounds, state.conversationId, state.sceneCode, result.isValidated(),
+                    result.getErrors() == null ? 0 : result.getErrors().size(),
+                    result.getWarnings() == null ? 0 : result.getWarnings().size());
+        }
+        if (rounds > 0) {
+            parsed.getWarnings().add("已自动修复 " + rounds + " 轮，请复核修改内容");
         }
 
         parsed.setValidated(result.isValidated());
         parsed.setValidation(result);
         return new ValidationOutcome(content, parsed, rounds);
+    }
+
+    /**
+     * 这一轮结果是否值得再修一次，规则见 {@link RepairPolicy}。
+     */
+    private boolean needsRepair(ValidationResult result) {
+        return RepairPolicy.needsRepair(result);
     }
 
     private boolean parseRepairBudgetLeft(StreamState state) {

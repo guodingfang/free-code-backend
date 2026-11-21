@@ -26,14 +26,68 @@ const args = new Map(
 
 const aiBase = (args.get('ai') || 'http://127.0.0.1:8083').replace(/\/$/, '');
 const pageBase = (args.get('page-base') || 'http://127.0.0.1:8082').replace(/\/$/, '');
+const agentBase = (args.get('agent') || 'http://127.0.0.1:8085').replace(/\/$/, '');
+/** 仅在 target=agent 自动登录时用到（free-agent 需要真 Bearer token） */
+const gatewayBase = (args.get('gateway') || 'http://192.168.9.147:8080').replace(/\/$/, '');
+/**
+ * 走哪条链路：
+ *   legacy  free-ai /api/ai/chat/stream（scene=page_generate，单次调用，最快）
+ *   plan    free-ai plan → confirm → generate（与 Agent 同源，少一次编排决策）
+ *   agent   free-agent /api/agent/stream（真链路，含意图识别与工具选择）
+ */
+const target = args.get('target') || 'legacy';
 const token = args.get('token') || '';
 const userId = args.get('user') || '1';
 const username = args.get('username') || 'admin';
 const only = (args.get('only') || '').split(',').filter(Boolean);
 const limit = Number(args.get('limit') || 0);
-const outFile = path.resolve(here, args.get('out') || 'p2-generation-baseline-results.json');
+/**
+ * --out 解析规则：带路径分隔符的按**当前工作目录**解析（`--out=docs/eval/live/x.json`），
+ * 纯文件名才落在脚本目录（保持旧默认行为）。
+ * 之前一律按脚本目录解析，导致 `--out=docs/eval/live/x` 变成 `docs/eval/docs/eval/live/x`。
+ */
+function resolveOut(value, fallbackName) {
+  const raw = value || fallbackName;
+  if (path.isAbsolute(raw)) {
+    return raw;
+  }
+  return raw.includes('/') || raw.includes('\\')
+    ? path.resolve(process.cwd(), raw)
+    : path.resolve(here, raw);
+}
+
+const outFile = resolveOut(args.get('out'), 'p2-generation-baseline-results.json');
 const dumpDir = args.get('dump-dir') ? path.resolve(args.get('dump-dir')) : null;
 const timeoutMs = Number(args.get('timeout') || 300000);
+
+/**
+ * agent 目标必须带真 Bearer token：free-agent 不接受 X-User-Id 模拟身份
+ * （它按 `Authorization` 判断登录态）。没有 --token 时用环境变量凭据经网关登录换取。
+ * 凭据只从环境读，不写进仓库。
+ */
+async function resolveAgentToken() {
+  if (token) {
+    return token;
+  }
+  const user = process.env.FREE_AGENT_TEST_USER;
+  const password = process.env.FREE_AGENT_TEST_PASSWORD;
+  if (!user || !password) {
+    throw new Error(
+      'target=agent 需要 Bearer token：传 --token=<jwt>，或设 FREE_AGENT_TEST_USER / FREE_AGENT_TEST_PASSWORD 让脚本自动登录'
+    );
+  }
+  const response = await fetch(`${gatewayBase}/api/auth/login`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ username: user, password }),
+    signal: AbortSignal.timeout(20000)
+  });
+  const payload = await response.json();
+  if (payload.code !== 0 || !payload.data || !payload.data.token) {
+    throw new Error(`登录失败：code=${payload.code} message=${payload.message}`);
+  }
+  return payload.data.token;
+}
 
 function headers() {
   const result = { 'Content-Type': 'application/json', Accept: 'application/json' };
@@ -61,6 +115,28 @@ function emptyPageSchema() {
   };
 }
 
+/**
+ * 一条断言的严重级别。
+ *
+ * `hard`（默认）失败 → 整个用例失败；
+ * `soft` 失败 → 只记录，不影响通过判定。
+ *
+ * 为什么需要分级：模型「自由命名」的东西不该当成平台契约来卡。
+ *  - `api:`  旧版按 urlContains 断言，但现在页面按 dataSourceCode 绑定，
+ *            URL 在 pg_data_source.contract 里，schema 中根本没有 → 必然全灭，是误报；
+ *  - `field:` 响应字段名由模型按语义自由命名，平台不强制；
+ *  - `metric:` 指标码只在 Plan 里出现，页面 schema 不保证带；
+ *  - `style:` 样式键同理，属建议而非契约；
+ *  - `var:`  变量名（searchParams / overviewData）也是模型自取的，
+ *            只要绑定一致页面就能跑，不构成契约。
+ * 这些都是**有则更好、无则不失败**的信号，硬卡只会让报告全红、失去诊断价值。
+ */
+const SOFT_PREFIXES = ['api:', 'field:', 'metric:', 'style:', 'metrics', 'var:'];
+
+function severityOf(name) {
+  return SOFT_PREFIXES.some((prefix) => name.startsWith(prefix)) ? 'soft' : 'hard';
+}
+
 async function fetchPublishedSchema(basePageId) {
   const response = await fetch(
     `${pageBase}/api/pages/published?id=${encodeURIComponent(basePageId)}&env=prod`,
@@ -79,7 +155,108 @@ async function fetchPublishedSchema(basePageId) {
   return payload.data;
 }
 
-async function generate(sample) {
+/**
+ * 读取一条 SSE 响应，抽出 done / error 事件。
+ * 三个 target（legacy / plan / agent）共用。
+ */
+async function readSse(response, started, mode) {
+  const contentType = response.headers.get('content-type') || '';
+  if (!contentType.includes('text/event-stream')) {
+    const text = await response.text();
+    let payload = {};
+    try { payload = JSON.parse(text); } catch { /* ignore */ }
+    return {
+      done: null,
+      error: { code: payload.code ?? -1, message: payload.message || text.slice(0, 300) },
+      totalMs: Date.now() - started,
+      mode
+    };
+  }
+
+  const reader = response.body.getReader();
+  const decoder = new TextDecoder('utf-8');
+  let buffer = '';
+  let done = null;
+  let error = null;
+
+  const consume = (block) => {
+    const lines = block.split('\n');
+    let event = 'message';
+    const dataLines = [];
+    for (const line of lines) {
+      if (line.startsWith('event:')) {
+        event = line.slice(6).trim();
+      } else if (line.startsWith('data:')) {
+        dataLines.push(line.slice(5).trimStart());
+      }
+    }
+    if (!dataLines.length) {
+      return;
+    }
+    let payload;
+    try { payload = JSON.parse(dataLines.join('\n')); } catch { return; }
+    // agent 走 run.completed，其余走 done；两者都当终态处理
+    if (event === 'done' || event === 'run.completed') {
+      done = payload;
+    } else if (event === 'error' || event === 'run.failed') {
+      error = payload;
+    }
+  };
+
+  while (true) {
+    const { value, done: streamDone } = await reader.read();
+    if (value) {
+      // sse-starlette（free-agent）用 CRLF 行尾，free-ai 用 LF；
+      // 统一成 LF 再按空行分块，否则 agent 流一条事件都解析不出来
+      buffer += decoder.decode(value, { stream: true }).replace(/\r\n/g, '\n');
+      let index;
+      while ((index = buffer.indexOf('\n\n')) >= 0) {
+        const block = buffer.slice(0, index);
+        buffer = buffer.slice(index + 2);
+        consume(block);
+      }
+    }
+    if (streamDone) {
+      break;
+    }
+  }
+  if (buffer.trim()) {
+    consume(buffer);
+  }
+  return { done, error, totalMs: Date.now() - started, mode };
+}
+
+/**
+ * 把 free-agent 的 run.completed 结果映射成与 free-ai done 一致的形状。
+ * <p>
+ * Agent 的产出在 `result.agent.artifacts.{schema,validation}`，
+ * 评测这边统一按 `result.{schema,validation}` 读，所以这里做一次投影，
+ * 断言代码不用关心走的是哪条链路。
+ */
+function normalizeAgentRun(done) {
+  const data = done && done.data ? done.data : done;
+  const agent = (data && data.result && data.result.agent) || {};
+  const artifacts = agent.artifacts || {};
+  const validation = artifacts.validation || {};
+  const errors = validation.errors || [];
+  // free-agent 的 artifacts.validation 只有 errors/warnings，没有 validated 字段，
+  // 这里按「零错误」推导，口径与 free-ai 的 validated 保持一致
+  const validated = validation.validated === true || (validation.validated == null && errors.length === 0);
+  return {
+    ...data,
+    result: {
+      parseOk: Boolean(artifacts.schema),
+      schema: artifacts.schema || null,
+      validation,
+      kind: agent.kind,
+      summary: agent.summary || null
+    },
+    validated,
+    truncated: false
+  };
+}
+
+async function generateLegacy(sample) {
   let pageSchema = emptyPageSchema();
   let pageId = sample.basePageId || '';
   if (sample.scene === 'page_modify') {
@@ -105,63 +282,100 @@ async function generate(sample) {
     body: JSON.stringify(body),
     signal: AbortSignal.timeout(timeoutMs)
   });
-  const contentType = response.headers.get('content-type') || '';
-  if (!contentType.includes('text/event-stream')) {
-    const text = await response.text();
-    let payload = {};
-    try { payload = JSON.parse(text); } catch { /* ignore */ }
-    return { done: null, error: { code: payload.code ?? -1, message: payload.message || text.slice(0, 300) }, totalMs: Date.now() - started, mode: 'direct' };
+  return readSse(response, started, 'legacy');
+}
+
+/**
+ * plan → confirm → generate，与 Agent 同源但不经过 Agent 编排。
+ * 比 agent 快（少一次 ReAct 决策调用），用来在不启动 free-agent 时测生成质量。
+ */
+async function generatePlan(sample) {
+  const planResponse = await fetch(`${aiBase}/api/ai/page/plan`, {
+    method: 'POST',
+    headers: { ...headers() },
+    body: JSON.stringify({
+      message: sample.prompt,
+      context: { moduleId: sample.moduleId, locale: 'zh-CN' }
+    }),
+    signal: AbortSignal.timeout(timeoutMs)
+  });
+  const planPayload = await planResponse.json();
+  if (planPayload.code !== 0 || !planPayload.data || !planPayload.data.planId) {
+    return {
+      done: null,
+      error: { code: planPayload.code ?? -1, message: `plan 失败：${planPayload.message || ''}` },
+      totalMs: 0,
+      mode: 'plan'
+    };
+  }
+  const planId = planPayload.data.planId;
+  const confirmResponse = await fetch(`${aiBase}/api/ai/page/plan/confirm`, {
+    method: 'POST',
+    headers: { ...headers() },
+    body: JSON.stringify({ planId, plan: planPayload.data.plan }),
+    signal: AbortSignal.timeout(timeoutMs)
+  });
+  const confirmPayload = await confirmResponse.json();
+  if (confirmPayload.code !== 0) {
+    return {
+      done: null,
+      error: { code: confirmPayload.code ?? -1, message: `plan/confirm 失败：${confirmPayload.message || ''}` },
+      totalMs: 0,
+      mode: 'plan'
+    };
   }
 
-  const reader = response.body.getReader();
-  const decoder = new TextDecoder('utf-8');
-  let buffer = '';
-  let done = null;
-  let error = null;
+  const started = Date.now();
+  const response = await fetch(`${aiBase}/api/ai/page/generate`, {
+    method: 'POST',
+    headers: { ...headers(), Accept: 'text/event-stream' },
+    body: JSON.stringify({ planId, locale: 'zh-CN' }),
+    signal: AbortSignal.timeout(timeoutMs)
+  });
+  return readSse(response, started, 'plan');
+}
 
-  const consume = (block) => {
-    const lines = block.split('\n');
-    let event = 'message';
-    const dataLines = [];
-    for (const line of lines) {
-      if (line.startsWith('event:')) {
-        event = line.slice(6).trim();
-      } else if (line.startsWith('data:')) {
-        dataLines.push(line.slice(5).trimStart());
-      }
-    }
-    if (!dataLines.length) {
-      return;
-    }
-    const raw = dataLines.join('\n');
-    let payload;
-    try { payload = JSON.parse(raw); } catch { return; }
-    if (event === 'done') {
-      done = payload;
-    } else if (event === 'error') {
-      error = payload;
-    }
-  };
+/**
+ * 走 Agent 真链路（goal → plan/confirm/generate），覆盖编排行为。
+ * <p>
+ * 直连 free-agent（不经网关）时要自己模拟网关的注入行为：
+ * `Authorization` 用于过「必须登录」这一关，`X-User-Id` 才是 free-agent 认可的身份来源
+ * （它只信任网关注入的头，`Authorization` 只是开发期兜底且默认关闭）。
+ */
+async function generateAgent(sample) {
+  const agentToken = await resolveAgentToken();
+  const started = Date.now();
+  const response = await fetch(`${agentBase}/api/agent/stream`, {
+    method: 'POST',
+    headers: {
+      ...headers(),
+      Authorization: `Bearer ${agentToken}`,
+      'X-User-Id': userId,
+      'X-Username': username,
+      Accept: 'text/event-stream'
+    },
+    body: JSON.stringify({
+      goal: sample.prompt,
+      pageId: sample.basePageId || undefined,
+      mode: sample.scene === 'page_modify' ? 'modify' : 'create'
+    }),
+    signal: AbortSignal.timeout(timeoutMs)
+  });
+  const raw = await readSse(response, started, 'agent');
+  if (raw.done && !raw.error) {
+    raw.done = normalizeAgentRun(raw.done);
+  }
+  return raw;
+}
 
-  while (true) {
-    const { value, done: streamDone } = await reader.read();
-    if (value) {
-      buffer += decoder.decode(value, { stream: true });
-      let index;
-      while ((index = buffer.indexOf('\n\n')) >= 0) {
-        const block = buffer.slice(0, index);
-        buffer = buffer.slice(index + 2);
-        consume(block);
-      }
-    }
-    if (streamDone) {
-      break;
-    }
+async function generate(sample) {
+  if (target === 'plan') {
+    return generatePlan(sample);
   }
-  if (buffer.trim()) {
-    consume(buffer);
+  if (target === 'agent') {
+    return generateAgent(sample);
   }
-  return { done, error, totalMs: Date.now() - started, mode: 'direct' };
+  return generateLegacy(sample);
 }
 
 function collectStrings(node, output) {
@@ -285,7 +499,7 @@ function hasField(fields, name) {
 
 function evaluate(sample, run) {
   const checks = [];
-  const add = (name, ok, detail) => checks.push({ name, ok, detail });
+  const add = (name, ok, detail) => checks.push({ name, ok, detail, severity: severityOf(name) });
   if (run.error) {
     add('sse', false, `${run.error.code}: ${run.error.message}`);
     return { passed: false, checks };
@@ -397,7 +611,10 @@ function evaluate(sample, run) {
   if (expect.mustApply) {
     add('applySmoke', true, '未执行（下一步：应用烟测）');
   }
-  return { passed: checks.every((check) => check.ok), checks };
+  return {
+    passed: checks.every((check) => check.ok || check.severity === 'soft'),
+    checks
+  };
 }
 
 async function main() {
@@ -422,7 +639,13 @@ async function main() {
       evaluation = { passed: false, checks: [{ name: 'runner', ok: false, detail: error.message }] };
     }
     const failed = evaluation.checks.filter((check) => !check.ok);
-    console.log(evaluation.passed ? 'PASS' : `FAIL (${failed.map((item) => item.name).join(', ')})`);
+    const hardFailed = failed.filter((check) => check.severity !== 'soft');
+    const softFailed = failed.filter((check) => check.severity === 'soft');
+    // 软失败不影响通过判定，但必须显示出来，否则「PASS」会掩盖真实偏差
+    const softNote = softFailed.length ? ` ｜ 软偏差 ${softFailed.length} 项` : '';
+    console.log(evaluation.passed
+      ? `PASS${softNote}`
+      : `FAIL (${hardFailed.map((item) => item.name).join(', ')})${softNote}`);
     let schemaPath = null;
     if (dumpDir && run.done && run.done.result && run.done.result.schema) {
       await mkdir(dumpDir, { recursive: true });

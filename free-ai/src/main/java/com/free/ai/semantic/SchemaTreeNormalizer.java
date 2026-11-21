@@ -23,6 +23,9 @@ import java.util.Set;
 @Component
 public class SchemaTreeNormalizer {
 
+    /** 平台契约：页面唯一根节点类型（与 PageSchemaValidator 一致） */
+    private static final String ROOT_TYPE = "PageContainer";
+
     public List<String> normalize(JsonNode schema, JsonNode catalog) {
         List<String> warnings = new ArrayList<>();
         if (schema == null || !schema.isObject()) {
@@ -36,6 +39,7 @@ public class SchemaTreeNormalizer {
         normalizeCollections((ObjectNode) schema, warnings);
         pruneElementsMap((ObjectNode) schema, (ObjectNode) elementsMap, warnings);
         syncTreeElements(schema, (ObjectNode) elementsMap, warnings);
+        ensurePageContainerRoot(schema, (ObjectNode) elementsMap, warnings);
         normalizeDictRefs((ObjectNode) elementsMap, (ObjectNode) schema, warnings);
         if (elementsMap.isEmpty()) {
             return warnings;
@@ -369,6 +373,166 @@ public class SchemaTreeNormalizer {
                 syncTreeNode(child, elementsMap, added);
             }
         }
+    }
+
+    /**
+     * 平台契约：{@code elements} 只能是「一个 PageContainer 根」。
+     * <p>
+     * 实测模型在空模板下会自己造一个 {@code Div} 当根（Div 是布局容器，不是页面容器），
+     * 而 Agent 的 plan → generate 路径稳定输出 PageContainer —— 两条路径因此分叉，
+     * 评测与渲染都受影响。
+     * <p>
+     * 这里做**确定性修正**而不是只写进 prompt：要求模型遵守契约是概率性的，
+     * 而这是纯结构搬运，零模型成本、100% 生效。具体规则：
+     * <ul>
+     *   <li>已经只有 1 个 PageContainer 根 → 不动；</li>
+     *   <li>否则新建 PageContainer 根，把原有顶层元素全部挂到它下面。</li>
+     * </ul>
+     * 只在页面场景生效（本类只被页面场景调用），片段式 schema 不会走到这里。
+     */
+    private void ensurePageContainerRoot(JsonNode schema, ObjectNode elementsMap, List<String> warnings) {
+        if (!(schema instanceof ObjectNode root)) {
+            return;
+        }
+        JsonNode tree = root.get("elements");
+        if (tree == null || !tree.isArray()) {
+            return;
+        }
+        ArrayNode elements = (ArrayNode) tree;
+        if (elements.isEmpty()) {
+            return;
+        }
+        if (elements.size() == 1 && ROOT_TYPE.equals(text(elements.get(0), "type"))) {
+            return;
+        }
+
+        // 情形一：已经有一个 PageContainer 在顶层，只是和别的元素并排（模型偶发的扁平输出）。
+        // 此时把其余元素**收进它**，而不是再套一层 —— 少一层嵌套，也避免触发一轮昂贵的 repair。
+        int containerIndex = -1;
+        for (int index = 0; index < elements.size(); index++) {
+            if (ROOT_TYPE.equals(text(elements.get(index), "type"))) {
+                containerIndex = index;
+                break;
+            }
+        }
+        if (containerIndex >= 0) {
+            nestSiblingsIntoContainer(elements, containerIndex, elementsMap, warnings);
+            return;
+        }
+
+        String rootId = nextRootId(elementsMap);
+        for (JsonNode node : elements) {
+            String childId = text(node, "id");
+            if (!StringUtils.hasText(childId)) {
+                continue;
+            }
+            if (node instanceof ObjectNode child) {
+                child.put("parentId", rootId);
+            }
+            JsonNode mapped = elementsMap.get(childId);
+            if (mapped instanceof ObjectNode mappedNode) {
+                mappedNode.put("parentId", rootId);
+            }
+        }
+
+        // 保留原有顶层节点作为子节点；children 只引用 id + type，完整信息仍在 elementsMap
+        ArrayNode children = JsonNodeFactory.instance.arrayNode();
+        for (JsonNode node : elements) {
+            String childId = text(node, "id");
+            if (StringUtils.hasText(childId)) {
+                children.add(node.deepCopy());
+            }
+        }
+
+        ObjectNode newRoot = JsonNodeFactory.instance.objectNode();
+        newRoot.put("id", rootId);
+        newRoot.put("type", ROOT_TYPE);
+        newRoot.set("children", JsonNodeFactory.instance.arrayNode());
+        newRoot.set("elements", children);
+        newRoot.set("config", JsonNodeFactory.instance.objectNode()
+                .set("props", JsonNodeFactory.instance.objectNode()));
+
+        elements.removeAll();
+        elements.add(newRoot);
+        if (elementsMap.get(rootId) == null) {
+            elementsMap.set(rootId, newRoot.deepCopy());
+        }
+        warnings.add("已补齐页面根容器：原顶层 " + children.size() + " 个元素改为 PageContainer 的子节点");
+    }
+
+    /**
+     * 把顶层的其它元素收进已存在的 PageContainer，使它成为唯一根。
+     * <p>
+     * 这一步替代了「让校验器报 SCHEMA_SHAPE → 触发 repair 重新生成」的路径：
+     * 结构搬运是确定性的，重新生成既贵又可能再次出错。
+     */
+    private void nestSiblingsIntoContainer(ArrayNode elements, int containerIndex,
+                                           ObjectNode elementsMap, List<String> warnings) {
+        JsonNode containerNode = elements.get(containerIndex);
+        String containerId = text(containerNode, "id");
+        if (!StringUtils.hasText(containerId) || !(containerNode instanceof ObjectNode container)) {
+            return;
+        }
+        JsonNode mappedContainer = elementsMap.get(containerId);
+        ObjectNode containerInMap = mappedContainer instanceof ObjectNode node
+                ? node : container;
+
+        ArrayNode containerChildren = container.has("elements") && container.get("elements").isArray()
+                ? (ArrayNode) container.get("elements")
+                : JsonNodeFactory.instance.arrayNode();
+        ArrayNode mapChildren = containerInMap.has("elements")
+                && containerInMap.get("elements").isArray()
+                ? (ArrayNode) containerInMap.get("elements")
+                : JsonNodeFactory.instance.arrayNode();
+
+        int moved = 0;
+        List<JsonNode> keep = new ArrayList<>();
+        for (int index = 0; index < elements.size(); index++) {
+            if (index == containerIndex) {
+                continue;
+            }
+            JsonNode node = elements.get(index);
+            String childId = text(node, "id");
+            if (!StringUtils.hasText(childId)) {
+                continue;
+            }
+            if (node instanceof ObjectNode child) {
+                child.put("parentId", containerId);
+            }
+            JsonNode mapped = elementsMap.get(childId);
+            if (mapped instanceof ObjectNode mappedNode) {
+                mappedNode.put("parentId", containerId);
+            }
+            containerChildren.add(node.deepCopy());
+            mapChildren.add(node.deepCopy());
+            moved++;
+        }
+        if (moved == 0) {
+            return;
+        }
+        keep.add(container);
+        container.set("elements", containerChildren);
+        if (containerInMap != container) {
+            containerInMap.set("elements", mapChildren);
+        }
+        elements.removeAll();
+        elements.addAll(keep);
+        warnings.add("已将 " + moved + " 个与 PageContainer 同级的顶层元素收进根容器");
+    }
+
+    /** 生成一个未被占用的根 id，避免和模型自造的 id 冲突 */
+    private String nextRootId(ObjectNode elementsMap) {
+        String base = "el_page_root";
+        if (elementsMap.get(base) == null) {
+            return base;
+        }
+        for (int index = 2; index < 1000; index++) {
+            String candidate = base + "_" + index;
+            if (elementsMap.get(candidate) == null) {
+                return candidate;
+            }
+        }
+        return base + "_" + System.nanoTime();
     }
 
     private void normalizeDictRefs(ObjectNode elementsMap, ObjectNode schema, List<String> warnings) {
