@@ -48,6 +48,8 @@
 - **标签页必须三层嵌套**：`Tabs` > `Tab` > `TabPanelPage` > 内容；`Tab` 只能作为 `Tabs` 的子元素，
   不能直接放在页面根或 `PageContainer` 下。
 - **必须真正嵌套，不要摊平**：子元素放进父元素的 `elements` 里，不要全部平铺在顶层。
+- **严格按需求范围生成**：需求只提到指标 / 指标卡时只出 `DataCard`，不要补图表区或标签页；
+  只提到表格时只出表格。宁可少一个组件，也不要多加用户没要的区块。
 - `elements` 与 `elementsMap` 必须互相同步，所有 id 唯一，`children` / `parentId` 引用一致。
 - 页面名称贴合 `plan.summary`；默认简体中文，`locale` 明确不是 `zh-CN` 时使用对应语言。
 - 不要引入外部图片、脚本、样式表或不可信 URL。
