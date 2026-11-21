@@ -39,6 +39,7 @@ public class SchemaTreeNormalizer {
         normalizeCollections((ObjectNode) schema, warnings);
         pruneElementsMap((ObjectNode) schema, (ObjectNode) elementsMap, warnings);
         syncTreeElements(schema, (ObjectNode) elementsMap, warnings);
+        adoptTreeParents(schema, (ObjectNode) elementsMap, warnings);
         ensurePageContainerRoot(schema, (ObjectNode) elementsMap, warnings);
         normalizeDictRefs((ObjectNode) elementsMap, (ObjectNode) schema, warnings);
         if (elementsMap.isEmpty()) {
@@ -148,6 +149,9 @@ public class SchemaTreeNormalizer {
 
     private void fixChildTypes(Map<String, ObjectNode> nodes, Map<String, Set<String>> allowedByType,
                                List<String> warnings) {
+        // 先做「唯一合法父级」的兄弟归位：模型扁平输出时 Tab / TabPanelPage 会和
+        // Tabs 平级，这一步能确定性修好，不必落到下面的"找不到合法父级"。
+        adoptSoleParentSiblings(nodes, allowedByType, warnings);
         String pageRoot = null;
         for (ObjectNode node : nodes.values()) {
             if ("PageContainer".equals(text(node, "type"))) {
@@ -213,6 +217,85 @@ public class SchemaTreeNormalizer {
                         + text(parent, "type") + " 下，已移动到 " + movedTo);
             } else {
                 warnings.add("元素 " + id + "（" + type + "）找不到合法父级，请手工调整");
+            }
+        }
+    }
+
+    /**
+     * 把「唯一合法父级」类型的兄弟节点提为父级。
+     * <p>
+     * 适用场景（实测模型扁平输出）：{@code PageContainer} 下同时平放着
+     * {@code Tabs}、{@code Tab}、{@code TabPanelPage}。契约规定
+     * {@code Tab} 只能属于 {@code Tabs}、{@code TabPanelPage} 只能属于 {@code Tab}，
+     * 所以「挂到同级那个父类型节点下」是**唯一**合法解释，不需要猜。
+     * <p>
+     * 配对规则按父节点数量区分：
+     * <ul>
+     *   <li>同组只有一个父类型节点（一个 {@code Tabs} 下多个 {@code Tab}）→ 全部挂过去；</li>
+     *   <li>有多个（两个 {@code Tab} 对应两个 {@code TabPanelPage}）→ 按文档顺序一一配对，
+     *       扁平化输出保留了阅读顺序，连续的 Tab + TabPanelPage 本来就是一拍的。</li>
+     * </ul>
+     * 需要迭代：先把 {@code TabPanelPage} 挂到 {@code Tab}，再把 {@code Tab} 挂到 {@code Tabs}，
+     * 每一轮按当前 parentId 重新分组。
+     */
+    private void adoptSoleParentSiblings(Map<String, ObjectNode> nodes,
+                                         Map<String, Set<String>> allowedByType,
+                                         List<String> warnings) {
+        Map<String, String> soleParent = new LinkedHashMap<>();
+        for (Map.Entry<String, Set<String>> entry : allowedByType.entrySet()) {
+            for (String child : entry.getValue()) {
+                soleParent.merge(child, entry.getKey(),
+                        (first, second) -> first.equals(second) ? first : "__ambiguous__");
+            }
+        }
+        for (int pass = 0; pass < 4; pass++) {
+            boolean changed = false;
+            // 按 parentId 分组，保持插入（文档）顺序
+            Map<String, List<ObjectNode>> byParent = new LinkedHashMap<>();
+            for (ObjectNode node : nodes.values()) {
+                byParent.computeIfAbsent(text(node, "parentId"), k -> new ArrayList<>()).add(node);
+            }
+            for (Map.Entry<String, List<ObjectNode>> group : byParent.entrySet()) {
+                if (!StringUtils.hasText(group.getKey()) || group.getValue().size() < 2) {
+                    continue;
+                }
+                for (Map.Entry<String, String> rule : soleParent.entrySet()) {
+                    String childType = rule.getKey();
+                    String parentType = rule.getValue();
+                    if ("__ambiguous__".equals(parentType) || childType.equals(parentType)) {
+                        continue;
+                    }
+                    List<ObjectNode> parents = new ArrayList<>();
+                    List<ObjectNode> children = new ArrayList<>();
+                    for (ObjectNode node : group.getValue()) {
+                        String type = text(node, "type");
+                        if (parentType.equals(type)) {
+                            parents.add(node);
+                        } else if (childType.equals(type)) {
+                            children.add(node);
+                        }
+                    }
+                    if (parents.isEmpty() || children.isEmpty()) {
+                        continue;
+                    }
+                    for (int index = 0; index < children.size(); index++) {
+                        ObjectNode child = children.get(index);
+                        ObjectNode target = parents.size() == 1
+                                ? parents.get(0)
+                                : parents.get(Math.min(index, parents.size() - 1));
+                        String targetId = text(target, "id");
+                        if (targetId.equals(text(child, "parentId"))) {
+                            continue;
+                        }
+                        child.put("parentId", targetId);
+                        warnings.add("元素 " + text(child, "id") + "（" + childType
+                                + "）只能放在 " + parentType + " 下，已移动到 " + targetId);
+                        changed = true;
+                    }
+                }
+            }
+            if (!changed) {
+                return;
             }
         }
     }
@@ -354,6 +437,55 @@ public class SchemaTreeNormalizer {
         }
     }
 
+    /**
+     * 用 {@code elements} 树的嵌套关系纠正 {@code elementsMap} 里的 parentId。
+     * <p>
+     * 为什么树优先：渲染实际用的是树，而模型经常给出「树嵌套正确、map 的 parentId
+     * 一律指向根」的输出。归一化末尾会从 map 重建树，若不以树为准，
+     * 等于把模型写对的层级亲手摧毁（实测 G10 整页被摊平）。
+     * <p>
+     * 只纠正「树里明确挂在某个父级下」的节点：树顶层的节点保留 map 里的 parentId ——
+     * 那正是「树写平了但 map 是对的」这种情况的唯一线索。
+     */
+    private void adoptTreeParents(JsonNode schema, ObjectNode elementsMap, List<String> warnings) {
+        JsonNode tree = schema.get("elements");
+        if (tree == null || !tree.isArray()) {
+            return;
+        }
+        int[] fixed = {0};
+        for (JsonNode node : tree) {
+            adoptTreeParent(node, null, elementsMap, fixed);
+        }
+        if (fixed[0] > 0) {
+            warnings.add("已按 elements 树的嵌套关系纠正 " + fixed[0] + " 个元素的 parentId");
+        }
+    }
+
+    private void adoptTreeParent(JsonNode node, String parentId, ObjectNode elementsMap, int[] fixed) {
+        if (node == null || !node.isObject()) {
+            return;
+        }
+        String id = text(node, "id");
+        if (StringUtils.hasText(id) && StringUtils.hasText(parentId)) {
+            if (node instanceof ObjectNode self) {
+                self.put("parentId", parentId);
+            }
+            JsonNode mapped = elementsMap.get(id);
+            if (mapped instanceof ObjectNode mappedNode) {
+                if (!parentId.equals(text(mappedNode, "parentId"))) {
+                    fixed[0]++;
+                }
+                mappedNode.put("parentId", parentId);
+            }
+        }
+        if (!StringUtils.hasText(id)) {
+            return;
+        }
+        for (JsonNode child : node.path("elements")) {
+            adoptTreeParent(child, id, elementsMap, fixed);
+        }
+    }
+
     private void syncTreeNode(JsonNode node, ObjectNode elementsMap, int[] added) {
         if (node == null || !node.isObject()) {
             return;
@@ -487,6 +619,7 @@ public class SchemaTreeNormalizer {
 
         int moved = 0;
         List<JsonNode> keep = new ArrayList<>();
+        keep.add(container);
         for (int index = 0; index < elements.size(); index++) {
             if (index == containerIndex) {
                 continue;
@@ -494,6 +627,13 @@ public class SchemaTreeNormalizer {
             JsonNode node = elements.get(index);
             String childId = text(node, "id");
             if (!StringUtils.hasText(childId)) {
+                continue;
+            }
+            // 已经有自己父级的节点不能收：它可能本来就是对的
+            // （实测「树是平的、map 里 Select 正确指向 SearchForm」，无条件收进根会把
+            //  Select 从 SearchForm 下拽出来，页面结构因此散掉）。
+            if (hasOtherValidParent(node, childId, containerId, elementsMap)) {
+                keep.add(node);
                 continue;
             }
             if (node instanceof ObjectNode child) {
@@ -510,7 +650,6 @@ public class SchemaTreeNormalizer {
         if (moved == 0) {
             return;
         }
-        keep.add(container);
         container.set("elements", containerChildren);
         if (containerInMap != container) {
             containerInMap.set("elements", mapChildren);
@@ -518,6 +657,27 @@ public class SchemaTreeNormalizer {
         elements.removeAll();
         elements.addAll(keep);
         warnings.add("已将 " + moved + " 个与 PageContainer 同级的顶层元素收进根容器");
+    }
+
+    /**
+     * 该节点是否已经挂在一个「不是当前根容器」的合法父级下。
+     * <p>
+     * 树节点上没有 parentId 时回落到 elementsMap 里的值 —— 模型常见的情况是
+     * 树写平了但 map 的 parentId 是对的，此时 map 是唯一线索，不能用它当"没有父级"。
+     */
+    private boolean hasOtherValidParent(JsonNode node, String childId, String containerId,
+                                        ObjectNode elementsMap) {
+        String parentId = text(node, "parentId");
+        if (!StringUtils.hasText(parentId)) {
+            JsonNode mapped = elementsMap.get(childId);
+            if (mapped != null) {
+                parentId = text(mapped, "parentId");
+            }
+        }
+        return StringUtils.hasText(parentId)
+                && !parentId.equals(childId)
+                && !parentId.equals(containerId)
+                && elementsMap.has(parentId);
     }
 
     /** 生成一个未被占用的根 id，避免和模型自造的 id 冲突 */
