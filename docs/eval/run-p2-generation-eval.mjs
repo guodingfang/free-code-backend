@@ -164,10 +164,14 @@ async function readSse(response, started, mode) {
   if (!contentType.includes('text/event-stream')) {
     const text = await response.text();
     let payload = {};
-    try { payload = JSON.parse(text); } catch { /* ignore */ }
+    try { payload = JSON.parse(text); } catch { /* 非 JSON（网关错误页 / 空 body） */ }
+    // 带上 HTTP 状态与 content-type：额度用尽 / 网关超时 / 空 body 的现象长得很像，
+    // 只报 "-1: " 完全无法定位（实测踩过一次：当日 AI 额度用完，11 条全报 sse 失败）。
+    const detail = payload.message
+      || (text ? text.slice(0, 300) : `空响应（HTTP ${response.status}，content-type=${contentType || '无'}）`);
     return {
       done: null,
-      error: { code: payload.code ?? -1, message: payload.message || text.slice(0, 300) },
+      error: { code: payload.code ?? -1, message: detail, httpStatus: response.status },
       totalMs: Date.now() - started,
       mode
     };
