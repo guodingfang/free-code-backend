@@ -417,6 +417,15 @@ function schemaIndex(schema) {
   let chartGrids = 0;
   let dataCards = 0;
   let tableColumns = 0;
+  /**
+   * 有选项来源的筛选下拉个数。
+   *
+   * 「有来源」= `config.api.apiId`（绑数据源）或 `config.api.dictType`（绑平台字典）非空。
+   * 刻意不指定用哪一种：同一个筛选维度往往既有对应接口、也有平台字典
+   * （实测「交易类型」既可绑 `schedule_select_tree` 接口，也可绑 `trade_cycle` 字典），
+   * 硬指定其中一种会把合法实现判成失败。真正该保证的是「点开不是空的」。
+   */
+  let selectWithOptions = 0;
 
   for (const api of apis) {
     if (api.dataSourceCode) {
@@ -457,6 +466,15 @@ function schemaIndex(schema) {
     if (element.type === 'DataCard') {
       dataCards++;
     }
+    if (element.type === 'Select') {
+      // apiId 或 dictType 任一非空即算有来源；空字符串 / null 都不算
+      const api = config.api || {};
+      const hasApi = typeof api.apiId === 'string' && api.apiId.trim() !== '';
+      const hasDict = typeof api.dictType === 'string' && api.dictType.trim() !== '';
+      if (hasApi || hasDict) {
+        selectWithOptions++;
+      }
+    }
     if (element.type === 'TablePro' && Array.isArray(props.columns)) {
       tableColumns = Math.max(tableColumns, props.columns.length);
     }
@@ -493,7 +511,7 @@ function schemaIndex(schema) {
 
   return {
     elements, types, typeById, apis, urls, dataSources, dicts, variables, fields,
-    seriesTypes, chartGrids, dataCards, tableColumns
+    seriesTypes, chartGrids, dataCards, tableColumns, selectWithOptions
   };
 }
 
@@ -548,6 +566,11 @@ function evaluate(sample, run) {
   }
   if (expect.minTableColumns != null) {
     add('minTableColumns', index.tableColumns >= expect.minTableColumns, `${index.tableColumns} >= ${expect.minTableColumns}`);
+  }
+  if (expect.minSelectOptions != null) {
+    // 「筛选下拉必须有选项来源」：只数 Select 里有 apiId / dictType 的，不指定用哪种来源
+    add('minSelectOptions', index.selectWithOptions >= expect.minSelectOptions,
+      `${index.selectWithOptions} 个带选项来源 >= ${expect.minSelectOptions}`);
   }
   if (expect.maxTableColumns != null) {
     add('maxTableColumns', index.tableColumns <= expect.maxTableColumns, `${index.tableColumns} <= ${expect.maxTableColumns}`);
@@ -666,7 +689,12 @@ async function main() {
       checks: evaluation.checks,
       usage: run.done ? run.done.usage : null,
       latencyMs: run.totalMs,
+      // 两个字段含义不同，都要记：
+      //   parseRepairRounds = 模型输出的 JSON 解析失败后重试了几次
+      //   repairRounds      = 结构校验失败后自动修复跑了几轮（这才对应「多轮修复」能力）
+      // 早期只记了前者，导致报告里永远是 0，看起来像「修复从没跑过」。
       parseRepairRounds: run.done && run.done.result ? (run.done.result.parseRepairRounds ?? 0) : 0,
+      repairRounds: run.done && run.done.result ? (run.done.result.repairRounds ?? 0) : 0,
       validation: run.done && run.done.result ? (run.done.result.validation || null) : null,
       finishReason: run.done ? run.done.finishReason : null,
       truncated: run.done ? run.done.truncated : null,

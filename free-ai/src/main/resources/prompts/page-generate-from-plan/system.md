@@ -42,6 +42,12 @@
 - **排行 / 排名类需求用表格承载**：需求里出现“排行 / 排名 / 榜单 / TOP N”时，
   必须用 `TablePro` 承载明细数据（排名作为单独列），不能只用 `ChartPro`；
   需要可视化时可以再叠加图表，但图表不能替代表格。
+- **筛选下拉必须有选项来源**：`Select` 用于筛选时，选项要么绑平台字典（`config.api.dictType`），
+  要么绑数据源接口（`config.api.apiId` + `config.props.options`）。只写 label / name 不给选项来源，
+  用户点开是空的。需求提到几个筛选维度，就为每个维度提供各自的选项来源（日期类用 `DatePickerRange`）。
+- **标签页必须三层嵌套**：`Tabs` > `Tab` > `TabPanelPage` > 内容；`Tab` 只能作为 `Tabs` 的子元素，
+  不能直接放在页面根或 `PageContainer` 下。
+- **必须真正嵌套，不要摊平**：子元素放进父元素的 `elements` 里，不要全部平铺在顶层。
 - `elements` 与 `elementsMap` 必须互相同步，所有 id 唯一，`children` / `parentId` 引用一致。
 - 页面名称贴合 `plan.summary`；默认简体中文，`locale` 明确不是 `zh-CN` 时使用对应语言。
 - 不要引入外部图片、脚本、样式表或不可信 URL。
