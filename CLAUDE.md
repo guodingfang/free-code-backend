@@ -316,9 +316,8 @@ free-knowledge 用 `page/`、`embedding/`、`qdrant/`；free-page 用 `knowledge
   资源清单与组件契约分别有 5 分钟成功缓存 / 30 秒失败负缓存。
 - 组件目录：页面场景在前端未传 `context.componentCatalog`（null / 空数组 / 空对象）时，由
   `KnowledgeComponentCatalogProvider` 从 free-knowledge 拉取并注入；前端已传则原样尊重。
-  目录是紧凑摘要（`type/name/group/source/desc/useWhen/childTypes`），不含 props 契约；
-  配置在 `ai.knowledge.*`（默认 5 分钟缓存 / 30 秒负缓存），两处 yml 都要改。
-- 结果解析：页面场景用 `ResultParser.parse`（PageSchema/信封/raw），结构化场景用
+  目录项含 `type/name/group/desc/useWhen/childTypes` + 由 `ComponentCatalogEnricher` 补的
+  `props`/`bindingProps`/`propTypes`（后者是类型提示，见下条）；配置在 `ai.knowledge.*`（5 分钟缓存 / 30 秒负缓存）。
   `ResultParser.parseStructured`（对象或数组、只在明确信封时解包 `schema`）。
 - 超时语义：总超时（`ai.provider.stream-timeout`，默认 180s）**发 SSE `error`**
   （`code=1200`、`retryable=true`），不再发 `done`。
@@ -349,14 +348,14 @@ free-knowledge 用 `page/`、`embedding/`、`qdrant/`；free-page 用 `knowledge
   `GET /api/knowledge/components/knowledge/stats` 合并——避免为一个展示指标引入跨服务 token 依赖。
   前端契约见 `docs/前端对接-AI自成长看板.md`。
 - 参考页面选样（`PageReferenceServiceImpl`）：**必须走 `rq_page_index` 的 `ft_page_summary`
-  ngram 全文索引**（`RqPageIndexMapper.searchByFulltext`），不能用 `LIKE`。
-  需求是整句中文，`LIKE '%整句%'` 恒为 0 命中，旧实现因此退回「最近索引的 N 个」，
-  等于每轮都给模型看几个与需求无关的页面——那不是缺少帮助，是主动误导。
-  ⚠️ **零命中时返回空，不回退**（宁空勿错）；只有「无 query 只有 moduleId」时才允许按最近取。
-  另有两道精度护栏：`knowledge.reference.min-ratio`（默认 0.35，丢弃低于本次最高分该比例的候选）
-  与通用词剔除（`系统/页面/组件/生成` 等，见 `GENERIC_TERMS`——ngram 只看 2-gram，
-  「系统里有哪些组件」会因"组件"二字命中任何页面，剔除后无可检索内容则返回空）。
-  验收脚本 `scripts/check-reference-selection.py`（需 `KNOWLEDGE_INTERNAL_TOKEN`）。
+  ngram 全文索引**，不能用 `LIKE`（整句中文 `LIKE` 恒 0 命中，旧实现因此退回「最近 N 个」=
+  每轮都给模型看无关页面）。⚠️ **零命中返回空、不回退**；另有 `knowledge.reference.min-ratio`
+  与通用词剔除（`GENERIC_TERMS`）。脚本 `check-reference-selection.py`。
+- 组件知识自愈（P2）：`scripts/mine-component-observations.py`，三步固定
+  **sync → ingest → reconcile**（先 reconcile 再 sync 会被派生覆盖）。只改「无 enum 且声明
+  string」的派错类型；**带 enum 的类型可信，模型写错靠提示词纠正，不得改契约**。偏差判定须同
+  `ComponentPropsChecker.matchesType` 口径（`number` 接受 `integer`）。详见
+  `docs/前端对接-组件知识自愈.md`。
 - 评测基线（P2 生成质量看板）：`GET /api/ai/eval/drift/{status,latest,runs,trend,detail}` 只读；
   `POST /api/ai/eval/drift/publish` 由 `docs/eval/live-gate.mjs` 跑完自动调用。
   数据**优先读 Mongo `ai_eval_runs`**（`payloadJson` 存 schema/apply/gate/drift/cases 五段，

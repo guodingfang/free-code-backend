@@ -189,6 +189,13 @@ knowledge:
     read-timeout: 1500ms
     top-k: 50
 
+  # 参考页面（供 free-ai 规划时做 few-shot）。
+  reference:
+    # 相关性门槛：丢弃低于「本次最高分 × min-ratio」的候选。
+    # ngram 会让「组件 / 页面 / 系统」这类通用词也命中，用相对门槛压掉；
+    # 设 0 等于只看是否命中（不推荐）。
+    min-ratio: ${KNOWLEDGE_REFERENCE_MIN_RATIO:0.35}
+
 logging:
   level:
     com.free.knowledge: INFO

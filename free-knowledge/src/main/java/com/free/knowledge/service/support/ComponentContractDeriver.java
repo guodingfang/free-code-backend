@@ -106,6 +106,10 @@ public class ComponentContractDeriver {
             List<Object> options = optionValues(attr);
             if (!options.isEmpty()) {
                 descriptor.put("enum", options);
+                // 枚举值的真实类型比控件推断更可信：Title.level 的控件是 Input（推断成 string），
+                // 但候选值是 [1..6] 数字 —— 保留 string 会让校验器要求字符串，
+                // 而模型写整数其实是对的，产生大量假 PROP_TYPE 告警。
+                alignTypeWithEnum(descriptor, options);
             }
             if (responseField || configField) {
                 descriptor.put("binding", true);
@@ -278,8 +282,32 @@ public class ComponentContractDeriver {
         return CONTROL_TYPES.getOrDefault(control, "unknown");
     }
 
-    private String typeOfValue(Object value) {
-        if (value instanceof Boolean) {
+    /**
+     * 用枚举值的真实类型纠正控件推断出的类型。
+     * <p>
+     * 只处理「全部枚举值同类」且与声明类型矛盾的确定情形：
+     * 全数字但声明 string → integer；全布尔但声明 string → boolean。
+     * 混类型（如 [1, "auto"]）不动 —— 那种情况说不清，交给校验器按原类型判。
+     * <p>
+     * 这是一处真实缺陷的修复：{@code Title.level} 的控件是 Input，
+     * 派生时推断成 string，但候选取值是 [1..6] 数字，
+     * 于是模型写整数被判错，产生了一批假的 PROP_TYPE 告警。
+     */
+    private void alignTypeWithEnum(Map<String, Object> descriptor, List<Object> options) {
+        Object declared = descriptor.get("type");
+        if (!"string".equals(declared)) {
+            return;
+        }
+        boolean allNumber = options.stream().allMatch(item -> item instanceof Number);
+        boolean allBoolean = options.stream().allMatch(item -> item instanceof Boolean);
+        if (allNumber) {
+            descriptor.put("type", "integer");
+        } else if (allBoolean) {
+            descriptor.put("type", "boolean");
+        }
+    }
+
+    private String typeOfValue(Object value) {        if (value instanceof Boolean) {
             return "boolean";
         }
         if (value instanceof Number) {

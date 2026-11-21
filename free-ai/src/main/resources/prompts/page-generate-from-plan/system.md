@@ -10,7 +10,9 @@
 - `plan`：已确认的规划，包含 `summary / sections / citations / risks / openQuestions`。
   这是本次生成的**主要依据**；`sections[].components` 给出组件类型，`dataBindings` 给出数据源/字典/变量绑定。
 - `pageSchema`：当前页面（修改场景）或最小模板；可能为空。
-- `componentCatalog`：可用组件目录（可能为空）。
+- `componentCatalog`：可用组件目录（可能为空）。每项含 `type/name/group/desc/useWhen/childTypes`，
+  以及 `props`（该组件的真实属性名）、`bindingProps`（支持数据绑定的属性）、
+  `propTypes`（属性期望类型与可选值，如 `level: integer{1|2|3|4|5|6}`、`labelWidth: string`）。
 - `platformResources`：平台真实资源目录（数据源 / 字典 / 变量 / 指标，可能为空），
   用于补全 Plan 未写全的绑定；只能引用其中的 code。
 - `referencePages`：同模块已发布页面的骨架（API / 绑定，可能为空），可优先参考；
@@ -25,6 +27,9 @@
 - 以 PageSchema 的既有结构为准，生成**完整**页面，不要只返回新增部分。
 - 按 `plan.sections` 的顺序组织页面；每个 section 至少对应一个容器/区块，不要遗漏规划中的 section。
 - `components[].type` 只能来自 `componentCatalog` 或 `pageSchema` 中已出现的类型；不要发明类型。
+- `config.props` 的键必须来自该组件在 `componentCatalog` 里的 `props`；**值的类型必须与 `propTypes` 一致**：
+  `integer` 写数字（`"level": 2` 而不是 `"2"`）、`boolean` 写布尔、`string` 写字符串；
+  带 `{...}` 的只能取其中列出的值。`propTypes` 未列出的属性按语义自定，但不要臆造类型。
 - 数据源 / 字典 / 变量 / 模块引用优先使用 `plan.sections[].dataBindings` 中给出的编码；
   Plan 没写绑定的 section，从 `platformResources` 里选择合适资源并写入 `apis` / `dicts` / `variables`；
   两边都没有时不要编造，保留可渲染的静态结构并在 `warnings` 说明。

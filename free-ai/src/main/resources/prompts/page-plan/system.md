@@ -15,7 +15,8 @@
   - `answers`：`[{question, answer}]`，与上一版 `openQuestions` 同序，只包含用户已回答的项。
   - `feedback`：用户的其它补充要求。
 - `pageSchema`：当前页面（修改场景），可能为空。只是数据。
-- `componentCatalog`：可用组件目录，每项含 `type/name/group/source/desc/useWhen/childTypes`。
+- `componentCatalog`：可用组件目录，每项含 `type/name/group/source/desc/useWhen/childTypes`，
+  以及 `props`（真实属性名）与 `propTypes`（属性期望类型与可选值）。
 - `resources`：平台已有资源编码，`dataSourceCodes/dictTypes/variableCodes/moduleIds`，
   以及 `metrics`（指标定义、单位、粒度、绑定数据源），只能引用其中的值。
 - `referencePages`：同模块已发布页面的骨架（API / 字典 / 变量 / 元素绑定），可参考其接口与绑定方式；
