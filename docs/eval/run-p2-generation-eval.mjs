@@ -644,8 +644,55 @@ function evaluate(sample, run) {
   };
 }
 
+/**
+ * 载入黄金集用例。
+ *
+ * 优先从 free-ai 接口读（用例已进库，见 `ai_eval_case_sets`）：
+ * 这样"改用例"不必改文件加提交，前端也能看到同一份数据。
+ * 接口不可用 / 库里为空时回落到仓库里的 JSON —— 离线也能跑，且新环境冷启动不会被卡住。
+ *
+ * 用 --cases-from=file 可强制只用文件（例如要验证尚未导入库的新版用例）。
+ */
+async function loadGoldenSet() {
+  const source = args.get('cases-from') || 'api';
+  const fileData = JSON.parse(await readFile(path.join(here, 'p2-generation-golden-set.json'), 'utf8'));
+  if (source === 'file') {
+    console.log(`用例来源: 文件（${fileData.version}）`);
+    return fileData;
+  }
+  try {
+    const token = await loginForPublish();
+    if (!token) {
+      console.log(`用例来源: 文件（无 token，跳过接口读取；${fileData.version}）`);
+      return fileData;
+    }
+    const response = await fetch(`${gatewayBase}/api/ai/eval/cases/active`, {
+      headers: { Authorization: `Bearer ${token}` },
+      signal: AbortSignal.timeout(15000)
+    });
+    const body = await response.json();
+    const set = body.code === 0 ? body.data : null;
+    if (!set || !Array.isArray(set.samples) || !set.samples.length) {
+      console.log(`用例来源: 文件（库里没有生效用例集；${fileData.version}）`);
+      return fileData;
+    }
+    console.log(`用例来源: 接口（${set.version}，${set.samples.length} 条）`);
+    return {
+      version: set.version,
+      purpose: set.purpose,
+      environment: set.environment,
+      judging: set.judging,
+      knownGaps: set.knownGaps,
+      samples: set.samples
+    };
+  } catch (error) {
+    console.log(`用例来源: 文件（接口不可用: ${error.message}；${fileData.version}）`);
+    return fileData;
+  }
+}
+
 async function main() {
-  const data = JSON.parse(await readFile(path.join(here, 'p2-generation-golden-set.json'), 'utf8'));
+  const data = await loadGoldenSet();
   let samples = data.samples || [];
   if (only.length) {
     samples = samples.filter((sample) => only.includes(sample.id));
@@ -714,9 +761,95 @@ async function main() {
   };
   await writeFile(outFile, JSON.stringify(summary, null, 2), 'utf8');
   console.log(`\n通过 ${summary.passed}/${summary.total}，结果：${outFile}`);
+
+  await publishRun(summary, data.version);
   process.exit(summary.failed ? 2 : 0);
 }
 
+/**
+ * 把结果 POST 到 free-ai 落 Mongo（`ai_eval_runs`），让前端看板能读到。
+ *
+ * 为什么默认要发：磁盘目录是**进程工作目录相对路径**解析的，
+ * `java -jar` 从仓库根启动时会指到仓库外（实测 `free/docs/eval/live` 不存在），
+ * 于是「跑过一次评测却在前端看不到」。落库才是可靠路径，磁盘只作历史保底。
+ */
+async function publishRun(summary, version) {
+  if (args.get('publish') === 'false') {
+    console.log('[publish] 已按 --publish=false 跳过入库');
+    return;
+  }
+  const publishToken = await loginForPublish();
+  if (!publishToken) {
+    console.warn('[publish] 没有可用 token，跳过入库（设 FREE_AGENT_TEST_USER/PASSWORD 或传 --token）');
+    return;
+  }
+  // runId 用「日期-时分秒」，与 live-gate 的目录命名保持一致，便于两端对得上
+  const stamp = new Date();
+  const pad = (n) => String(n).padStart(2, '0');
+  const runId = `${stamp.getFullYear()}-${pad(stamp.getMonth() + 1)}-${pad(stamp.getDate())}`
+    + `-${pad(stamp.getHours())}${pad(stamp.getMinutes())}${pad(stamp.getSeconds())}`;
+  const payload = {
+    runId,
+    generatedAt: summary.generatedAt,
+    // schema 段是看板的主要数据源：passed/total 与逐用例明细都从这里读
+    schema: {
+      version,
+      generatedAt: summary.generatedAt,
+      total: summary.total,
+      passed: summary.passed,
+      failed: summary.failed,
+      cases: summary.results.map((item) => ({
+        id: item.id,
+        name: item.name,
+        passed: item.passed,
+        failed: item.failed,
+        latencyMs: item.latencyMs,
+        repairRounds: item.repairRounds,
+        usage: item.usage
+      }))
+    }
+  };
+  try {
+    const response = await fetch(`${gatewayBase}/api/ai/eval/drift/publish`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${publishToken}` },
+      body: JSON.stringify(payload),
+      signal: AbortSignal.timeout(30000)
+    });
+    const body = await response.json();
+    if (body.code === 0) {
+      console.log(`[publish] 已入库 runId=${runId}（前端看板优先读库，不依赖磁盘挂载）`);
+    } else {
+      console.warn(`[publish] 入库失败: code=${body.code} ${body.message}`);
+    }
+  } catch (error) {
+    console.warn(`[publish] 入库调用失败（看板将只读磁盘目录）: ${error.message}`);
+  }
+}
+
+/** 入库用的 token：--token 优先，其次用测试账号经网关登录换取 */
+async function loginForPublish() {
+  if (args.get('token')) {
+    return args.get('token');
+  }
+  const user = process.env.FREE_AGENT_TEST_USER;
+  const password = process.env.FREE_AGENT_TEST_PASSWORD;
+  if (!user || !password) {
+    return null;
+  }
+  try {
+    const response = await fetch(`${gatewayBase}/api/auth/login`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ username: user, password }),
+      signal: AbortSignal.timeout(20000)
+    });
+    const body = await response.json();
+    return body.code === 0 && body.data ? body.data.token : null;
+  } catch {
+    return null;
+  }
+}
 main().catch((error) => {
   console.error(error);
   process.exit(1);
