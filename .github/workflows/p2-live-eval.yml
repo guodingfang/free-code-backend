@@ -27,6 +27,6 @@ jobs:
           FREE_AGENT_TEST_PASSWORD: ${{ secrets.FREE_AGENT_TEST_PASSWORD }}
           GATEWAY_BASE: ${{ vars.GATEWAY_BASE }}
         run: >
-          node docs/eval/run-p2-generation-eval.mjs
+          node scripts/eval/run-p2-generation-eval.mjs
           --gateway="$GATEWAY_BASE"
           --out=eval-results-${{ github.run_id }}.json

@@ -688,7 +688,7 @@ AI：`ai:quota:req:{userId}:{yyyyMMdd}`、`ai:quota:tok:{userId}:{yyyyMMdd}`、
      执行用 `cmd /c "docker exec -i free-mysql mysql -uroot -proot < sql\Vxx.sql"`（传原始字节）。
   ⚠️ `RequirePermAspect` 在 `sys:perm:{userId}` **缓存未命中时回 1003**（不查库），
   快照有效但没有该码回 **1004**；
-  所以直连业务服务的脚本（如 `docs/eval/run-p1-eval.mjs` 用 `X-User-Id` 模拟身份）要求该用户先从
+  直连业务服务的脚本（如 `scripts/eval/run-p1-eval.mjs` 用 `X-User-Id` 模拟身份）要求该用户先从
   free-system 登录过一次以写入缓存。
   分流逻辑由 `free-common` 的 `RequirePermAspectTest` 锁住（5 个用例覆盖 1002/1003/1004/`*`/命中）。
   其余接口（页面 / 数据源 / 字典 / 指标 / 关联 / 检索等）仍只靠「网关鉴权 + 登录态」保护，
@@ -726,7 +726,7 @@ AI：`ai:quota:req:{userId}:{yyyyMMdd}`、`ai:quota:tok:{userId}:{yyyyMMdd}`、
 
 ## 设计文档
 
-`docs/` 只保留 5 份现行文档 + `nacos/`、`openapi/`、`eval/` 三个工具目录（代码与文档冲突时以**代码**为准，
+`docs/` 只保留 5 份现行文档 + `nacos/`、`openapi/` 两个工具目录（代码与文档冲突时以**代码**为准，
 改动方向以文档为参考）：
 
 - `SpringCloud后端服务设计文档.md` —— 架构、21 张表 / 集合、API 契约（§4）、认证（§5）、部署（§6）；

@@ -20,7 +20,7 @@ jobs:
 
 # 原来的 gate job（ci-gate.mjs + drift.mjs + 提交到仓库的 eval 基线）已移除：
 # 那套流程读的是写死在仓库里的 baseline JSON，而评测结果与基线现在都落库
-# （ai_eval_runs / ai_eval_baselines），改用 docs/eval/run-p2-generation-eval.mjs
+# （ai_eval_runs / ai_eval_baselines），改用 scripts/eval/run-p2-generation-eval.mjs
 # 一条命令完成「取用例 → 生成 → 与库里基线比对 → publish」。
 # 它需要真实的 free-ai 与上游模型，不适合放在 GitHub 托管的 runner 上跑；
 # 需要门禁时用 p2-live-eval.yml 的 self-hosted runner 或手动执行。

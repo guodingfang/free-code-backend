@@ -48,10 +48,10 @@ runner 已实现：[`run-p2-generation-eval.mjs`](./run-p2-generation-eval.mjs)
 
 ```bash
 # 全量 11 条
-node docs/eval/run-p2-generation-eval.mjs
+node scripts/eval/run-p2-generation-eval.mjs
 
 # 单条 / 多条
-node docs/eval/run-p2-generation-eval.mjs --only=P2-G01,P2-G02
+node scripts/eval/run-p2-generation-eval.mjs --only=P2-G01,P2-G02
 ```
 
 - `page_generate` 直接调 `/api/ai/chat/stream`；
@@ -133,7 +133,7 @@ node docs/eval/run-p2-generation-eval.mjs --only=P2-G01,P2-G02
 ### 一条命令
 
 ```bash
-node docs/eval/run-p2-generation-eval.mjs
+node scripts/eval/run-p2-generation-eval.mjs
 ```
 
 它按顺序做四件事：
