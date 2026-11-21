@@ -54,6 +54,11 @@ public class HttpChatProvider implements ChatProvider {
 
     @Override
     public ChatCompletion complete(ChatRequest request) {
+        return complete(request, null);
+    }
+
+    @Override
+    public ChatCompletion complete(ChatRequest request, Duration timeout) {
         String body = aiWebClient.post()
                 .uri(chatUrl())
                 .contentType(MediaType.APPLICATION_JSON)
@@ -64,7 +69,7 @@ public class HttpChatProvider implements ChatProvider {
                         .defaultIfEmpty("")
                         .map(errorBody -> new UpstreamException(response.statusCode().value(), errorBody)))
                 .bodyToMono(String.class)
-                .block(completionTimeout());
+                .block(timeout != null ? timeout : completionTimeout());
 
         if (!StringUtils.hasText(body)) {
             throw new UpstreamException(502, "上游返回空响应");

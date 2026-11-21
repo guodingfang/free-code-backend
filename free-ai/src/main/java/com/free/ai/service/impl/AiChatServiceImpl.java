@@ -80,6 +80,14 @@ import java.util.concurrent.atomic.AtomicBoolean;
 @RequiredArgsConstructor
 public class AiChatServiceImpl implements AiChatService {
 
+    /**
+     * 单次修复调用的最小超时。
+     * <p>
+     * 剩余预算可能只剩几百毫秒，若原样下传等于每次都立即失败、白记一轮修复；
+     * 给一个下限，让「最后一点时间」还能尝试一次。
+     */
+    private static final long MIN_REPAIR_TIMEOUT_MS = 30_000L;
+
     private final GenVariantInjector variantInjector;
     private final AiProperties properties;
     private final SceneRegistry sceneRegistry;
@@ -428,7 +436,8 @@ public class AiChatServiceImpl implements AiChatService {
         if (!parsed.isParseOk() && !truncated && state.scene != null
                 && state.scene.producesPageSchema() && parseRepairBudgetLeft(state)) {
             PageParseRepairService.RepairOutcome parseOutcome =
-                    pageParseRepairService.repair(content, parsed.getWarnings(), state.requestMessages);
+                    pageParseRepairService.repair(content, parsed.getWarnings(),
+                            state.requestMessages, remainingBudget(state));
             if (parseOutcome != null) {
                 parsed = parseOutcome.parsed();
                 content = parsed.getRawContent() != null ? parsed.getRawContent() : content;
@@ -553,14 +562,20 @@ public class AiChatServiceImpl implements AiChatService {
         // 多轮时最后一轮可能已经超出总超时预算。
         while (!truncated && rounds < maxRounds && needsRepair(result)) {
             long elapsed = System.currentTimeMillis() - state.startedAt;
-            if (elapsed >= (long) (budget * ratio)) {
+            long budgetDeadline = (long) (budget * ratio);
+            if (elapsed >= budgetDeadline) {
                 log.info("页面校验修复提前结束（预算不足） conversationId={}, rounds={}, elapsedMs={}",
                         state.conversationId, rounds, elapsed);
                 break;
             }
+            // 把「剩余预算」交给修复调用：单次修复不能超出总预算，
+            // 否则一次慢修复就会顶穿 SSE 总超时（实测 240s 顶死，前端收不到任何事件）。
+            // 上限取剩余预算，下限给 30s，避免剩余过少时每次都被立刻掐断。
+            long remainingMs = Math.max(MIN_REPAIR_TIMEOUT_MS, budgetDeadline - elapsed);
             PageRepairService.RepairOutcome outcome =
                     pageRepairService.repair(parsed.getSchema(), result,
-                            state.platformResources, state.referencePages);
+                            state.platformResources, state.referencePages,
+                            java.time.Duration.ofMillis(remainingMs));
             if (outcome == null || outcome.parsed() == null || !outcome.parsed().isParseOk()
                     || outcome.parsed().getSchema() == null || !outcome.parsed().getSchema().isObject()) {
                 // 修复没产出可用结果：保留原结果，别把好的换坏的
@@ -611,6 +626,22 @@ public class AiChatServiceImpl implements AiChatService {
                 config.getRepairBudgetRatio()));
         long elapsed = System.currentTimeMillis() - state.startedAt;
         return elapsed < (long) (streamTimeout().toMillis() * ratio);
+    }
+
+    /**
+     * 本轮还能用于「修复」的剩余时间。
+     * <p>
+     * 修复调用必须被这个值约束：早期修复用的是 provider 整体超时
+     * （与 SSE 总超时同量级），一次慢修复就能顶穿总预算，
+     * 表现是 SSE 在 240s 处直接超时、前端一个事件都收不到。
+     */
+    private Duration remainingBudget(StreamState state) {
+        AiProperties.Validation config = properties.getValidation();
+        double ratio = config == null ? 0.7 : Math.max(0.1, Math.min(0.95,
+                config.getRepairBudgetRatio()));
+        long deadline = (long) (streamTimeout().toMillis() * ratio);
+        long elapsed = System.currentTimeMillis() - state.startedAt;
+        return Duration.ofMillis(Math.max(MIN_REPAIR_TIMEOUT_MS, deadline - elapsed));
     }
 
     private ValidationResult safeValidate(ParsedResult parsed) {

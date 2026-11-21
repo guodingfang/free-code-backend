@@ -18,6 +18,7 @@ import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
 import org.springframework.util.StringUtils;
 
+import java.time.Duration;
 import java.util.List;
 
 /**
@@ -50,6 +51,12 @@ public class PageRepairServiceImpl implements PageRepairService {
 
     public RepairOutcome repair(JsonNode schema, ValidationResult validation,
                                 JsonNode resources, JsonNode referencePages) {
+        return repair(schema, validation, resources, referencePages, null);
+    }
+
+    @Override
+    public RepairOutcome repair(JsonNode schema, ValidationResult validation,
+                                JsonNode resources, JsonNode referencePages, Duration timeout) {
         AiProperties.SceneOptions options = properties.getScenes().get(SCENE);
         if (options == null) {
             return null;
@@ -81,7 +88,8 @@ public class PageRepairServiceImpl implements PageRepairService {
                 .jsonMode(options.isJsonMode())
                 .build();
         try {
-            ChatCompletion completion = chatProvider.complete(request);
+            // 用调用方给的剩余预算约束这次修复，避免慢修复顶穿整条 SSE 的总超时
+            ChatCompletion completion = chatProvider.complete(request, timeout);
             if (completion == null || !StringUtils.hasText(completion.getContent())) {
                 return null;
             }
