@@ -15,6 +15,7 @@
 import { readFile, writeFile, mkdir } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import path from 'node:path';
+import { computeDrift, summarizeDrift } from './drift-lib.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const args = new Map(
@@ -59,6 +60,26 @@ function resolveOut(value, fallbackName) {
 const outFile = resolveOut(args.get('out'), 'p2-generation-baseline-results.json');
 const dumpDir = args.get('dump-dir') ? path.resolve(args.get('dump-dir')) : null;
 const timeoutMs = Number(args.get('timeout') || 300000);
+/**
+ * 漂移阈值与「允许 breaking 的用例」来自仓库里的 `p2-drift-policy.json`。
+ * 策略留在文件里而不是进库：它是**部署配置**（改了要重启/重跑才生效），
+ * 与「数据」不同；进库反而要加热加载才不自相矛盾。
+ */
+const driftThreshold = Number(args.get('drift-threshold') || 0.35);
+
+/** 读 drift 策略里的豁免名单；文件缺失或格式不对不影响主流程 */
+async function loadAllowedBreaking() {
+  try {
+    const policy = JSON.parse(await readFile(path.join(here, 'p2-drift-policy.json'), 'utf8'));
+    const list = Array.isArray(policy.allowBreakingCases) ? policy.allowBreakingCases : [];
+    if (list.length) {
+      console.log(`[drift] 已知豁免 breaking 的用例：${list.join(',')}`);
+    }
+    return list;
+  } catch {
+    return [];
+  }
+}
 
 /**
  * agent 目标必须带真 Bearer token：free-agent 不接受 X-User-Id 模拟身份
@@ -748,7 +769,9 @@ async function main() {
       content: evaluation.passed ? undefined : (run.done && run.done.result ? run.done.result.content : null),
       schemaPath,
       error: run.error || null,
-      schema: evaluation.passed ? undefined : (run.done && run.done.result ? run.done.result.schema : null)
+      // schema 一律保留：漂移比对与基线快照都要用它。
+      // 写盘时由 stripSchemas() 剔掉，避免产物 JSON 膨胀到几十 MB。
+      schema: run.done && run.done.result ? (run.done.result.schema || null) : null
     });
   }
   const summary = {
@@ -759,7 +782,13 @@ async function main() {
     failed: results.filter((item) => !item.passed).length,
     results
   };
-  await writeFile(outFile, JSON.stringify(summary, null, 2), 'utf8');
+  // 写盘时剥掉 schema：产物是给人看/给 CI 存档的，几十 MB 的 schema 不适合进 JSON。
+  // 需要单条 schema 时用 --dump-dir 落盘，或从库里取基线。
+  const onDisk = {
+    ...summary,
+    results: summary.results.map(({ schema, ...rest }) => rest)
+  };
+  await writeFile(outFile, JSON.stringify(onDisk, null, 2), 'utf8');
   console.log(`\n通过 ${summary.passed}/${summary.total}，结果：${outFile}`);
 
   await publishRun(summary, data.version);
@@ -788,6 +817,10 @@ async function publishRun(summary, version) {
   const pad = (n) => String(n).padStart(2, '0');
   const runId = `${stamp.getFullYear()}-${pad(stamp.getMonth() + 1)}-${pad(stamp.getDate())}`
     + `-${pad(stamp.getHours())}${pad(stamp.getMinutes())}${pad(stamp.getSeconds())}`;
+
+  const currentSchemas = collectSchemas(summary);
+  const drift = await compareWithBaseline(summary, currentSchemas, publishToken, version);
+
   const payload = {
     runId,
     generatedAt: summary.generatedAt,
@@ -809,6 +842,11 @@ async function publishRun(summary, version) {
       }))
     }
   };
+  if (drift) {
+    payload.drift = drift.summary;
+    // cases 段放逐用例漂移明细，看板点开单条用例时读它
+    payload.cases = drift.cases;
+  }
   try {
     const response = await fetch(`${gatewayBase}/api/ai/eval/drift/publish`, {
       method: 'POST',
@@ -824,6 +862,130 @@ async function publishRun(summary, version) {
     }
   } catch (error) {
     console.warn(`[publish] 入库调用失败（看板将只读磁盘目录）: ${error.message}`);
+  }
+
+  // 先把本次存成新基线，下次就有对照。
+  // 顺序很重要：必须在比对**之后**保存，否则会拿自己比自己（漂移恒为 0）。
+  if (args.get('save-baseline') !== 'false' && Object.keys(currentSchemas).length) {
+    await saveBaseline(runId, version, summary.generatedAt, currentSchemas, publishToken);
+  }
+}
+
+/**
+ * 收集本次生成的完整 PageSchema。
+ *
+ * 不按「断言是否通过」过滤：漂移衡量的是**结构变化**，
+ * 一条用例断言失败（比如少了个图表系列）它仍然有可比较的结构，
+ * 把这类排除掉会让漂移只盯着"本来就通过"的用例，漏掉真正变形的那些。
+ * 只排除拿不到 schema 的（模型输出非法 JSON / 流中断）。
+ */
+function collectSchemas(summary) {
+  const schemas = {};
+  for (const item of summary.results) {
+    if (!item.schema) {
+      continue;
+    }
+    schemas[item.id] = item.schema;
+  }
+  return schemas;
+}
+
+/**
+ * 与库里的基线做逐用例漂移比对。
+ *
+ * 基线来源是 `ai_eval_baselines`（上一次 run 的结构快照），不再是磁盘目录 ——
+ * 磁盘路径相对进程工作目录解析，`java -jar` 从仓库根启动会指到仓库外，
+ * 导致「跑完评测却在看板看不到漂移」。
+ *
+ * @returns {summary, cases} 或 null（没有基线 / 关闭了比对）
+ */
+async function compareWithBaseline(summary, currentSchemas, publishToken, version) {
+  if (args.get('drift') === 'false') {
+    console.log('[drift] 已按 --drift=false 跳过漂移比对');
+    return null;
+  }
+  if (!Object.keys(currentSchemas).length) {
+    console.log('[drift] 本次没有成功用例，跳过漂移比对');
+    return null;
+  }
+  const baseline = await fetchBaseline(publishToken);
+  if (!baseline || !baseline.schemas) {
+    console.log('[drift] 库里还没有基线，本次跳过比对（已把本次存为新基线）');
+    return null;
+  }
+  const allowedBreaking = await loadAllowedBreaking();
+  const results = [];
+  for (const item of summary.results) {
+    const current = currentSchemas[item.id];
+    const before = baseline.schemas[item.id];
+    if (!current || !before) {
+      continue;
+    }
+    try {
+      const report = computeDrift(before, current, driftThreshold);
+      results.push({ caseId: item.id, report, passed: item.passed });
+    } catch (error) {
+      console.warn(`[drift] ${item.id} 比对失败: ${error.message}`);
+    }
+  }
+  if (!results.length) {
+    console.log('[drift] 基线与本次没有交集用例（可能用例集换了版本），跳过');
+    return null;
+  }
+  const driftSummary = summarizeDrift(
+    results, baseline.runId, driftThreshold, allowedBreaking, version
+  );
+  console.log(`[drift] 基线=${baseline.runId} 比对 ${results.length} 条：`
+    + `stable=${driftSummary.stable}/${driftSummary.total} `
+    + `breaking=${driftSummary.breaking}（已知豁免 ${driftSummary.knownBreaking}）`
+    + ` 告警用例=${driftSummary.warningCases}`);
+  if (baseline.caseSetVersion && version && baseline.caseSetVersion !== version) {
+    console.warn(`[drift] 注意：基线用例集版本 ${baseline.caseSetVersion} ≠ 本次 ${version}，可比性有限`);
+  }
+  const cases = {};
+  for (const item of results) {
+    cases[item.caseId] = {
+      caseId: item.caseId,
+      driftScore: item.report.driftScore,
+      stable: item.report.stable,
+      breaking: item.report.breaking,
+      warnings: item.report.warnings,
+      info: item.report.info
+    };
+  }
+  return { summary: driftSummary, cases };
+}
+
+async function fetchBaseline(publishToken) {
+  try {
+    const response = await fetch(`${gatewayBase}/api/ai/eval/baseline/latest`, {
+      headers: { Authorization: `Bearer ${publishToken}` },
+      signal: AbortSignal.timeout(20000)
+    });
+    const body = await response.json();
+    return body.code === 0 ? body.data : null;
+  } catch (error) {
+    console.warn(`[drift] 读取基线失败: ${error.message}`);
+    return null;
+  }
+}
+
+async function saveBaseline(runId, version, generatedAt, schemas, publishToken) {
+  try {
+    const response = await fetch(`${gatewayBase}/api/ai/eval/baseline/save`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${publishToken}` },
+      body: JSON.stringify({ runId, caseSetVersion: version, generatedAt, schemas }),
+      signal: AbortSignal.timeout(30000)
+    });
+    const body = await response.json();
+    if (body.code === 0) {
+      console.log(`[baseline] 已保存本次结构为基线 runId=${runId}（${Object.keys(schemas).length} 条）`);
+    } else {
+      console.warn(`[baseline] 保存失败: code=${body.code} ${body.message}`);
+    }
+  } catch (error) {
+    console.warn(`[baseline] 保存调用失败: ${error.message}`);
   }
 }
 
