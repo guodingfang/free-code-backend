@@ -14,9 +14,9 @@
  *
  * 用法（凭据只从环境读）：
  *   set FREE_AGENT_TEST_USER / FREE_AGENT_TEST_PASSWORD
- *   node docs/eval/ab-variant.mjs --id=<变体id>                       // 全量 11 条
- *   node docs/eval/ab-variant.mjs --id=<id> --cases=P2-G03,P2-G07,P2-G08 --repeat=2
- *   node docs/eval/ab-variant.mjs --id=<id> --dry-run                 // 只看会跑什么
+ *   node scripts/eval/ab-variant.mjs --id=<变体id>                       // 全量 11 条
+ *   node scripts/eval/ab-variant.mjs --id=<id> --cases=P2-G03,P2-G07,P2-G08 --repeat=2
+ *   node scripts/eval/ab-variant.mjs --id=<id> --dry-run                 // 只看会跑什么
  */
 
 import { readFile } from 'node:fs/promises';

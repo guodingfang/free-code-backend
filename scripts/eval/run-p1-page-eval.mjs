@@ -2,16 +2,16 @@
 /**
  * P1 页面评测运行器（Plan → 确认 → 生成）。
  *
- * 对 `docs/eval/p1-page-golden-samples.json` 逐条执行：
+ * 对 `scripts/eval/p1-page-golden-samples.json` 逐条执行：
  *   1) POST /api/ai/page/plan
  *   2) POST /api/ai/page/plan/confirm（把 Plan 原样回传）
  *   3) POST /api/ai/page/generate（SSE，等到 done / error）
  * 记录校验通过率、资源缺失、修复轮数、截断、耗时与 token，输出 JSON 汇总。
  *
  * 用法（先启动 free-ai / free-page / free-knowledge）：
- *   node docs/eval/run-p1-page-eval.mjs
- *   node docs/eval/run-p1-page-eval.mjs --limit=3
- *   node docs/eval/run-p1-page-eval.mjs --base=http://localhost:8080 --token=<accessToken>
+ *   node scripts/eval/run-p1-page-eval.mjs
+ *   node scripts/eval/run-p1-page-eval.mjs --limit=3
+ *   node scripts/eval/run-p1-page-eval.mjs --base=http://localhost:8080 --token=<accessToken>
  *
  * ⚠️ 会真实调用上游模型并消耗配额；默认每条样例 1 次 Plan + 1 次生成（必要时自动修复 1 轮）。
  */

@@ -356,16 +356,15 @@ free-knowledge 用 `page/`、`embedding/`、`qdrant/`；free-page 用 `knowledge
   string」的派错类型；**带 enum 的类型可信，模型写错靠提示词纠正，不得改契约**。偏差判定须同
   `ComponentPropsChecker.matchesType` 口径（`number` 接受 `integer`）。详见
   `docs/前端对接-组件知识自愈.md`。
-- 评测基线（P2 生成质量看板）：`GET /api/ai/eval/drift/{status,latest,runs,trend,detail}` 只读；
-  `POST /api/ai/eval/drift/publish` 由 `docs/eval/live-gate.mjs` 跑完自动调用。
-  数据**优先读 Mongo `ai_eval_runs`**（`payloadJson` 存 schema/apply/gate/drift/cases 五段，
-  同 `runId` 覆盖幂等），读不到再回落磁盘 `ai.eval.live-root`（默认 `../docs/eval/live`），
-  合并时同 `runId` 以 Mongo 为准、按 `generatedAt` 倒序。因为落库了，**jar / 容器部署不需要挂
-  `docs/eval/live` 也能看到数据**；磁盘目录只作历史保底。响应统一带 `source: mongo|files`，
-  `status` 额外给 `mongoRunCount/diskRunCount/hint` 供前端空状态解释原因。
-  ⚠️ `live-gate.mjs` 的默认 `--out-dir` 是 `docs/eval/live/<日期>-<时分秒>`（旧版写系统临时目录，
-  跑完等于白跑），并且不给 `--baseline-dir` 时自动取 live 下最近一次带 `schemas/` 的 run 当基线
-  （否则整段跳过漂移、连 `drift-summary.json` 都不产）。
+- 评测（P2 生成质量看板）：执行器在 `scripts/eval/`，**不再放 docs**（docs 只放文档）。
+  `scripts/eval/run-p2-generation-eval.mjs` 一条命令走完：取库里的用例集 → 生成 → 与库里
+  的结构基线比对漂移 → `POST /api/ai/eval/drift/publish` 落库 → 存本次为新基线。
+  用例集 `ai_eval_case_sets`、结果 `ai_eval_runs`、结构基线 `ai_eval_baselines` 都在 Mongo，
+  **部署机不挂任何磁盘目录也能看到数据**；响应带 `source: mongo|files`。
+  读写接口：`GET /api/ai/eval/drift/{status,latest,runs,trend,detail}`、
+  `GET /api/ai/eval/cases/{active,list,detail}`、`GET /api/ai/eval/baseline/{latest,list,detail}`。
+  ⚠️ `scripts/eval/live-gate.mjs` 已废（spawn 的脚本已删、链路走旧的 scene=page_generate），
+  保留仅为存档。
 - 密钥优先级：`AI_API_KEY` 环境变量 > `DEEPSEEK_API_KEY` > **配置文件里的开发默认值**。
   开发默认值同时写在 `free-ai/src/main/resources/application.yml` 与 `docs/nacos/free-ai.yml`
   的 `api-key: ${AI_API_KEY:${DEEPSEEK_API_KEY:<dev-key>}}`。

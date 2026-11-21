@@ -3,9 +3,9 @@
  * P2 生成质量黄金集 runner。
  *
  * 用法：
- *   node docs/eval/run-p2-generation-eval.mjs
- *   node docs/eval/run-p2-generation-eval.mjs --only=P2-G01,P2-G02
- *   node docs/eval/run-p2-generation-eval.mjs --limit=3 --out=baseline.json
+ *   node scripts/eval/run-p2-generation-eval.mjs
+ *   node scripts/eval/run-p2-generation-eval.mjs --only=P2-G01,P2-G02
+ *   node scripts/eval/run-p2-generation-eval.mjs --limit=3 --out=baseline.json
  *
  * 默认直接调 free-ai 的 /api/ai/chat/stream（page_generate）；
  * page_modify 会先按 basePageId 从 free-page /api/pages/published 取当前 schema。
@@ -43,9 +43,9 @@ const username = args.get('username') || 'admin';
 const only = (args.get('only') || '').split(',').filter(Boolean);
 const limit = Number(args.get('limit') || 0);
 /**
- * --out 解析规则：带路径分隔符的按**当前工作目录**解析（`--out=docs/eval/live/x.json`），
+ * --out 解析规则：带路径分隔符的按**当前工作目录**解析（`--out=out/x.json`），
  * 纯文件名才落在脚本目录（保持旧默认行为）。
- * 之前一律按脚本目录解析，导致 `--out=docs/eval/live/x` 变成 `docs/eval/docs/eval/live/x`。
+ * 之前一律按脚本目录解析，导致 `--out=out/x` 变成 `<脚本目录>/out/x`。
  */
 function resolveOut(value, fallbackName) {
   const raw = value || fallbackName;
@@ -799,7 +799,7 @@ async function main() {
  * 把结果 POST 到 free-ai 落 Mongo（`ai_eval_runs`），让前端看板能读到。
  *
  * 为什么默认要发：磁盘目录是**进程工作目录相对路径**解析的，
- * `java -jar` 从仓库根启动时会指到仓库外（实测 `free/docs/eval/live` 不存在），
+ * `java -jar` 从仓库根启动时会指到仓库外（实测 `free/scripts/eval/live` 不存在），
  * 于是「跑过一次评测却在前端看不到」。落库才是可靠路径，磁盘只作历史保底。
  */
 async function publishRun(summary, version) {

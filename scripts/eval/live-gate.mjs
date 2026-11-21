@@ -4,7 +4,7 @@
  *
  * 失效原因（两层）：
  *   1. 依赖缺失：本脚本 spawn 的 run-p2-apply-smoke.mjs / drift.mjs / ci-gate.mjs
- *      已随 docs/eval 清理一并删除，跑到应用烟测那步就会中断；
+ *      已随 scripts/eval 清理一并删除，跑到应用烟测那步就会中断；
  *   2. 链路过时：它走 /api/ai/chat/stream + scene=page_generate，
  *      而 Agent 实际走 page_generate_from_plan，用它跑出的结论对不上真实链路。
  *
@@ -15,15 +15,15 @@
  *   生成 11 条 Schema → 11 条应用烟测 → 汇总 → 跑 CI gate。
  *
  * 用法：
- *   node docs/eval/live-gate.mjs                      # 输出到 docs/eval/live/<日期-时分秒>，自动以上一次为基线
- *   node docs/eval/live-gate.mjs --cases=P2-G01,P2-G05
- *   node docs/eval/live-gate.mjs --dry-run
- *   node docs/eval/live-gate.mjs --drift=false        # 不跑漂移（只看结构 + 应用烟测 + gate）
- *   node docs/eval/live-gate.mjs --publish=false      # 不把结果 POST 到 free-ai（默认会传）
+ *   node scripts/eval/live-gate.mjs                      # 输出到 scripts/eval/live/<日期-时分秒>，自动以上一次为基线
+ *   node scripts/eval/live-gate.mjs --cases=P2-G01,P2-G05
+ *   node scripts/eval/live-gate.mjs --dry-run
+ *   node scripts/eval/live-gate.mjs --drift=false        # 不跑漂移（只看结构 + 应用烟测 + gate）
+ *   node scripts/eval/live-gate.mjs --publish=false      # 不把结果 POST 到 free-ai（默认会传）
  *
- * 产物落在 docs/eval/live/<runId>/ 下，并默认 POST 到 free-ai 的
+ * 产物落在 scripts/eval/live/<runId>/ 下，并默认 POST 到 free-ai 的
  * /api/ai/eval/drift/publish 落 Mongo ai_eval_runs —— 看板优先读库，
- * 所以部署机不挂 docs/eval/live 也能看到数据。
+ * 所以部署机不挂 scripts/eval/live 也能看到数据。
  *
  * 需要本机/runner 已有 free-page(8082)、free-ai(8083)、free-knowledge(8084)、编辑器(9538)。
  */

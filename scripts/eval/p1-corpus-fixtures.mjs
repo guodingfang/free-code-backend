@@ -1,7 +1,7 @@
 /**
  * P1 评测语料（合成 fixture，可重复导入）。
  *
- * 用途：`docs/eval/p1-retrieval-queries.json` 的 30 条查询需要一份可复现的语料；
+ * 用途：`scripts/eval/p1-retrieval-queries.json` 的 30 条查询需要一份可复现的语料；
  * 标题与章节标题必须覆盖 `expectedHeadings`，否则 recall 判定没有意义。
  *
  * 说明：

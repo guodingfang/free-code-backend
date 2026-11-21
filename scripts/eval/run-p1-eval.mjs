@@ -6,16 +6,16 @@
  * 计算 recall@5 / sectionMatchRate / fallbackRate → 输出 JSON 与终端汇总。
  *
  * 用法（先启动 free-knowledge，默认直连 8084）：
- *   node docs/eval/run-p1-eval.mjs
- *   node docs/eval/run-p1-eval.mjs --modes=keyword,hybrid
- *   node docs/eval/run-p1-eval.mjs --base=http://localhost:8080 --token=<accessToken>
- *   node docs/eval/run-p1-eval.mjs --purge          # 先删除 p1-eval 语料再重新导入
- *   node docs/eval/run-p1-eval.mjs --no-import      # 复用已有语料，只跑检索
+ *   node scripts/eval/run-p1-eval.mjs
+ *   node scripts/eval/run-p1-eval.mjs --modes=keyword,hybrid
+ *   node scripts/eval/run-p1-eval.mjs --base=http://localhost:8080 --token=<accessToken>
+ *   node scripts/eval/run-p1-eval.mjs --purge          # 先删除 p1-eval 语料再重新导入
+ *   node scripts/eval/run-p1-eval.mjs --no-import      # 复用已有语料，只跑检索
  *
  * 走网关时需要 --token；直连业务服务时默认用 X-User-Id / X-Username 模拟网关注入身份
  * （业务服务只信任这两个头，绝不要把本脚本暴露到公网）。
  *
- * 输出：docs/eval/p1-baseline-results.json（不覆盖历史时请用 --out 指定文件名）。
+ * 输出：scripts/eval/p1-baseline-results.json（不覆盖历史时请用 --out 指定文件名）。
  */
 import { readFile, writeFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
