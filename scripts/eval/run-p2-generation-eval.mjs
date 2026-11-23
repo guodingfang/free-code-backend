@@ -667,7 +667,10 @@ function evaluate(sample, run, applyReport) {
     // 之前 applySmoke 恒为 true 就是这么来的。这里判失败但标 soft：
     // 不用两阶段也能跑主评测，但报告里能清楚看到「应用烟测没做」。
     const applied = applyReport && applyReport[sample.id];
-    if (applied) {
+    if (applied && applied.inconclusive) {
+      // 编辑器自身抛异常 → 无结论，判 soft（不把前端未保存的改动算成页面质量问题）
+      add('applySmoke:skipped', false, `无结论：${applied.reason || '编辑器自身异常'}`);
+    } else if (applied) {
       add('applySmoke', applied.passed === true,
         applied.passed
           ? `渲染通过（canvas=${applied.canvasCount}）`

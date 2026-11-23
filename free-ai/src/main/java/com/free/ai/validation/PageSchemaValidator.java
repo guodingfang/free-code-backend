@@ -33,9 +33,17 @@ public class PageSchemaValidator {
     private static final int MAX_ISSUES = 100;
 
     /** 需要数据绑定的展示型组件 */
+    /**
+     * 需要数据来源的组件。
+     * <p>
+     * ⚠️ 必须包含 {@code ChartPro} / {@code TablePro} —— 它们是本平台实际在用的业务图表/表格组件，
+     * 早期集合里只有 {@code LineChart/Table} 这类原始名，导致「图表一条数据都没有」的页面
+     * 完全不告警（实测三条用例生成出 0 接口的空白页面却 PASS）。
+     */
     private static final Set<String> DATA_COMPONENTS = Set.of(
             "DataCard", "MetricCard", "LineChart", "BarChart", "PieChart",
-            "DataTable", "Table", "Chart", "List");
+            "DataTable", "Table", "Chart", "List", "ChartPro", "TablePro");
+
 
     private static final Pattern VAR_REF = Pattern.compile("\\{\\{\\s*vars\\.([A-Za-z0-9_]+)");
 

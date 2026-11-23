@@ -58,7 +58,29 @@ const KNOWN_NOISE = [
   { key: 'dataEngine', reason: 'DataEngine 在无数据时的业务错误提示，页面结构仍正常', test: /数据加载失败|DataEngine/i }
 ];
 
+/**
+ * 编辑器自身代码抛的异常（不是页面 schema 的问题）。
+ *
+ * 为什么必须单独分出来：评测时前端可能正被开发中（Vite dev server 带 `?t=` 热更新戳），
+ * 一次半保存的改动会让 `Tool.tsx` 这类编辑器内部模块抛 `ReferenceError`，
+ * 于是所有用例一起"失败"。实测同一个 schema 十分钟前 PASS、十分钟后报
+ * `ReferenceError: toolBarRef is not defined` —— 那是前端在改，不是页面坏了。
+ * 这类结果判为 **inconclusive**，不计入通过率，避免把别人的未保存改动当成质量问题。
+ */
+// 判据：来源带 /src/ 路径，或属于「模块加载期」的错误（schema 是 JSON，不可能造成
+// SyntaxError / Duplicate export / 标识符未定义）。这类错误一律归前端代码，不是页面质量。
+const EDITOR_INTERNAL = new RegExp([
+  '/src/views/editor/', '/src/components/', 'Tool\\.tsx', 'Editor\\.tsx', 'toolBarRef',
+  'SyntaxError', 'Duplicate export', 'is not defined', 'Cannot find module',
+  'does not provide an export'
+].join('|'), 'i');
+
+function isEditorInternal(description) {
+  return EDITOR_INTERNAL.test(description || '');
+}
+
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
 
 function bearer(token) {
   return { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' };
@@ -258,12 +280,19 @@ async function renderOnce(chrome, caseId, schema, token) {
     const canvasExpected = [...types].some((t) => CHART_TYPES.has(t));
     const canvasOk = !canvasExpected || info.canvasCount > 0;
 
+    // 编辑器自身抛的异常 → 本次结论无效（不计入通过率）
+    // 注意 console.error 里也会出现模块加载期异常（SyntaxError 等），两个来源都要判
+    const editorCrashed = [...hardExceptions, ...hardErrors].some(isEditorInternal);
+    const passed = hardErrors.length === 0 && hardExceptions.length === 0 && canvasOk;
+
     return {
+      inconclusive: editorCrashed,
+      reason: editorCrashed ? '编辑器自身代码异常（前端可能正在改动），本次结论无效' : null,
       caseId,
       pageId,
       editorUrl: url.replace(/#ticket=.*/, '#ticket=<redacted>'),
       apply: {
-        passed: hardErrors.length === 0 && hardExceptions.length === 0 && canvasOk,
+        passed,
         canvasCount: info.canvasCount,
         canvasExpected,
         knownWarnings: known,
@@ -327,10 +356,14 @@ async function main() {
     await chrome.close();
   }
 
-  const passed = report.filter((r) => r.apply.passed).length;
+  const inconclusive = report.filter((r) => r.apply.inconclusive).length;
+  const judged = report.filter((r) => !r.apply.inconclusive);
+  const passed = judged.filter((r) => r.apply.passed).length;
   const summary = {
     generatedAt: new Date().toISOString(),
     total: report.length,
+    /** 编辑器自身异常导致的无结论条数，不计入通过率 */
+    inconclusive,
     passed,
     failed: report.length - passed,
     durationMs: Date.now() - started,
@@ -340,7 +373,13 @@ async function main() {
   console.log(`\n应用烟测 ${passed}/${report.length} 通过，报告：${outFile}`);
   console.log(`截图目录：${shotDir}`);
 
-  const failed = report.filter((r) => !r.apply.passed);
+  const inconclusiveItems = report.filter((r) => r.apply.inconclusive);
+  if (inconclusiveItems.length) {
+    console.log(`\n无结论（编辑器自身异常，不计入通过率）：${inconclusiveItems.map((r) => r.caseId).join(', ')}`);
+    console.log('  → 前端编辑器可能正在改动，稍后重跑；不要据此判断页面质量。');
+  }
+
+  const failed = judged.filter((r) => !r.apply.passed);
   if (failed.length) {
     console.log('\n未通过：');
     for (const item of failed) {

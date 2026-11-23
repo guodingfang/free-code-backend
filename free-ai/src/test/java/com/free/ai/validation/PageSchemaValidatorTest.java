@@ -140,8 +140,71 @@ class PageSchemaValidatorTest {
         assertThat(result.getCatalogCoverage()).isEqualTo("low");
     }
 
-    private ObjectNode validSchema() {
+    /**
+     * 业务图表/表格组件未绑数据源必须告警。
+     * <p>
+     * 为什么专门锁这条：{@code ChartPro} / {@code TablePro} 是本平台实际在用的组件名，
+     * 早期「需要数据来源的组件」集合里只有 {@code LineChart} / {@code Table} 这类原始名，
+     * 于是「图表一条数据都没有」的页面完全不告警 —— 实测三条用例生成出 0 接口的空白页面却判 PASS。
+     * 这类页面在编辑器里是全空的，属于最严重的质量事故。
+     */
+    @Test
+    void warnsWhenBusinessChartHasNoDataSource() {
+        PageSchemaValidator local = validatorWithBusinessComponents();
+
+        ValidationResult unbound = local.validate(businessSchema(null));
+        assertThat(codes(unbound.getWarnings())).contains("NO_DATA_BINDING");
+
+        // 绑了 apiId 就不该再报
+        ValidationResult bound = local.validate(businessSchema("api_sum"));
+        assertThat(codes(bound.getWarnings())).doesNotContain("NO_DATA_BINDING");
+    }
+
+    private PageSchemaValidator validatorWithBusinessComponents() {
+        ComponentCatalogProvider catalogProvider = () -> {
+            ArrayNode catalog = aiJson.mapper().createArrayNode();
+            catalog.addObject().put("type", "PageContainer").set("childTypes",
+                    aiJson.mapper().createArrayNode().add("ChartPro").add("TablePro"));
+            catalog.addObject().put("type", "ChartPro");
+            catalog.addObject().put("type", "TablePro");
+            return catalog;
+        };
+        return new PageSchemaValidator(catalogProvider, contractProvider, resourceClient,
+                new ComponentPropsChecker(contractProvider));
+    }
+
+    /** 一个只含图表与表格的页面；apiId 为 null 时两个组件都没有数据来源 */
+    private ObjectNode businessSchema(String apiId) {
         ObjectNode schema = aiJson.mapper().createObjectNode();
+        schema.put("pageName", "营收看板");
+        schema.put("moduleId", "101");
+        schema.putObject("apis");
+        schema.putObject("dicts");
+        schema.putObject("variables");
+
+        ObjectNode root = aiJson.mapper().createObjectNode();
+        root.put("id", "root");
+        root.put("type", "PageContainer");
+        ObjectNode chart = aiJson.mapper().createObjectNode();
+        chart.put("id", "chart");
+        chart.put("type", "ChartPro");
+        chart.put("parentId", "root");
+        ObjectNode chartApi = chart.putObject("config").putObject("api");
+        if (apiId == null) {
+            chartApi.putNull("apiId");
+        } else {
+            chartApi.put("apiId", apiId);
+        }
+        root.putArray("children").add(chart);
+
+        schema.putArray("elements").add(root);
+        ObjectNode map = schema.putObject("elementsMap");
+        map.set("root", root.deepCopy());
+        map.set("chart", chart.deepCopy());
+        return schema;
+    }
+
+    private ObjectNode validSchema() {        ObjectNode schema = aiJson.mapper().createObjectNode();
         schema.put("pageName", "交易分析");
         schema.put("moduleId", "101");
         schema.putObject("apis").putObject("contract").put("dataSourceCode", "ds_contract");
