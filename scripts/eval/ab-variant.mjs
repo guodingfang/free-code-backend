@@ -8,22 +8,20 @@
  *   testing  状态**不注入** prompt  → 这一臂就是基线
  *   adopted  状态**注入** prompt    → 这一臂就是候选
  *
+ * 用例只从库里取（与主评测脚本同一口径），不读仓库文件 ——
+ * 文件和库各存一份时，「这次 A/B 到底测了哪些用例」就说不清了。
+ *
  * 另有一个不可省略的约束：**用例数要够**。
  * 实测 2 条用例时，变体开启/关闭各通过一条（完全对称）——
  * 那不是变体效果，是模型随机性。默认要求 ≥5 条，可用 --cases 显式指定。
  *
  * 用法（凭据只从环境读）：
  *   set FREE_AGENT_TEST_USER / FREE_AGENT_TEST_PASSWORD
- *   node scripts/eval/ab-variant.mjs --id=<变体id>                       // 全量 11 条
+ *   node scripts/eval/ab-variant.mjs --id=<变体id>                       // 全量（库里生效用例集）
  *   node scripts/eval/ab-variant.mjs --id=<id> --cases=P2-G03,P2-G07,P2-G08 --repeat=2
  *   node scripts/eval/ab-variant.mjs --id=<id> --dry-run                 // 只看会跑什么
  */
 
-import { readFile } from 'node:fs/promises';
-import path from 'node:path';
-import { fileURLToPath } from 'node:url';
-
-const here = path.dirname(fileURLToPath(import.meta.url));
 const args = new Map(process.argv.slice(2).map((item) => {
   const [key, ...rest] = item.replace(/^--/, '').split('=');
   return [key, rest.length ? rest.join('=') : 'true'];
@@ -61,6 +59,31 @@ async function login() {
     throw new Error(`登录失败：code=${payload.code} message=${payload.message}`);
   }
   return payload.data.token;
+}
+
+/** 读库里生效的用例集（与主评测同一口径；不读仓库文件） */
+async function loadCaseSet(token) {
+  let payload;
+  try {
+    const response = await fetch(`${gateway}/api/ai/eval/cases/active`, {
+      headers: { Authorization: `Bearer ${token}` },
+      signal: AbortSignal.timeout(15000)
+    });
+    payload = await response.json();
+  } catch (error) {
+    console.error(`读取用例集失败（接口不可达）：${error.message}`);
+    process.exit(2);
+  }
+  if (payload.code !== 0) {
+    console.error(`读取用例集失败：code=${payload.code} ${payload.message}`);
+    process.exit(2);
+  }
+  const set = payload.data;
+  if (!set || !Array.isArray(set.samples) || !set.samples.length) {
+    console.error('库里没有生效的用例集。请先执行：node scripts/eval/import-cases.mjs --bump');
+    process.exit(2);
+  }
+  return set;
 }
 
 async function decide(token, action) {
@@ -175,11 +198,26 @@ async function runArm(label, cases, token) {
 }
 
 async function main() {
-  const golden = JSON.parse(await readFile(path.join(here, 'p2-generation-golden-set.json'), 'utf8'));
+  const token = await login();
+
+  // 用例只从库里取（与主评测脚本同一口径）。不读文件：
+  // 库和文件各存一份时，"这次 A/B 到底测了哪些用例"就说不清了。
+  const set = await loadCaseSet(token);
   const only = (args.get('cases') || '').split(',').map((item) => item.trim()).filter(Boolean);
   const cases = only.length
-    ? golden.samples.filter((sample) => only.includes(sample.id))
-    : golden.samples;
+    ? set.samples.filter((sample) => only.includes(sample.id))
+    : set.samples;
+
+  if (only.length) {
+    // 传了不存在的用例 id 时要明确说是哪几个，否则只会看到"用例数 0 少于 5"这种误导性报错
+    const found = new Set(cases.map((sample) => sample.id));
+    const missing = only.filter((id) => !found.has(id));
+    if (missing.length) {
+      console.error(`用例集 ${set.version} 里没有这些 id：${missing.join(',')}`
+        + `（可用：${set.samples.map((s) => s.id).join(',')}）`);
+      process.exit(2);
+    }
+  }
 
   if (cases.length < minCases) {
     console.error(`用例数 ${cases.length} 少于 ${minCases}。`
@@ -188,15 +226,13 @@ async function main() {
     process.exit(2);
   }
 
-  console.log(`变体 ${variantId} ｜ 用例 ${cases.length} 条 × 重复 ${repeat} 次`
-    + ` = 每臂 ${cases.length * repeat} 次生成`);
+  console.log(`变体 ${variantId} ｜ 用例集 ${set.version} ｜ 用例 ${cases.length} 条`
+    + ` × 重复 ${repeat} 次 = 每臂 ${cases.length * repeat} 次生成`);
   console.log(`用例：${cases.map((sample) => sample.id).join(',')}`);
   if (dryRun) {
     console.log('\n--dry-run：未执行');
     return;
   }
-
-  const token = await login();
 
   console.log('\n臂 A（基线）：变体置 testing（不注入）');
   await decide(token, 'test');
@@ -204,7 +240,21 @@ async function main() {
 
   console.log('\n臂 B（候选）：变体置 adopted（注入）');
   await decide(token, 'adopt');
-  const candidate = await runArm('候选', cases, token);
+  let candidate;
+  try {
+    candidate = await runArm('候选', cases, token);
+  } catch (error) {
+    // 关键：adopted 状态会**立即注入所有生产生成**。
+    // 这里必须退回 testing，否则脚本崩了以后，一条没验证过的要求会一直生效。
+    console.error(`\n候选臂中断：${error.message}`);
+    await decide(token, 'test').catch((e) => {
+      console.error(`⚠️ 恢复变体状态失败，请手工把变体 ${variantId} 置为 testing：${e.message}`);
+    });
+    throw error;
+  }
+  // 候选臂跑完也先退回 testing，最终状态由下面的 ab-result 决定。
+  // 这样即使 ab-result 调用失败，变体也不会停在"已采纳"。
+  await decide(token, 'test').catch(() => {});
 
   const response = await fetch(`${gateway}/api/ai/eval/variant/ab-result`, {
     method: 'POST',

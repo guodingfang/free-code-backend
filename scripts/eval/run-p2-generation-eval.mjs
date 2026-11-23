@@ -2,7 +2,8 @@
 /**
  * P2 生成质量黄金集 runner。
  *
- * 一条命令走完：取库里的用例集 → 逐条生成校验 → 与库里的结构基线比对漂移
+ * 一条命令走完（用例只从库里取，无文件回落）：
+ *   读库里的用例集 → 逐条生成校验 → 与库里的结构基线比对漂移
  * → publish 结果落库 → 把本次结构存为新基线。
  *
  * 用法：
@@ -10,7 +11,6 @@
  *   node scripts/eval/run-p2-generation-eval.mjs --only=P2-G01,P2-G02
  *   node scripts/eval/run-p2-generation-eval.mjs --limit=3 --out=out.json
  *   node scripts/eval/run-p2-generation-eval.mjs --drift=false --publish=false
- *   node scripts/eval/run-p2-generation-eval.mjs --cases-from=file   强制用仓库里的用例
  *
  * ⚠️ 基线只允许**全量运行**保存。用 `--only` 跑单条时服务端会拒绝覆盖整集基线
  *    （子集基线会让其余用例的漂移比对静默跳过）。确实要存子集基线：
@@ -21,10 +21,10 @@
  *
  * 注意：真实调用上游模型，会消耗 token；11 条约 10–20 分钟。
  */
-import { readFile, writeFile, mkdir } from 'node:fs/promises';
+import { writeFile, mkdir } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import path from 'node:path';
-import { computeDrift, summarizeDrift } from './drift-lib.mjs';
+import { computeDrift, summarizeDrift, DEFAULT_DRIFT_THRESHOLD, DEFAULT_ALLOWED_BREAKING } from './drift-lib.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const args = new Map(
@@ -70,24 +70,17 @@ const outFile = resolveOut(args.get('out'), 'p2-generation-baseline-results.json
 const dumpDir = args.get('dump-dir') ? path.resolve(args.get('dump-dir')) : null;
 const timeoutMs = Number(args.get('timeout') || 300000);
 /**
- * 漂移阈值与「允许 breaking 的用例」来自仓库里的 `p2-drift-policy.json`。
- * 策略留在文件里而不是进库：它是**部署配置**（改了要重启/重跑才生效），
- * 与「数据」不同；进库反而要加热加载才不自相矛盾。
+ * 漂移判定口径来自 `drift-lib.mjs` 的常量（不再读 `p2-drift-policy.json`）。
+ * 可用 `--drift-threshold=<数>` 临时覆盖。
  */
-const driftThreshold = Number(args.get('drift-threshold') || 0.35);
+const driftThreshold = Number(args.get('drift-threshold') || DEFAULT_DRIFT_THRESHOLD);
 
-/** 读 drift 策略里的豁免名单；文件缺失或格式不对不影响主流程 */
-async function loadAllowedBreaking() {
-  try {
-    const policy = JSON.parse(await readFile(path.join(here, 'p2-drift-policy.json'), 'utf8'));
-    const list = Array.isArray(policy.allowBreakingCases) ? policy.allowBreakingCases : [];
-    if (list.length) {
-      console.log(`[drift] 已知豁免 breaking 的用例：${list.join(',')}`);
-    }
-    return list;
-  } catch {
-    return [];
+/** 已知豁免 breaking 的用例（来源见 drift-lib.mjs 的说明） */
+function allowedBreakingCases() {
+  if (DEFAULT_ALLOWED_BREAKING.length) {
+    console.log(`[drift] 已知豁免 breaking 的用例：${DEFAULT_ALLOWED_BREAKING.join(',')}`);
   }
+  return DEFAULT_ALLOWED_BREAKING;
 }
 
 /**
@@ -675,50 +668,54 @@ function evaluate(sample, run) {
 }
 
 /**
- * 载入黄金集用例。
+ * 载入评测用例集。
  *
- * 优先从 free-ai 接口读（用例已进库，见 `ai_eval_case_sets`）：
- * 这样"改用例"不必改文件加提交，前端也能看到同一份数据。
- * 接口不可用 / 库里为空时回落到仓库里的 JSON —— 离线也能跑，且新环境冷启动不会被卡住。
+ * **只从库里读**（`GET /api/ai/eval/cases/active` → Mongo `ai_eval_case_sets`）。
  *
- * 用 --cases-from=file 可强制只用文件（例如要验证尚未导入库的新版用例）。
+ * 为什么不做文件回落：回落会让「到底在用哪一版用例」变得不可确定 ——
+ * 库里有新题、文件是旧的，跑到一半回落文件，结论就对不上前端看到的题。
+ * 数据只有一份真源，出错就报错，不要去猜。
+ *
+ * 要改题：改 `p2-generation-golden-set.json` 后执行
+ * `node scripts/eval/import-cases.mjs --bump` 导入库（该文件只是导入源的种子）。
  */
 async function loadGoldenSet() {
-  const source = args.get('cases-from') || 'api';
-  const fileData = JSON.parse(await readFile(path.join(here, 'p2-generation-golden-set.json'), 'utf8'));
-  if (source === 'file') {
-    console.log(`用例来源: 文件（${fileData.version}）`);
-    return fileData;
+  const token = await loginForPublish();
+  if (!token) {
+    console.error('无法读取用例集：没有可用 token。'
+      + '请设置 FREE_AGENT_TEST_USER / FREE_AGENT_TEST_PASSWORD，或传 --token=<jwt>');
+    process.exit(2);
   }
+  let set;
   try {
-    const token = await loginForPublish();
-    if (!token) {
-      console.log(`用例来源: 文件（无 token，跳过接口读取；${fileData.version}）`);
-      return fileData;
-    }
     const response = await fetch(`${gatewayBase}/api/ai/eval/cases/active`, {
       headers: { Authorization: `Bearer ${token}` },
       signal: AbortSignal.timeout(15000)
     });
     const body = await response.json();
-    const set = body.code === 0 ? body.data : null;
-    if (!set || !Array.isArray(set.samples) || !set.samples.length) {
-      console.log(`用例来源: 文件（库里没有生效用例集；${fileData.version}）`);
-      return fileData;
+    if (body.code !== 0) {
+      console.error(`读取用例集失败：code=${body.code} ${body.message}`);
+      process.exit(2);
     }
-    console.log(`用例来源: 接口（${set.version}，${set.samples.length} 条）`);
-    return {
-      version: set.version,
-      purpose: set.purpose,
-      environment: set.environment,
-      judging: set.judging,
-      knownGaps: set.knownGaps,
-      samples: set.samples
-    };
+    set = body.data;
   } catch (error) {
-    console.log(`用例来源: 文件（接口不可用: ${error.message}；${fileData.version}）`);
-    return fileData;
+    console.error(`读取用例集失败（接口不可达）：${error.message}`);
+    process.exit(2);
   }
+  if (!set || !Array.isArray(set.samples) || !set.samples.length) {
+    console.error('库里没有生效的用例集。'
+      + '请先执行：node scripts/eval/import-cases.mjs --bump');
+    process.exit(2);
+  }
+  console.log(`用例集：${set.version}（${set.samples.length} 条，来自数据库）`);
+  return {
+    version: set.version,
+    purpose: set.purpose,
+    environment: set.environment,
+    judging: set.judging,
+    knownGaps: set.knownGaps,
+    samples: set.samples
+  };
 }
 
 async function main() {
@@ -923,7 +920,7 @@ async function compareWithBaseline(summary, currentSchemas, publishToken, versio
     console.log('[drift] 库里还没有基线，本次跳过比对（已把本次存为新基线）');
     return null;
   }
-  const allowedBreaking = await loadAllowedBreaking();
+  const allowedBreaking = allowedBreakingCases();
   const results = [];
   for (const item of summary.results) {
     const current = currentSchemas[item.id];

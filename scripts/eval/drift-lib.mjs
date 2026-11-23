@@ -11,6 +11,30 @@
  *   warnings   = 结构收缩或扩张（组件类型/变量/父子/系列/列/绑定字段的增删）
  */
 
+/**
+ * 漂移判定的默认策略。
+ *
+ * 为什么不放独立 JSON 文件：全文只有两个值（阈值 + 豁免名单），
+ * 却要占一个文件、跑一次读盘、还要考虑「文件缺失怎么办」。
+ * 这两个是**评测判定的口径常量**，不是业务数据 —— 变化极少（项目全程改过 2 次），
+ * 改的时候本来就该连代码一起 review。用例数据在库里，判定口径在代码里，边界清楚。
+ *
+ * 需要临时调整可用命令行参数覆盖：`--drift-threshold=0.5`。
+ */
+
+/** 判定「结构稳定」的漂移分上限；超过就算漂移 */
+export const DEFAULT_DRIFT_THRESHOLD = 0.35;
+
+/**
+ * 允许 breaking 的用例（已知不稳定，不阻断）。
+ *
+ * P2-G08 排行页：模型有时只出图表不出表格，结构反复变。
+ * P2-G10 极简描述：只给一句话，生成结果发散度天然高。
+ *
+ * ⚠️ 这是**历史遗留的豁免**，不是设计目标。用例修稳定后应当从这里删掉。
+ */
+export const DEFAULT_ALLOWED_BREAKING = ['P2-G08', 'P2-G10'];
+
 /** 从各种外层包装里取出 PageSchema */
 export function normalizeSchema(input) {
   if (input && input.schema && typeof input.schema === 'object') return input.schema;

@@ -1,5 +1,0 @@
-{
-  "threshold": 0.35,
-  "allowBreakingCases": ["P2-G08", "P2-G10"],
-  "maxWarningCases": 9
-}
