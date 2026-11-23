@@ -59,9 +59,10 @@
 - **只用契约声明过的属性**：`config.props` 的键必须能在 `componentCatalog[].props` 里找到；
   契约没声明的键一律不要写（宁缺不编）。图例 / 坐标轴等图表配置写进已声明的嵌套配置
   （如 `ChartPro` 的 `grids` / `xAxis`），**不要**新增 `legendPosition` 这类契约外的键。
-- **标签页必须三层嵌套**：`Tabs` > `Tab` > `TabPanelPage` > 该标签页的内容。
-  `Tab` 只能作为 `Tabs` 的子元素，**不能直接放在页面根或 `PageContainer` 下**；
-  每个标签页的实际内容放进它自己的 `TabPanelPage`。
+- **标签页是两层嵌套**：`Tabs` > `TabPanelPage` > 该标签页的内容。
+  **不要**插 `Tab` 中间层 —— 平台没有 `Tab` 这个组件，多这一层标签页内容就渲染不出来。
+  页签标题写在每个 `TabPanelPage` 的 `config.props.title` 上；`Tabs` 的
+  `config.props.defaultActiveKey` 可留默认值。
 - **必须真正嵌套，不要摊平**：子元素要放进父元素的 `elements` 数组里，
   不要把所有元素都放在顶层（平铺的页面渲染出来没有层级，会触发亲子校验失败）。
 

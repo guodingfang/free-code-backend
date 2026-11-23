@@ -95,12 +95,15 @@ public class SchemaTreeNormalizer {
             return warnings;
         }
 
+        // 先展开 Tab 中间层：Tab 不是注册组件（注册表里只有 Tabs / TabPanelPage），
+        // 留着它编辑器不会渲染标签页内容 —— 实测同一份 schema，删掉 Tab 层后 canvas 从 0 变 2。
+        unwrapTabLayer(nodes, elementsMap, warnings);
+
         // 按 childTypes 修正父级；非法子节点提升到最近的合法祖先，避免出现不存在的嵌套
         Map<String, Set<String>> allowedByType = childTypes(catalog);
         if (!allowedByType.isEmpty()) {
             fixChildTypes(nodes, allowedByType, warnings);
         }
-        // fixChildTypes 可能插入新的 Tab 节点；必须同步写回 elementsMap
         for (ObjectNode node : nodes.values()) {
             String id = text(node, "id");
             if (StringUtils.hasText(id) && !elementsMap.has(id)) {
@@ -147,9 +150,51 @@ public class SchemaTreeNormalizer {
         return warnings;
     }
 
+    /**
+     * 展开 {@code Tab} 中间层：把它的子元素提给它的父级（通常是 {@code Tabs}），然后删掉该节点。
+     * <p>
+     * 为什么必须做：{@code Tab} **不是注册组件** —— 注册表里只有 {@code Tabs} 和 {@code TabPanelPage}。
+     * 页签内容挂在 {@code Tab} 下时编辑器不认识这一层，标签页区域渲染成空白。
+     * 实测同一个图表、同一份 api 绑定，只把 {@code Tab} 层去掉（或把图表提到
+     * {@code PageContainer} 下），canvas 就从 0 变成 2/1，三次复现。
+     * <p>
+     * 这也修正了一条历史错误约定：早期为消除 {@code CHILD_TYPE} 错误，让模型输出
+     * 「{@code Tabs > Tab > TabPanelPage}」三层并自动补 {@code Tab}，方向是错的。
+     * 正确结构是两层：{@code Tabs > TabPanelPage}，页签标题取面板的 {@code config.props.title}。
+     */
+    private void unwrapTabLayer(Map<String, ObjectNode> nodes, JsonNode elementsMap,
+                               List<String> warnings) {
+        List<ObjectNode> tabNodes = new ArrayList<>();
+        for (ObjectNode node : nodes.values()) {
+            if ("Tab".equals(text(node, "type"))) {
+                tabNodes.add(node);
+            }
+        }
+        if (tabNodes.isEmpty()) {
+            return;
+        }
+        for (ObjectNode tab : tabNodes) {
+            String tabId = text(tab, "id");
+            String grandParent = text(tab, "parentId");
+            for (ObjectNode node : nodes.values()) {
+                if (tabId.equals(text(node, "parentId"))) {
+                    // 子元素（TabPanelPage）直接挂到 Tab 的原父级（Tabs）上
+                    node.put("parentId", StringUtils.hasText(grandParent) ? grandParent : "");
+                }
+            }
+            nodes.remove(tabId);
+            // elementsMap 里也要删：它和 elements 必须一致，否则一致性校验会报错
+            if (elementsMap instanceof ObjectNode mapNode) {
+                mapNode.remove(tabId);
+            }
+            warnings.add("已展开 Tab 中间层（" + tabId + "）：Tab 不是注册组件，"
+                    + "页签内容应直接挂在 Tabs 下的 TabPanelPage 里");
+        }
+    }
+
     private void fixChildTypes(Map<String, ObjectNode> nodes, Map<String, Set<String>> allowedByType,
                                List<String> warnings) {
-        // 先做「唯一合法父级」的兄弟归位：模型扁平输出时 Tab / TabPanelPage 会和
+        // 先做「唯一合法父级」的兄弟归位：模型扁平输出时 TabPanelPage 会和
         // Tabs 平级，这一步能确定性修好，不必落到下面的"找不到合法父级"。
         adoptSoleParentSiblings(nodes, allowedByType, warnings);
         String pageRoot = null;
@@ -173,16 +218,6 @@ public class SchemaTreeNormalizer {
                 continue;
             }
             String parentType = text(parent, "type");
-            if ("Tabs".equals(parentType) && "TabPanelPage".equals(type)) {
-                String tabId = findChildTab(nodes, parentId);
-                if (tabId == null) {
-                    tabId = createTab(nodes, parentId, node);
-                }
-                node.put("parentId", tabId);
-                warnings.add("元素 " + id + " 直接挂在 Tabs 下，已自动补中间层 Tab（"
-                        + tabId + "）");
-                continue;
-            }
             Set<String> allowed = allowedByType.get(parentType);
             if (allowed == null || allowed.contains(type)) {
                 continue;
@@ -324,40 +359,6 @@ public class SchemaTreeNormalizer {
             result.put(type, allowed);
         }
         return result;
-    }
-
-    private String findChildTab(Map<String, ObjectNode> nodes, String tabsId) {
-        for (ObjectNode node : nodes.values()) {
-            if ("Tab".equals(text(node, "type")) && tabsId.equals(text(node, "parentId"))) {
-                return text(node, "id");
-            }
-        }
-        return null;
-    }
-
-    private String createTab(Map<String, ObjectNode> nodes, String tabsId, ObjectNode panel) {
-        String title = text(panel.path("config").path("props"), "title");
-        if (!StringUtils.hasText(title)) {
-            title = text(panel, "name");
-        }
-        if (!StringUtils.hasText(title)) {
-            title = "标签页";
-        }
-        String id = "Tab_auto_" + nodes.size();
-        int guard = 0;
-        while (nodes.containsKey(id) && guard++ < 100) {
-            id = "Tab_auto_" + nodes.size() + "_" + guard;
-        }
-        ObjectNode tab = JsonNodeFactory.instance.objectNode();
-        nodes.put(id, tab);
-        tab.put("id", id);
-        tab.put("type", "Tab");
-        tab.put("name", title);
-        tab.put("parentId", tabsId);
-        ObjectNode config = tab.putObject("config");
-        config.putObject("props").put("title", title);
-        config.putObject("style");
-        return id;
     }
 
     private void normalizeCollections(ObjectNode schema, List<String> warnings) {

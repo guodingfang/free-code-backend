@@ -55,8 +55,9 @@
 - **筛选下拉必须有选项来源**：`Select` 用于筛选时，选项要么绑平台字典（`config.api.dictType`），
   要么绑数据源接口（`config.api.apiId` + `config.props.options`）。只写 label / name 不给选项来源，
   用户点开是空的。需求提到几个筛选维度，就为每个维度提供各自的选项来源（日期类用 `DatePickerRange`）。
-- **标签页必须三层嵌套**：`Tabs` > `Tab` > `TabPanelPage` > 内容；`Tab` 只能作为 `Tabs` 的子元素，
-  不能直接放在页面根或 `PageContainer` 下。
+- **标签页是两层嵌套**：`Tabs` > `TabPanelPage` > 内容；**不要**插 `Tab` 中间层
+  （平台没有 `Tab` 组件，多这一层标签页内容渲染不出来）。页签标题写在各
+  `TabPanelPage` 的 `config.props.title` 上。
 - **必须真正嵌套，不要摊平**：子元素放进父元素的 `elements` 里，不要全部平铺在顶层。
 - **严格按需求范围生成**：需求只提到指标 / 指标卡时只出 `DataCard`，不要补图表区或标签页；
   只提到表格时只出表格。宁可少一个组件，也不要多加用户没要的区块。

@@ -156,11 +156,10 @@
       "moduleId": "2112373170365976578",
       "prompt": "做一个营收对比页，用两个标签页分别看持仓分析和持仓对比，每个标签页放一个图表和明细表。",
       "expect": {
-        "requiredTypes": ["PageContainer", "Tabs", "Tab", "TabPanelPage", "ChartPro", "TablePro"],
+        "requiredTypes": ["PageContainer", "Tabs", "TabPanelPage", "ChartPro", "TablePro"],
         "forbiddenTypes": ["Button"],
         "childRules": [
-          {"parentType": "Tabs", "childType": "Tab"},
-          {"parentType": "Tab", "childType": "TabPanelPage"},
+          {"parentType": "Tabs", "childType": "TabPanelPage"},
           {"parentType": "PageContainer", "childType": "TabPanelPage", "forbidden": true}
         ],
         "requiredApis": [

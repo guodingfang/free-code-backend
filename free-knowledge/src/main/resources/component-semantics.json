@@ -41,7 +41,7 @@
     },
     "TabPanelPage": {
       "semanticDesc": "标签页窗格，承载某个 Tab 的实际内容。",
-      "useWhen": "每个 Tab 下的内容都放进对应 TabPanelPage，结构必须是 Tabs > Tab > TabPanelPage > 内容。"
+      "useWhen": "内容直接放在 Tabs 下的 TabPanelPage 里（两层：Tabs > TabPanelPage，不要插 Tab 中间层 —— 平台没有 Tab 组件，多这层内容渲染不出来）；页签标题写 config.props.title。"
     },
     "TablePro": {
       "semanticDesc": "业务表格，支持列配置、数据绑定、行操作。",

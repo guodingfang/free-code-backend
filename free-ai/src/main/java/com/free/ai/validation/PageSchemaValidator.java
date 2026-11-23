@@ -470,8 +470,10 @@ public class PageSchemaValidator {
             if (!StringUtils.hasText(type)) {
                 add(errors, seen, issue("UNKNOWN_COMPONENT", "/elementsMap/" + entry.getKey(),
                         entry.getKey(), "元素缺少组件类型"));
-            } else if ("Tab".equals(type) || "TabPanelPage".equals(type)) {
-                // 标签页子组件由父级 Tabs 提供，目录里不一定单独注册
+            } else if ("TabPanelPage".equals(type) && !catalog.types().contains(type)) {
+                // TabPanelPage 在个别部署里可能未登记，但页签内容必须挂在它下面，放宽一次。
+                // ⚠️ 不要豁免 `Tab`：它不是注册组件（注册表只有 Tabs / TabPanelPage），
+                // 早期为了不误报而豁免它，恰好掩盖了「模型按三层嵌套生成、编辑器渲染空白」这个真问题。
                 continue;
             } else if (!catalog.types().contains(type)) {
                 add(errors, seen, issue("UNKNOWN_COMPONENT", "/elementsMap/" + entry.getKey(),
