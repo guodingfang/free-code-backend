@@ -31,8 +31,8 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 | 接口文档 | Knife4j 4.4.0（OpenAPI3 / springdoc，jakarta 版） |
 | 构建 | Maven 多模块父子工程（`com.free:free-code`，packaging=pom） |
 
-> 历史遗留：仓库里曾有一个 `com.fx.freecode.FreeCodeApplication`（Spring Boot 2.6.13 时代的单体骨架），
-> 已被删除（git status 中显示为 `AD`）。**不要按 `com.fx.freecode` 或 Spring Boot 2.6.13 建任何东西。**
+> 历史遗留：`com.fx.freecode.FreeCodeApplication`（Spring Boot 2.6.13 单体骨架）已删除，
+> **不要按 `com.fx.freecode` 或 2.6.13 建任何东西**。
 
 ## 构建与运行
 
@@ -52,7 +52,7 @@ mvn -pl free-system spring-boot:run
 # free-ai 的上游密钥：优先级 AI_API_KEY 环境变量 > 配置里的开发默认值（见「AI（free-ai）要点」）
 AI_API_KEY=... mvn -pl free-ai spring-boot:run
 
-# 测试（free-ai 53 个、free-knowledge 181 个、free-system 17 个、free-page 4 个，共 255 个；均为单元测试，不依赖外部服务）
+# 测试（free-ai 167 / free-knowledge 339 / free-page 12 / free-system 17；均为单元测试，不依赖外部服务）
 mvn test
 mvn -pl free-ai test                   # 只跑 AI 模块（含 -am 可连带编译 common）
 mvn test -Dtest=ClassName            # 单个测试类
@@ -102,14 +102,8 @@ docker compose up -d qdrant
 docker compose up -d ollama
 # 首次需进容器拉取模型（约 1.2GB），拉完后重启不会重复下载：
 docker exec free-ollama ollama pull bge-m3
-# ⚠️ IDE 里跑的 free-knowledge 需要 docker-compose.override.yml 把 11434 / 6333 映射到 127.0.0.1，
-#    并设置 KNOWLEDGE_EMBEDDING_ENABLED=true、KNOWLEDGE_EMBEDDING_BASE_URL=http://localhost:11434/v1、
-#    KNOWLEDGE_EMBEDDING_MODEL=bge-m3（Ollama 的模型 ID，不是 BAAI/bge-m3）、
-#    QDRANT_ENABLED=true、QDRANT_URL=http://localhost:6333、QDRANT_API_KEY=free-code-qdrant-dev；
-#    compose 内 free-knowledge 用默认的 http://ollama:11434/v1 与 http://qdrant:6333。
-# ⚠️ CPU 推理单批可能超过 knowledge.embedding.read-timeout（默认 15s），
-#    本地建议 KNOWLEDGE_EMBEDDING_BATCH_SIZE=4 KNOWLEDGE_EMBEDDING_READ_TIMEOUT=120s
-#    （或 --knowledge.embedding.batch-size=4 --knowledge.embedding.read-timeout=120s）。
+# ⚠️ IDE 里跑 free-knowledge 需 override 把 11434/6333 映射到 127.0.0.1 + 上面那组 KNOWLEDGE_*/QDRANT_* 变量；
+#    compose 内则用默认 http://ollama:11434/v1 与 http://qdrant:6333。
 
 # 全量起（需先 mvn clean package -DskipTests）
 docker compose up -d --build
@@ -362,13 +356,35 @@ free-knowledge 用 `page/`、`embedding/`、`qdrant/`；free-page 用 `knowledge
   用例集 `ai_eval_case_sets`、结果 `ai_eval_runs`、结构基线 `ai_eval_baselines` 都在 Mongo，
   **部署机不挂任何磁盘目录也能看到数据**；响应带 `source: mongo|files`。
   读写接口：`GET /api/ai/eval/drift/{status,latest,runs,trend,detail}`、
-  `GET /api/ai/eval/cases/{active,list,detail}`、`GET /api/ai/eval/baseline/{latest,list,detail}`。
+  `GET /api/ai/eval/cases/{active,list,detail}`、`GET /api/ai/eval/baseline/{latest,list,detail}`；
+  用例单条增删：`POST /api/ai/eval/cases/{save,delete}`（需 `ai:eval:manage`，
+  id 与 prompt 必填，拒绝删空用例集）。
   ⚠️ **用例只从库里读，没有文件回落**：文件与库各存一份时「这次测了哪一版用例」说不清。
   改题流程 = 改 `scripts/eval/p2-generation-golden-set.json`（导入种子）→
   `node scripts/eval/import-cases.mjs --bump` 导入库并生效 → 跑评测出成绩。
   该 JSON 只在导入时被读一次，删了会导致新环境无法冷启动，因此保留。
   漂移判定口径（阈值 0.35、breaking 豁免名单）在 `scripts/eval/drift-lib.mjs` 的常量里，
-  不单独占配置文件。`scripts/eval` 共 5 个文件：评测执行器 / 漂移打分 / A/B 两臂 / 导入工具 / 题库种子。
+  不单独占配置文件。
+  ⚠️ **单次通过率不能用来判断改进**：实测同一份代码 3 轮跑出 4/11、9/11、7/11（波动 5 条）。
+  判据用 `node scripts/eval/repeat-eval.mjs --times=3` 的「多轮告警码累计」与 flip 标记。
+  ⚠️ **应用烟测是独立一阶段**：`apply-smoke.mjs --schemas=<dir>` 用无头 Chrome 把每个 schema
+  放进编辑器真渲染（建临时页→写 schema→换 editor ticket→抓 console/异常→截图→删页），
+  再由 `run-p2-generation-eval.mjs --apply-report=<file>` 接进 `mustApply`。
+  无报告时判「未执行」标 soft —— 早期该断言硬编码 `true`，11/11 条的「能渲染」从未验证。
+  已知噪声（Vue class 继承 / ECharts 首帧 / 接口 404 / DataEngine 无数据）按原因分类，不判负。
+- 组件语义（模型选组件的唯一依据）：`free-knowledge/src/main/resources/component-semantics.json`
+  给每个组件 `semanticDesc` + `useWhen`，由 `components/sync` 应用（**改了要重新 sync**，
+  直接改库会被覆盖）。为什么要它：平台侧组件 `description` 基本是空的（实测 55 个覆盖率 0），
+  模型只看得到类型名，于是出现「给 TablePro 写 pageSize」「不知道分页要单独用 Pagination」
+  这类错（单条用例 12 条 UNKNOWN_PROP）。
+- 范例池自增长：`free-ai` 的 `ExemplarReporter` 在**校验零错误的页面生成**完成后自动上报
+  `POST /internal/knowledge/exemplars/ingest`（带 moduleId，服务端按 schemaHash 幂等去重）。
+  之前全仓没有任何地方调这个接口，49 条范例是脚本一次性播种的、之后不再增长。
+- ⚠️ **含点号的 Map 键必须能落库**：`config.props` 可能出现 `"formWrap.multiple"` 这类扁平点号键，
+  Spring Data 默认抛 `MappingException: Map key ... contains dots`，导致「保存页面」必然 5000
+  （实测一条 schema 有 88 个）。free-page 用 `MapKeyDotTolerantProcessor` 配
+  `mapKeyDotReplacement`（U+FF0E）写入转义、读取还原。源头还有 prompt：`config.props` 是**嵌套对象**，
+  文档里 `config.props.formItem.name` 只是路径写法，不要照字面写成扁平键。
 - 密钥优先级：`AI_API_KEY` 环境变量 > `DEEPSEEK_API_KEY` > **配置文件里的开发默认值**。
   开发默认值同时写在 `free-ai/src/main/resources/application.yml` 与 `docs/nacos/free-ai.yml`
   的 `api-key: ${AI_API_KEY:${DEEPSEEK_API_KEY:<dev-key>}}`。
@@ -396,19 +412,11 @@ free-knowledge 用 `page/`、`embedding/`、`qdrant/`；free-page 用 `knowledge
   ⚠️ 这是**给模型看的临时输入**，不是物料库：存 Mongo `ai_images` 集合 + GridFS bucket
   `ai_images`，7 天 TTL，仅本人可见，**绝不进 PageSchema**（imageId 是内部 id，
   写进页面会变成失效引用；prompt 里已显式禁止，端到端测试另有检查）。
-  - 实现要点：`ChatMessage.content` 是 `Object`（纯文本 String / 多模态 List），
-    `HttpChatProvider` 直接序列化，所以**不需要改 Provider**；
-    `BasePageScene` / `PagePlanScene` 的 `buildMessages` 签名没有 userId（图片必须按 userId 校验归属），
-    因此在 `AiChatServiceImpl` / `PagePlanServiceImpl` 里调 `AiImageService.decorate(...)`
-    替换最后一条 user 消息 —— 比给 `AiSceneHandler` 接口和 4 个实现都加参数改动面小。
-  - `imageIds` 为空时**零行为变化**；free-agent 侧同理：`_image_kwargs()` 只在有图时才传这个 kwarg，
-    否则所有测试替身的签名都要跟着改。
-  - 历史消息（`AiMessageDoc.imageIds`）只存 id 不存 base64，`HistoryBuilder` **不回放图片**：
-    一轮 4 张图约 2k prompt tokens，历史 8 条全回放会让请求膨胀十几倍，而首轮已经看过。
-  - 上游 `deepseek-flash` 原生支持视觉（实测能读中文截图、多图可区分、能产出合法 PageSchema）；
-    但会**下采样**图片，小字号截图可能读不准 —— 前端提示用户放大截图。
-    关闭开关：`ai.images.enabled=false`，此时上传返回 1200、带 imageIds 的请求降级为纯文本并记 warning。
-  - 只收 png / jpeg：ImageIO 能直接读宽高；webp 需要额外解码库，未引入。
+  - 实现要点：`ChatMessage.content` 是 `Object`（String / 多模态 List），Provider 直接序列化不用改；
+    `buildMessages` 签名没有 userId，所以在 Service 层调 `AiImageService.decorate(...)` 替换最后一条
+    user 消息。`imageIds` 为空时零行为变化；历史消息只存 id，`HistoryBuilder` 不回放图片（省 token）。
+  - 上游 `deepseek-flash` 支持视觉但会下采样，小字号截图可能读不准 —— 前端提示放大截图。
+    关闭：`ai.images.enabled=false`（上传返回 1200、带 imageIds 降级为纯文本）。只收 png / jpeg。
 
 ### 知识（free-knowledge）要点
 
@@ -517,7 +525,8 @@ free-knowledge 用 `page/`、`embedding/`、`qdrant/`；free-page 用 `knowledge
   `props` 以点分路径为键、值为类型/控件/枚举/默认值/`binding`/`opaque`；`Title` 只是面板分组，
   `config.props` 补充未声明键的默认值。`schema_source=registry|manual` 的契约 sync 不覆盖。
   `components/list` 不返回契约明细，`components/detail` 返回（摊平为 propsSchema 等四个字段）。
-  `semanticDesc` / `useWhen` 仍来自组件 `description`，待人工补全。
+  `semanticDesc` / `useWhen` 由 `component-semantics.json` 提供（见「组件语义」条），
+  sync 时写入；平台侧 `description` 一般为空。
 - 指标数据源绑定：`metrics/detail` 与 `links/data-source` 的返回带
   `dataSourceName/stale/staleReason`，名称与失效判定实时只读 free-page；语义同页面关联
   （`missing`=确认不存在，`unreachable`=暂时不可达）。
@@ -606,10 +615,9 @@ free-knowledge 用 `page/`、`embedding/`、`qdrant/`；free-page 用 `knowledge
   所以前端分流依据是**请求 URL 排除名单**，不是 code 本身。`/api/auth/exchange` 失败只返回同一句文案
   （票据不存在/已用过/已过期不区分），避免被探测。
 - 字段命名与前端 `packages/types`、mock 返回一致（驼峰）。分页响应 `{ list/rows, total }`。
-- **时间字段统一序列化为 `yyyy-MM-dd HH:mm:ss`（24 小时制，北京时间）**，如 `2026-11-03 14:05:09`，
-  不再返回 ISO 的 `2026-11-03T14:05:09`。由 `free-common` 的 `JacksonConfig` 全局配置；
-  各服务启动类把 JVM 默认时区设为 `Asia/Shanghai`（容器默认 UTC，不设会偏 8 小时）。
-  仅影响响应序列化，请求体仍按 Jackson 默认的 ISO 格式解析。
+- **时间字段统一序列化为 `yyyy-MM-dd HH:mm:ss`（北京时间）**，由 `free-common` 的 `JacksonConfig`
+  全局配置；各服务启动类把 JVM 时区设为 `Asia/Shanghai`（容器默认 UTC，不设会偏 8 小时）。
+  仅影响响应序列化，请求体仍按 Jackson 默认 ISO 解析。
 - ⚠️ **唯一例外：`POST /api/ai/chat/stream` 成功时返回 `text/event-stream`**（`SseEmitter`），
   不是 `R`；流开始前的校验/配额/未配置错误仍是普通 JSON `R`。前端必须用 `fetch` + `ReadableStream`
   （`EventSource` 不能 POST、不能带 Authorization），并按响应 `Content-Type` 分流。事件协议见
@@ -666,7 +674,7 @@ free-knowledge 用 `page/`、`embedding/`、`qdrant/`；free-page 用 `knowledge
 `auth:token:blacklist:{jti}`、`auth:refresh:{sha256(rt)}`、`auth:refresh:family:revoked:{familyId}`、
 `auth:session:epoch:{userId}`、`auth:ticket:{ticket}`（60s，跨应用一次性登录票据，兑换即 GETDEL）、
 `sys:perm:{userId}`（逗号分隔权限码，2h）、`sys:dict:{dictType}`、
-`page:schema:published:{pageId}`（**规划中，代码里尚未实现**）、`sys:settings`；
+`page:schema:published:{pageId}`（**未实现**）、`sys:settings`；
 AI：`ai:quota:req:{userId}:{yyyyMMdd}`、`ai:quota:tok:{userId}:{yyyyMMdd}`、
 `ai:lock:stream:{userId}`（**ZSET**，member=流 token、score=该流过期时间戳；上限
 `ai.limits.max-streams-per-user` 默认 3，120s 心跳每 15s 续期，进程卡死后过期位被下次 acquire 清理）。
@@ -732,13 +740,11 @@ AI：`ai:quota:req:{userId}:{yyyyMMdd}`、`ai:quota:tok:{userId}:{yyyyMMdd}`、
 `docs/` 只保留 5 份现行文档 + `nacos/`、`openapi/` 两个工具目录（代码与文档冲突时以**代码**为准，
 改动方向以文档为参考）：
 
-- `SpringCloud后端服务设计文档.md` —— 架构、21 张表 / 集合、API 契约（§4）、认证（§5）、部署（§6）；
-  附录 B 是功能模块与接口总览（30 个模块、接口前缀、前端页面映射）。
-- `AI与知识域设计文档.md` —— 第一部分 free-ai（架构、API/SSE、场景/prompt、Mongo/Redis、配额、安全、部署）；
-  第二部分知识文档上传与 Confluence（解析器 SPI、来源追踪、配置边界）；第三部分语义注入与指标自动关联。
-  引用 SSE 事件协议写「§3.4」。
-- `前端对接文档.md` —— 给前端：AI 接入（fetch/SSE 解析、类型、校验、会话、错误重试、常见坑）、
-  页面多环境部署、知识文档上传与 Confluence、待建指标、P2-0 生成绑定与诊断。
+- `SpringCloud后端服务设计文档.md` —— 架构、表/集合、API 契约（§4）、认证（§5）、部署（§6）、附录 B 接口总览。
+- `AI与知识域设计文档.md` —— 一部分 free-ai（架构/SSE/场景/prompt/Mongo/Redis/配额）；
+  二部分知识上传与 Confluence（解析器 SPI、来源追踪）；三部分语义注入与指标关联。SSE 协议引用「§3.4」。
+- `前端对接文档.md` —— 给前端：AI 接入（SSE 解析/类型/校验/会话/重试/常见坑）、页面多环境部署、
+  知识上传与 Confluence、待建指标、P2-0 生成绑定与诊断。
 - `并发安全与分布式锁设计文档.md` —— 并发问题分类与「何时该/不该用分布式锁」，动手改并发前必读。
 - `资料库P2-P3路线图.md` —— 当前基线与缺口、P2 待办与排期、P3 提案、里程碑验收。
 
