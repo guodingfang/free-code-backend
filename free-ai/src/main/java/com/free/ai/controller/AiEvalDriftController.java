@@ -19,7 +19,7 @@ import java.util.List;
 import java.util.Map;
 
 @Tag(name = "AI 评测漂移", description = "P2 生成质量基线、漂移分数与用例详情；读取优先 Mongo，"
-        + "发布由 live-gate 跑完自动提交")
+        + "发布由 run-p2-generation-eval.mjs 跑完自动提交")
 @RestController
 @RequestMapping("/api/ai/eval/drift")
 @RequiredArgsConstructor
@@ -61,7 +61,7 @@ public class AiEvalDriftController {
     }
 
     @Operation(summary = "发布一次 live 基线",
-            description = "由 docs/eval/live-gate.mjs 跑完自动调用；同 runId 覆盖（幂等）。"
+            description = "由 scripts/eval/run-p2-generation-eval.mjs 跑完自动调用；同 runId 覆盖（幂等）。"
                     + "落 Mongo ai_eval_runs，看板优先读库，因此不依赖部署机挂载 live 目录")
     @PostMapping("/publish")
     public R<Map<String, Object>> publish(@Valid @RequestBody EvalRunPublishDTO dto) {

@@ -70,7 +70,7 @@ const outFile = resolveOut(args.get('out'), 'p2-generation-baseline-results.json
 const dumpDir = args.get('dump-dir') ? path.resolve(args.get('dump-dir')) : null;
 const timeoutMs = Number(args.get('timeout') || 300000);
 /**
- * 漂移判定口径来自 `drift-lib.mjs` 的常量（不再读 `p2-drift-policy.json`）。
+ * 漂移判定口径来自 `drift-lib.mjs` 的常量（策略常量在 drift-lib.mjs）。
  * 可用 `--drift-threshold=<数>` 临时覆盖。
  */
 const driftThreshold = Number(args.get('drift-threshold') || DEFAULT_DRIFT_THRESHOLD);
@@ -818,7 +818,7 @@ async function publishRun(summary, version) {
     console.warn('[publish] 没有可用 token，跳过入库（设 FREE_AGENT_TEST_USER/PASSWORD 或传 --token）');
     return;
   }
-  // runId 用「日期-时分秒」，与 live-gate 的目录命名保持一致，便于两端对得上
+  // runId 用「日期-时分秒」，与历史磁盘产物的目录命名保持一致，便于两端对得上
   const stamp = new Date();
   const pad = (n) => String(n).padStart(2, '0');
   const runId = `${stamp.getFullYear()}-${pad(stamp.getMonth() + 1)}-${pad(stamp.getDate())}`

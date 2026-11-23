@@ -35,7 +35,7 @@ import java.util.stream.Stream;
  * <p>
  * 两个来源，读取时合并（同 runId Mongo 优先）：
  * <ol>
- *   <li>Mongo {@code ai_eval_runs}：{@code live-gate} 跑完把产物 POST 上来落库
+ *   <li>Mongo {@code ai_eval_runs}：{@code run-p2-generation-eval.mjs} 跑完把产物 POST 上来落库
  *       （{@code /api/ai/eval/drift/publish}）。jar / 容器部署不挂卷也有数据。</li>
  *   <li>磁盘 {@code ai.eval.live-root}：历史 run 与本地开发直接跑脚本的产物。</li>
  * </ol>
@@ -59,7 +59,7 @@ public class EvalDriftServiceImpl implements EvalDriftService {
     /**
      * 评测的执行命令。`status.runCommand` 会原样返回它，前端不必再硬编码。
      * <p>
-     * 之前前端把 `docs/eval/live-gate.mjs` 写死在页面提示里，路径搬迁 + 脚本废弃后
+     * 之前前端把 `scripts/eval/run-p2-generation-eval.mjs` 写死在页面提示里，路径搬迁 + 脚本废弃后
      * 那句提示变成了"教人执行一条跑不通的命令"。命令只应该有一个来源。
      */
     private static final String RUN_COMMAND = "node scripts/eval/run-p2-generation-eval.mjs";

@@ -8,7 +8,7 @@ import lombok.Data;
 import java.util.Map;
 
 /**
- * 发布一次 live 评测基线（由 {@code docs/eval/live-gate.mjs} 跑完自动提交）。
+ * 发布一次 live 评测基线（由 {@code scripts/eval/run-p2-generation-eval.mjs} 跑完自动提交）。
  * <p>
  * 五段与 live 目录下的文件一一对应，缺哪段就当那段没有：
  * <pre>

@@ -363,8 +363,12 @@ free-knowledge 用 `page/`、`embedding/`、`qdrant/`；free-page 用 `knowledge
   **部署机不挂任何磁盘目录也能看到数据**；响应带 `source: mongo|files`。
   读写接口：`GET /api/ai/eval/drift/{status,latest,runs,trend,detail}`、
   `GET /api/ai/eval/cases/{active,list,detail}`、`GET /api/ai/eval/baseline/{latest,list,detail}`。
-  ⚠️ `scripts/eval/live-gate.mjs` 已废（spawn 的脚本已删、链路走旧的 scene=page_generate），
-  保留仅为存档。
+  ⚠️ **用例只从库里读，没有文件回落**：文件与库各存一份时「这次测了哪一版用例」说不清。
+  改题流程 = 改 `scripts/eval/p2-generation-golden-set.json`（导入种子）→
+  `node scripts/eval/import-cases.mjs --bump` 导入库并生效 → 跑评测出成绩。
+  该 JSON 只在导入时被读一次，删了会导致新环境无法冷启动，因此保留。
+  漂移判定口径（阈值 0.35、breaking 豁免名单）在 `scripts/eval/drift-lib.mjs` 的常量里，
+  不单独占配置文件。`scripts/eval` 共 5 个文件：评测执行器 / 漂移打分 / A/B 两臂 / 导入工具 / 题库种子。
 - 密钥优先级：`AI_API_KEY` 环境变量 > `DEEPSEEK_API_KEY` > **配置文件里的开发默认值**。
   开发默认值同时写在 `free-ai/src/main/resources/application.yml` 与 `docs/nacos/free-ai.yml`
   的 `api-key: ${AI_API_KEY:${DEEPSEEK_API_KEY:<dev-key>}}`。
@@ -687,7 +691,7 @@ AI：`ai:quota:req:{userId}:{yyyyMMdd}`、`ai:quota:tok:{userId}:{yyyyMMdd}`、
      执行用 `cmd /c "docker exec -i free-mysql mysql -uroot -proot < sql\Vxx.sql"`（传原始字节）。
   ⚠️ `RequirePermAspect` 在 `sys:perm:{userId}` **缓存未命中时回 1003**（不查库），
   快照有效但没有该码回 **1004**；
-  直连业务服务的脚本（如 `scripts/eval/run-p1-eval.mjs` 用 `X-User-Id` 模拟身份）要求该用户先从
+  直连业务服务的脚本（如 `scripts/check-reference-selection.py` 用 `X-User-Id` 模拟身份）要求该用户先从
   free-system 登录过一次以写入缓存。
   分流逻辑由 `free-common` 的 `RequirePermAspectTest` 锁住（5 个用例覆盖 1002/1003/1004/`*`/命中）。
   其余接口（页面 / 数据源 / 字典 / 指标 / 关联 / 检索等）仍只靠「网关鉴权 + 登录态」保护，

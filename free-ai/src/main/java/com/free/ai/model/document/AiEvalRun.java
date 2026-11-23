@@ -12,7 +12,7 @@ import java.time.LocalDateTime;
  * <p>
  * 为什么不只读磁盘目录：jar / 容器部署时进程工作目录里没有 {@code docs/eval/live}，
  * 只靠 {@code ai.eval.live-root} 会导致每个环境都要记得挂卷，漏配就一直空白。
- * 因此 {@code live-gate} 跑完把结果 POST 上来落 Mongo，看板优先读库；
+ * 因此 {@code run-p2-generation-eval.mjs} 跑完把结果 POST 上来落 Mongo，看板优先读库；
  * 库里没有时才回落磁盘（兼容历史 run 与本地开发）。
  * <p>
  * {@code payloadJson} 原样保存评测产物（schema / apply / gate / drift / cases 五段），
