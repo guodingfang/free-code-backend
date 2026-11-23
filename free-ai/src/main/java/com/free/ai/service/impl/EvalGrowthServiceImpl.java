@@ -98,6 +98,9 @@ public class EvalGrowthServiceImpl implements EvalGrowthService {
         // 「有类型问题的比例」，比单纯的 PROP_TYPE 计数更能反映劣化程度
         result.put("propTypeRate", ratio(propTypeHits, rows.size()));
         result.put("avgRepairRounds", round((double) totalRepairs / rows.size()));
+        // 「具体哪些属性总出错」：按 码+路径 聚合，取前 10。
+        // 没有它，统计只能告诉你「有 PROP_TYPE 问题」，说不出改哪里。
+        result.put("topIssuePaths", topIssuePaths(rows, 10));
         result.put("fingerprint", rows.get(rows.size() - 1).getFingerprint());
         result.put("fingerprintChanged", distinctFingerprints(rows) > 1);
         return result;
@@ -173,6 +176,39 @@ public class EvalGrowthServiceImpl implements EvalGrowthService {
 
     private static boolean containsCode(List<String> codes, String target) {
         return codes != null && codes.contains(target);
+    }
+
+    /**
+     * 聚合「码 + 属性路径」出现次数，返回出现最多的前 N 项。
+     * <p>
+     * 这是把观测接到改进上的关键一步：{@code propTypeRate} 只回答「有多少生成有类型问题」，
+     * 而这个列表回答「该改哪几个属性 / 哪几条提示词规则」。
+     *
+     * @return {@code [{item, count}]}，item 形如 {@code "PROP_TYPE props.configField"}
+     */
+    private static List<Map<String, Object>> topIssuePaths(List<AiGenMetric> rows, int limit) {
+        Map<String, Integer> counter = new LinkedHashMap<>();
+        for (AiGenMetric row : rows) {
+            if (row.getIssuePaths() == null) {
+                continue;
+            }
+            for (String item : row.getIssuePaths()) {
+                if (item == null || item.isBlank()) {
+                    continue;
+                }
+                counter.merge(item, 1, Integer::sum);
+            }
+        }
+        return counter.entrySet().stream()
+                .sorted(Map.Entry.<String, Integer>comparingByValue().reversed())
+                .limit(limit)
+                .map(entry -> {
+                    Map<String, Object> item = new LinkedHashMap<>();
+                    item.put("item", entry.getKey());
+                    item.put("count", entry.getValue());
+                    return item;
+                })
+                .toList();
     }
 
     private static int clampDays(int days) {

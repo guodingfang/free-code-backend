@@ -43,6 +43,15 @@ public class AiGenMetric {
     /** 警告码列表（去重后，只留 code） */
     private List<String> warningCodes;
 
+    /**
+     * 问题定位明细，形如 {@code "PROP_TYPE /elementsMap/x/config/props/configField"}。
+     * <p>
+     * 为什么必须存：只存 code 时，统计能告诉你「有 PROP_TYPE」，但**说不出是哪个组件哪个属性**，
+     * 于是改提示词、修契约都只能靠猜。存了路径，一条聚合就能回答「最近哪个属性错得最多」。
+     * 只收有路径的项并去重截断（{@code MAX_ISSUE_PATHS}），避免把单条记录撑大。
+     */
+    private List<String> issuePaths;
+
     /** 自动修复的轮数 */
     private int repairRounds;
 

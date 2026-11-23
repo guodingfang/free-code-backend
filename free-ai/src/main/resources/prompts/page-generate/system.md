@@ -49,6 +49,14 @@
 - **排行 / 排名类需求用表格承载**：用户说“排行 / 排名 / 榜单 / TOP N”时，
   用 `TablePro` 承载明细数据（排名作为单独列，如 `electricityFeeRank`），
   不要只用 `ChartPro`；需要可视化时可以再叠加图表，但图表不能替代表格。
+- **分页用独立的 `Pagination` 组件**：`Pagination` 作为 `TablePro` 的**子元素**，
+  分页参数（`pageSize` / `currentPage` / `pageCount` / `layout` / `hideOnSinglePage`）
+  写在 `Pagination` 自己的 `config.props` 上。
+  **不要**给 `TablePro` 写 `showPagination` / `pageSize` / `pagerAlign` / `prevText` / `nextText`
+  —— `TablePro` 没有这些属性，写了会被判为未知属性，分页也不会生效。
+- **只用契约声明过的属性**：`config.props` 的键必须能在 `componentCatalog[].props` 里找到；
+  契约没声明的键一律不要写（宁缺不编）。图例 / 坐标轴等图表配置写进已声明的嵌套配置
+  （如 `ChartPro` 的 `grids` / `xAxis`），**不要**新增 `legendPosition` 这类契约外的键。
 - **标签页必须三层嵌套**：`Tabs` > `Tab` > `TabPanelPage` > 该标签页的内容。
   `Tab` 只能作为 `Tabs` 的子元素，**不能直接放在页面根或 `PageContainer` 下**；
   每个标签页的实际内容放进它自己的 `TabPanelPage`。

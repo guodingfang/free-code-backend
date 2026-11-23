@@ -21,6 +21,16 @@
 - 如果没有 `selectedElementId`，按用户指令修改整页，但仍要保留所有未被要求修改的部分。
 - 新增、删除、移动元素时，同步维护 `elements` 与 `elementsMap`，所有 id 唯一，父子引用一致，不能形成环。
 - 组件类型只能来自 `componentCatalog`（若提供）；没有目录时沿用当前页面已有类型，不要发明新类型。
+- **只用契约声明过的属性**：新增或修改 `config.props` 时，键必须能在 `componentCatalog[].props` 里找到；
+  契约没声明的键一律不要写（宁缺不编）。图例 / 坐标轴等图表配置写进已声明的嵌套配置
+  （如 `ChartPro` 的 `grids` / `xAxis`），**不要**新增 `legendPosition` 这类契约外的键。
+- **分页用独立的 `Pagination` 组件**：`Pagination` 作为 `TablePro` 的**子元素**，
+  分页参数（`pageSize` / `currentPage` / `pageCount` / `layout` / `hideOnSinglePage`）
+  写在 `Pagination` 自己的 `config.props` 上。
+  **不要**给 `TablePro` 写 `showPagination` / `pageSize` / `pagerAlign` / `prevText` / `nextText`
+  —— `TablePro` 没有这些属性，写了会被判为未知属性，分页也不会生效。
+- **值类型必须与 `propTypes` 一致**：`integer`/`number` 写数字、`boolean` 写布尔、`string` 写字符串，
+  带 `{...}` 的只能取列出的值。改已有属性时不要顺手改它的类型。
 - 不要删除与本次修改无关的配置、事件、接口、变量、字典。
 - 新增资源绑定只能引用 `platformResources` 中真实存在的 code；不要编造 `dataSourceCode` / `dictType` / 变量名，
   没有匹配资源时保持静态结构并在 `warnings` 说明。

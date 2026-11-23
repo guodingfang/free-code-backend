@@ -32,6 +32,26 @@ public interface EvalCaseService {
     /** 切换生效版本 */
     Map<String, Object> activate(String version, String username);
 
+    /**
+     * 新增或修改**单条**用例（按 {@code id} 判断是新增还是覆盖）。
+     * <p>
+     * 为什么需要：没有它，改一条用例得「导出整份 → 改 → 整份导入」，
+     * 前端也没法做编辑入口。版本号不变（改动落在当前版本上），但会刷新 updatedAt。
+     *
+     * @param version 目标版本；为空时用当前生效版本
+     * @return 保存结果：version / id / sampleCount / created
+     */
+    Map<String, Object> upsertSample(String version, JsonNode sample, String username);
+
+    /**
+     * 删除**单条**用例。
+     * <p>
+     * 拒绝把用例集删空 —— 空题库没法评测，却会让「当前生效用例集」看起来正常。
+     *
+     * @param version 目标版本；为空时用当前生效版本
+     */
+    Map<String, Object> deleteSample(String version, String sampleId, String username);
+
     /** 取某个版本（含 samples）的视图；不存在返回 null */
     Map<String, Object> byVersionView(String version);
 }

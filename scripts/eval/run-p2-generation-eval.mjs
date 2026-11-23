@@ -844,7 +844,14 @@ async function publishRun(summary, version) {
         failed: item.failed,
         latencyMs: item.latencyMs,
         repairRounds: item.repairRounds,
-        usage: item.usage
+        usage: item.usage,
+        // 校验明细必须一起入库：否则事后只能看到「这条没过」，
+        // 查不出「哪个属性、哪个码」——改提示词或修契约就只能靠猜。
+        validation: item.validation,
+        // 只存失败断言的名字，快速看出「因为哪几条没过」
+        failedChecks: (item.checks || [])
+          .filter((check) => !check.ok)
+          .map((check) => check.name)
       }))
     }
   };

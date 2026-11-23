@@ -48,7 +48,10 @@ public class ComponentContractDeriver {
             Map.entry("Rate", "number"),
             Map.entry("FieldNameSelect", "string"),
             Map.entry(RENDERER_RESPONSE_FIELD, "string"),
-            Map.entry(RENDERER_CONFIG_FIELD, "object"),
+            // ConfigFieldEditor 选的是「接口返回里哪个字段承载显隐配置」，值是**字段名**（字符串）；
+            // 对象是那个字段在响应里的值，不是这个属性的值。早先映射成 object，
+            // 导致模型按说明正确地写字符串反被判 PROP_TYPE，属于契约派生的错。
+            Map.entry(RENDERER_CONFIG_FIELD, "string"),
             // 以下自定义编辑器只推断容器类型，内部结构未知（不标 binding）
             Map.entry("TableColumns", "array"),
             Map.entry("RowsEditor", "array"),

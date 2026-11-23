@@ -42,6 +42,14 @@
 - **排行 / 排名类需求用表格承载**：需求里出现“排行 / 排名 / 榜单 / TOP N”时，
   必须用 `TablePro` 承载明细数据（排名作为单独列），不能只用 `ChartPro`；
   需要可视化时可以再叠加图表，但图表不能替代表格。
+- **分页用独立的 `Pagination` 组件**：`Pagination` 作为 `TablePro` 的**子元素**，
+  分页参数（`pageSize` / `currentPage` / `pageCount` / `layout` / `hideOnSinglePage`）
+  写在 `Pagination` 自己的 `config.props` 上。
+  **不要**给 `TablePro` 写 `showPagination` / `pageSize` / `pagerAlign` / `prevText` / `nextText`
+  —— `TablePro` 没有这些属性，写了会被判为未知属性，分页也不会生效。
+- **只用契约声明过的属性**：`config.props` 的键必须能在 `componentCatalog[].props` 里找到；
+  契约没声明的键一律不要写（宁缺不编）。图例 / 坐标轴等图表配置写进已声明的嵌套配置
+  （如 `ChartPro` 的 `grids` / `xAxis`），**不要**新增 `legendPosition` 这类契约外的键。
 - **筛选下拉必须有选项来源**：`Select` 用于筛选时，选项要么绑平台字典（`config.api.dictType`），
   要么绑数据源接口（`config.api.apiId` + `config.props.options`）。只写 label / name 不给选项来源，
   用户点开是空的。需求提到几个筛选维度，就为每个维度提供各自的选项来源（日期类用 `DatePickerRange`）。

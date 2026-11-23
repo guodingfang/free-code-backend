@@ -65,6 +65,7 @@ import java.time.Instant;
 import java.time.LocalDateTime;
 import java.time.ZoneId;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -855,11 +856,13 @@ public class AiChatServiceImpl implements AiChatService {
                 metric.setWarningCount(validation.getWarnings() == null ? 0 : validation.getWarnings().size());
                 metric.setErrorCodes(codes(validation.getErrors()));
                 metric.setWarningCodes(codes(validation.getWarnings()));
+                metric.setIssuePaths(issuePaths(validation.getErrors(), validation.getWarnings()));
             }
 
             // promptVersion 在 StreamState 里已有（场景 handler 提供），不必再查注册表
             metric.setPromptVersion(state.promptVersion);
-            metric.setFingerprint(fingerprint(state.requestedModel, state.promptVersion, state.sceneCode));
+            metric.setFingerprint(fingerprint(state.requestedModel, state.promptVersion,
+                    state.sceneCode, contractHash(state.componentCatalog)));
             metric.setCreatedAt(LocalDateTime.now());
             evalGrowthService.record(metric);
         } catch (RuntimeException e) {
@@ -868,12 +871,34 @@ public class AiChatServiceImpl implements AiChatService {
         }
     }
 
-    /** 环境指纹：只有这三项都相同，两次生成的指标才可直接比较 */
-    private static String fingerprint(String model, String promptVersion, String scene) {
+    /**
+     * 环境指纹：只有这**四项**都相同，两次生成的指标才可直接比较。
+     * <p>
+     * 第四项是组件契约（{@code contractHash}）。不把它算进去会出现一个很坑的假象：
+     * 修了契约、类型问题真的从 15.85% 降到 5%，但模型 / prompt / 场景都没变，
+     * 指纹不变 → 趋势不断线 → 修前修后被混成一个平均值，看起来「修了也没用」。
+     * 契约一变就换指纹，前后两段才可比。
+     */
+    private static String fingerprint(String model, String promptVersion, String scene,
+                                      String contractHash) {
         String raw = (model == null ? "-" : model)
                 + "|" + (promptVersion == null ? "-" : promptVersion)
-                + "|" + (scene == null ? "-" : scene);
+                + "|" + (scene == null ? "-" : scene)
+                + "|" + (contractHash == null ? "-" : contractHash);
         return Integer.toHexString(raw.hashCode());
+    }
+
+    /**
+     * 组件契约指纹 = 实际注入给模型的那份目录内容的哈希。
+     * <p>
+     * 直接哈希注入内容，而不是维护一个手写的契约版本号：人工版本号一定会忘记 bump，
+     * 而目录内容是模型真正看到的东西 —— 契约改了它必然变，契约没改它必然不变。
+     */
+    private static String contractHash(JsonNode catalog) {
+        if (catalog == null || catalog.isNull() || catalog.isEmpty()) {
+            return "-";
+        }
+        return Integer.toHexString(catalog.toString().hashCode());
     }
 
     private static List<String> codes(List<ValidationIssue> issues) {
@@ -890,6 +915,37 @@ public class AiChatServiceImpl implements AiChatService {
             }
         }
         return codes;
+    }
+
+    /** 单条埋点最多存多少个问题路径；超出截断（埋点是旁路，不值得为它撑大文档） */
+    private static final int MAX_ISSUE_PATHS = 20;
+
+    /**
+     * 把校验问题压成「码 + 属性路径」，用于事后定位「哪个组件的哪个属性总出错」。
+     * <p>
+     * 只留 {@code PROP_TYPE} / {@code UNKNOWN_PROP} 这两类**能落到具体属性**的码 ——
+     * 其余（结构、引用、绑定）的 path 指向元素或整个 schema，聚合出来没有行动价值。
+     */
+    private static List<String> issuePaths(List<ValidationIssue> errors, List<ValidationIssue> warnings) {
+        List<String> paths = new ArrayList<>();
+        for (List<ValidationIssue> group : Arrays.asList(errors, warnings)) {
+            if (group == null) {
+                continue;
+            }
+            for (ValidationIssue issue : group) {
+                if (issue == null || issue.getCode() == null || issue.getPath() == null) {
+                    continue;
+                }
+                if (!"PROP_TYPE".equals(issue.getCode()) && !"UNKNOWN_PROP".equals(issue.getCode())) {
+                    continue;
+                }
+                String item = issue.getCode() + " " + issue.getPath();
+                if (!paths.contains(item) && paths.size() < MAX_ISSUE_PATHS) {
+                    paths.add(item);
+                }
+            }
+        }
+        return paths;
     }
 
     /** 兜底释放时用：从已收到的内容重新估算 token，避免依赖可能还没算出来的局部变量 */

@@ -83,4 +83,45 @@ public class AiEvalCaseController {
             return R.fail(com.free.common.constant.ResultCode.NOT_FOUND, e.getMessage());
         }
     }
+
+    @Operation(summary = "新增或修改单条用例",
+            description = "body: {version?, sample:{id, name, prompt, expect…}}；"
+                    + "version 为空时改当前生效版本；id 已存在则覆盖，否则追加。"
+                    + "id 与 prompt 必填 —— 没有需求原文的用例测不出任何东西")
+    @RequirePerm("ai:eval:manage")
+    @PostMapping("/save")
+    public R<?> saveSample(@RequestBody JsonNode body) {
+        if (body == null || !body.isObject()) {
+            return R.fail(com.free.common.constant.ResultCode.PARAM_ERROR, "body 必须是 JSON 对象");
+        }
+        String version = body.path("version").asText(null);
+        try {
+            return R.ok(evalCaseService.upsertSample(version, body.get("sample"),
+                    UserContext.getUsername()));
+        } catch (IllegalArgumentException e) {
+            return R.fail(com.free.common.constant.ResultCode.PARAM_ERROR, e.getMessage());
+        }
+    }
+
+    @Operation(summary = "删除单条用例",
+            description = "body: {version?, id}；删除最后一条会被拒绝（空用例集无法评测）")
+    @RequirePerm("ai:eval:manage")
+    @PostMapping("/delete")
+    public R<?> deleteSample(@RequestBody Map<String, Object> body) {
+        String version = body == null ? null : text(body.get("version"));
+        String id = body == null ? null : text(body.get("id"));
+        try {
+            return R.ok(evalCaseService.deleteSample(version, id, UserContext.getUsername()));
+        } catch (IllegalArgumentException e) {
+            return R.fail(com.free.common.constant.ResultCode.PARAM_ERROR, e.getMessage());
+        }
+    }
+
+    private static String text(Object value) {
+        if (value == null) {
+            return null;
+        }
+        String raw = String.valueOf(value);
+        return raw.isBlank() || "null".equals(raw) ? null : raw;
+    }
 }

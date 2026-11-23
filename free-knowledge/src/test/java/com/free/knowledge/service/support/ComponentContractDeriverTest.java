@@ -51,6 +51,11 @@ class ComponentContractDeriverTest {
         assertThat(props.get("dataField")).asInstanceOf(org.assertj.core.api.InstanceOfAssertFactories.MAP)
                 .containsEntry("type", "string")
                 .containsEntry("binding", true);
+        // ConfigFieldEditor 选的是「哪个字段承载显隐配置」，值是字段名 → string。
+        // 早先错映射成 object，导致模型按说明正确写字符串反被判 PROP_TYPE（假告警）。
+        assertThat(props.get("configField")).asInstanceOf(org.assertj.core.api.InstanceOfAssertFactories.MAP)
+                .containsEntry("type", "string")
+                .containsEntry("binding", true);
         // 认不出的编辑器只标 opaque；能推断容器类型的给出类型，但不猜内部结构
         assertThat(props.get("gridEditor")).asInstanceOf(org.assertj.core.api.InstanceOfAssertFactories.MAP)
                 .containsEntry("opaque", true)

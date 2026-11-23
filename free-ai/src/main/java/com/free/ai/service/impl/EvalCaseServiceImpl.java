@@ -2,6 +2,7 @@ package com.free.ai.service.impl;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.free.ai.model.document.AiEvalCaseSet;
 import com.free.ai.repository.AiEvalCaseSetRepository;
 import com.free.ai.service.EvalCaseService;
@@ -136,6 +137,109 @@ public class EvalCaseServiceImpl implements EvalCaseService {
         result.put("version", version);
         result.put("active", true);
         return result;
+    }
+
+    @Override
+    public Map<String, Object> upsertSample(String version, JsonNode sample, String username) {
+        if (sample == null || !sample.isObject()) {
+            throw new IllegalArgumentException("sample 必须是 JSON 对象");
+        }
+        String id = text(sample, "id");
+        if (!StringUtils.hasText(id)) {
+            throw new IllegalArgumentException("sample.id 不能为空");
+        }
+        if (!StringUtils.hasText(text(sample, "prompt"))) {
+            throw new IllegalArgumentException("sample.prompt（需求原文）不能为空：没有输入就测不出东西");
+        }
+        AiEvalCaseSet set = requireSet(version);
+        ArrayNode samples = writableSamples(set);
+
+        boolean created = true;
+        for (int i = 0; i < samples.size(); i++) {
+            JsonNode existing = samples.get(i);
+            if (existing != null && id.equals(text(existing, "id"))) {
+                samples.set(i, sample);
+                created = false;
+                break;
+            }
+        }
+        if (created) {
+            samples.add(sample);
+        }
+        set.setSamplesJson(write(samples));
+        set.setSampleCount(samples.size());
+        set.setUpdatedAt(LocalDateTime.now());
+        repository.save(set);
+        log.info("用例已保存 version={} id={} created={} total={} by={}",
+                set.getVersion(), id, created, samples.size(), username);
+
+        Map<String, Object> result = new LinkedHashMap<>();
+        result.put("version", set.getVersion());
+        result.put("id", id);
+        result.put("sampleCount", samples.size());
+        result.put("created", created);
+        return result;
+    }
+
+    @Override
+    public Map<String, Object> deleteSample(String version, String sampleId, String username) {
+        if (!StringUtils.hasText(sampleId)) {
+            throw new IllegalArgumentException("sampleId 不能为空");
+        }
+        AiEvalCaseSet set = requireSet(version);
+        ArrayNode samples = writableSamples(set);
+
+        boolean removed = false;
+        for (int i = samples.size() - 1; i >= 0; i--) {
+            JsonNode existing = samples.get(i);
+            if (existing != null && sampleId.equals(text(existing, "id"))) {
+                samples.remove(i);
+                removed = true;
+            }
+        }
+        if (!removed) {
+            throw new IllegalArgumentException("用例不存在: " + sampleId);
+        }
+        if (samples.isEmpty()) {
+            // 空题库看起来「正常」，实际什么都测不了；宁可拒绝并让人先加用例
+            throw new IllegalArgumentException("不能删除最后一条用例：空用例集无法评测");
+        }
+        set.setSamplesJson(write(samples));
+        set.setSampleCount(samples.size());
+        set.setUpdatedAt(LocalDateTime.now());
+        repository.save(set);
+        log.info("用例已删除 version={} id={} 剩余={} by={}",
+                set.getVersion(), sampleId, samples.size(), username);
+
+        Map<String, Object> result = new LinkedHashMap<>();
+        result.put("version", set.getVersion());
+        result.put("id", sampleId);
+        result.put("sampleCount", samples.size());
+        result.put("deleted", true);
+        return result;
+    }
+
+    /** 取目标版本：显式 version 优先，为空则用生效版本 */
+    private AiEvalCaseSet requireSet(String version) {
+        AiEvalCaseSet set = StringUtils.hasText(version)
+                ? repository.findByVersion(version).orElse(null)
+                : repository.findFirstByActiveTrueOrderByUpdatedAtDesc().orElse(null);
+        if (set == null) {
+            throw new IllegalArgumentException(StringUtils.hasText(version)
+                    ? "用例集版本不存在: " + version
+                    : "库里没有生效用例集，请先导入一份再编辑");
+        }
+        return set;
+    }
+
+    /** 把库里的 samples 读成可修改的数组（解析失败当作空数组，由调用方决定后果） */
+    private ArrayNode writableSamples(AiEvalCaseSet set) {
+        ArrayNode samples = objectMapper.createArrayNode();
+        JsonNode parsed = parse(set.getSamplesJson());
+        if (parsed != null && parsed.isArray()) {
+            parsed.forEach(samples::add);
+        }
+        return samples;
     }
 
     @Override
