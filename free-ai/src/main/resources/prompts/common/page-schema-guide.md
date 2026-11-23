@@ -144,6 +144,12 @@ PageSchema **没有**顶层 `metrics` 字段，不要发明。指标只用于决
 
 配套写法：
 
+> ⚠️ **`config.props` 是嵌套对象，不是点号键的扁平表**。
+> 本文里出现的 `config.props.formItem.name` 是**路径写法**，用来指「props 下 formItem 下的 name」；
+> 实际 JSON 必须是 `"props": { "formItem": { "name": "..." } }`，
+> **不能**写成 `"props": { "formItem.name": "..." }`。
+> 扁平点号键会被校验判为未知属性，页面保存也会失败。
+
 - 筛选控件：`config.props.formItem.name` 写 `searchParams.unitNameList` / `searchParams.targetDate`；
 - 查询事件：`callApi` 的 `args` 引用 `{{ vars.searchParams }}`；
 - 指标卡：优先用 `dataList: [{label, value}]`，值写 `{{ vars.overviewData.allElectricityCharge }}`；

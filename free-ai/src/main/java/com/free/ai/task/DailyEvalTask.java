@@ -21,8 +21,8 @@ import java.util.Map;
  * 无歧义**的那部分：汇总过去 24 小时的生成指标并写日志/告警，
  * 完整评测仍由脚本跑完 publish 到 Mongo 看板。
  * <p>
- * 默认关闭（{@code ai.eval.daily.enabled=false}）：评测会消耗配额，
- * 要不要每天烧一次必须由运维显式开启。
+ * 开销：**不调模型、不消耗配额** —— 只读 Mongo 聚合 + 写一条 marker。
+ * 默认关闭只是因为它是纯日志动作，要不要开是运维选择；开着的成本接近于零。
  */
 @Slf4j
 @Component
@@ -53,7 +53,9 @@ public class DailyEvalTask {
                             + "请检查 prompt / 组件契约是否有回退",
                     rate, alertErrorFreeRate, count);
         }
-        // 留一条「自检」观测：让 growth 趋势图能看出服务确实在每天工作
+        // 留一条 marker 作为审计痕迹（谁在哪天跑过自检）。
+        // 注意：它**不计入质量统计** —— EvalGrowthServiceImpl.safeQuery 会按场景码排除，
+        // 否则每个开自检的日子都会多一条零错误样本，把零错率抬高。
         AiGenMetric marker = new AiGenMetric();
         marker.setScene("eval_daily_selfcheck");
         marker.setErrorCount(0);

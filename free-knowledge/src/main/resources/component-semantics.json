@@ -1,0 +1,235 @@
+{
+  "_comment": [
+    "组件语义与选用指引（useWhen 是模型选择组件的唯一依据）。",
+    "为什么必须人工维护：组件 description 在平台侧是空的，模型只能看到类型名（TablePro / ChartPro），",
+    "于是出现「给 TablePro 写 pageSize」「不知道分页要单独用 Pagination」这类错。",
+    "这份文件由 components/sync 应用，改了重新 sync 即可，不要直接改库（否则下次 sync 会被覆盖）。",
+    "semanticDesc = 这是什么；useWhen = 什么需求下用它（写具体触发词，模型才选得对）。"
+  ],
+  "components": {
+    "PageContainer": {
+      "semanticDesc": "页面根容器，承载整页内容与卡片外框。",
+      "useWhen": "每个页面必须有且只有一个，作为 elements 里唯一的顶层根节点。"
+    },
+    "Grid": {
+      "semanticDesc": "CSS 网格布局容器，columns 是网格模板字符串（如 repeat(3, 1fr)）。",
+      "useWhen": "需要把指标卡或区块按等宽网格排列时用；columns 必须写 CSS 字符串，不是数字。"
+    },
+    "Row": {
+      "semanticDesc": "栅格行容器，只能放 Col。",
+      "useWhen": "需要用 24 栅格体系做响应式分栏时用；子元素只能是 Col。"
+    },
+    "Col": {
+      "semanticDesc": "栅格列，span 控制占比（24 栅格制）。",
+      "useWhen": "放在 Row 里做列布局；需要自适应宽度时配 span。"
+    },
+    "Flex": {
+      "semanticDesc": "弹性布局容器，控制方向/对齐/间距。",
+      "useWhen": "需要横向排列按钮组、标签组，或用 flex 精确控制对齐时用；wrap 是枚举字符串（nowrap|wrap|wrap-reverse）。"
+    },
+    "Div": {
+      "semanticDesc": "通用容器，无自身属性，仅用于分组与样式。",
+      "useWhen": "需要给一组元素加统一样式（margin/padding/背景）而不引入语义时用。"
+    },
+    "Tabs": {
+      "semanticDesc": "标签页容器，只能包含 Tab。",
+      "useWhen": "需求出现「标签页 / 分页签 / 切看 / 对比切换」，或同一区域要承载多组内容且不想纵向堆叠时用。"
+    },
+    "Tab": {
+      "semanticDesc": "单个标签页签，必须作为 Tabs 的直接子元素。",
+      "useWhen": "放在 Tabs 下；不能直接放在页面根或 PageContainer 下。"
+    },
+    "TabPanelPage": {
+      "semanticDesc": "标签页窗格，承载某个 Tab 的实际内容。",
+      "useWhen": "每个 Tab 下的内容都放进对应 TabPanelPage，结构必须是 Tabs > Tab > TabPanelPage > 内容。"
+    },
+    "TablePro": {
+      "semanticDesc": "业务表格，支持列配置、数据绑定、行操作。",
+      "useWhen": "需要展示明细列表、排行明细、可排序表格时用；需要分页时子元素放 Pagination，不要把 pageSize / showPagination 写到 TablePro 上。"
+    },
+    "ChartPro": {
+      "semanticDesc": "业务图表，支持多系列（bar/line）、多网格布局。",
+      "useWhen": "需要一张图里同时画柱和线（量价趋势），或需要复杂坐标轴配置时用；图例与坐标轴配置写在 grids / xAxis 等已声明字段里。"
+    },
+    "BarChart": {
+      "semanticDesc": "条形图（水平方向）。",
+      "useWhen": "类别较多或类别名较长、需要横向排布时用。"
+    },
+    "ColumnChart": {
+      "semanticDesc": "柱状图（垂直方向）。",
+      "useWhen": "需要按类别比较单个数值、类别名较短时用。"
+    },
+    "LineChart": {
+      "semanticDesc": "折线图，展示趋势。",
+      "useWhen": "需要展示随时间变化的趋势（月度趋势、走势）时用。"
+    },
+    "PieChart": {
+      "semanticDesc": "饼图，展示占比。",
+      "useWhen": "需要展示构成占比（各部分占比）时用；类别超过 6 个改用 ColumnChart。"
+    },
+    "TinyColumn": {
+      "semanticDesc": "迷你柱形图，无坐标轴，用于卡片内嵌。",
+      "useWhen": "指标卡里需要一个小趋势缩略图时用。"
+    },
+    "TinyLine": {
+      "semanticDesc": "迷你折线图，无坐标轴，用于卡片内嵌。",
+      "useWhen": "指标卡里需要一个小走势缩略线时用。"
+    },
+    "DataCard": {
+      "semanticDesc": "数据卡片，展示单个指标（标题 + 数值 + 单位）。",
+      "useWhen": "需求提到「指标卡 / 数据卡 / KPI」时用；只提指标不提图表时只出 DataCard，不要补图表区。"
+    },
+    "CardPro": {
+      "semanticDesc": "业务卡片，带标题栏的容器。",
+      "useWhen": "需要把一组内容装进带标题的卡片里时用；不要把单个指标装进 CardPro，那是 DataCard 的职责。"
+    },
+    "SearchForm": {
+      "semanticDesc": "搜索/筛选表单容器，把筛选控件聚合成一行并可查询重置。",
+      "useWhen": "需求提到「筛选 / 查询条件 / 按…筛选」时，把筛选控件放进 SearchForm。"
+    },
+    "Pagination": {
+      "semanticDesc": "分页器，控制页码与每页条数。",
+      "useWhen": "表格需要分页时用；作为 TablePro 的子元素，分页参数写在 Pagination 自己的 config.props 上。"
+    },
+    "Descriptions": {
+      "semanticDesc": "描述列表，按「标签 : 值」成对展示。",
+      "useWhen": "需要展示详情信息的键值对（详情页字段）而不是表格行列时用。"
+    },
+    "List": {
+      "semanticDesc": "列表组件，逐项展示。",
+      "useWhen": "需要展示条目列表（非表格、非指标卡）时用。"
+    },
+    "Steps": {
+      "semanticDesc": "步骤条，展示流程进度。",
+      "useWhen": "需要展示多步骤流程与当前所处步骤时用。"
+    },
+    "Progress": {
+      "semanticDesc": "进度条，展示百分比完成度。",
+      "useWhen": "需要展示线性完成度（如完成率）时用。"
+    },
+    "RingProgress": {
+      "semanticDesc": "进度环，展示百分比完成度。",
+      "useWhen": "需要环形的完成度展示，或想与指标卡搭配时用。"
+    },
+    "Select": {
+      "semanticDesc": "下拉选择器。",
+      "useWhen": "筛选或表单里需要从有限选项中选择时用；作为筛选项时必须有选项来源（绑字典 dictType 或数据源接口）。"
+    },
+    "TreeSelect": {
+      "semanticDesc": "树形下拉选择器，适合层级选项。",
+      "useWhen": "选项有层级关系（如组织树、交易单元树）时用。"
+    },
+    "Cascader": {
+      "semanticDesc": "级联选择器，逐级选择。",
+      "useWhen": "选项是多级联动（省市区、多级分类）时用。"
+    },
+    "Segmented": {
+      "semanticDesc": "分段选择器，少量互斥选项之间快速切换。",
+      "useWhen": "2~5 个互斥视图之间切换（如「按电量 / 按均价」）时用。"
+    },
+    "Radio": {
+      "semanticDesc": "单选框组。",
+      "useWhen": "表单里少量互斥选项，且需要同时看到所有选项时用。"
+    },
+    "CheckBox": {
+      "semanticDesc": "多选框组。",
+      "useWhen": "需要多选时用。"
+    },
+    "Switch": {
+      "semanticDesc": "开关，表示布尔状态。",
+      "useWhen": "需要开/关二态切换时用。"
+    },
+    "Slider": {
+      "semanticDesc": "滑动条，在数值区间内取值。",
+      "useWhen": "需要在连续区间内取值（阈值、比例）时用。"
+    },
+    "Input": {
+      "semanticDesc": "单行文本输入框。",
+      "useWhen": "需要用户输入单行文本时用。"
+    },
+    "TextArea": {
+      "semanticDesc": "多行文本输入框。",
+      "useWhen": "需要用户输入多行文本（备注、描述）时用。"
+    },
+    "InputNumber": {
+      "semanticDesc": "数字输入框。",
+      "useWhen": "需要输入数值（金额、数量）时用。"
+    },
+    "DatePicker": {
+      "semanticDesc": "单个日期选择器。",
+      "useWhen": "需要选择某一天时用。"
+    },
+    "DatePickerRange": {
+      "semanticDesc": "日期范围选择器。",
+      "useWhen": "筛选条件提到「日期 / 时间段」时用；日期范围不需要选项来源，不要绑字典。"
+    },
+    "TimePicker": {
+      "semanticDesc": "单个时间选择器。",
+      "useWhen": "需要选择某个时刻时用。"
+    },
+    "TimePickerRange": {
+      "semanticDesc": "时间范围选择器。",
+      "useWhen": "需要选择时刻区间时用。"
+    },
+    "FileUpload": {
+      "semanticDesc": "文件上传控件。",
+      "useWhen": "需要上传文件时用。"
+    },
+    "Upload": {
+      "semanticDesc": "上传控件（通用）。",
+      "useWhen": "表单里需要上传附件或图片时用。"
+    },
+    "Button": {
+      "semanticDesc": "按钮，触发动作。",
+      "useWhen": "需要显式触发动作（提交、导出、重置）时用；用户没提到按钮时不要加。"
+    },
+    "Title": {
+      "semanticDesc": "标题文本，level 为 1~6 的数字。",
+      "useWhen": "需要页面或区块标题时用；level 必须写数字不是字符串。"
+    },
+    "Text": {
+      "semanticDesc": "普通文本。",
+      "useWhen": "需要展示说明文字、单位、补充说明时用。"
+    },
+    "Link": {
+      "semanticDesc": "超链接文本。",
+      "useWhen": "需要跳转链接时用。"
+    },
+    "Tag": {
+      "semanticDesc": "标签，展示状态或分类。",
+      "useWhen": "需要展示状态标签、分类标记时用。"
+    },
+    "Image": {
+      "semanticDesc": "图片。",
+      "useWhen": "需要展示图片时用；不要引用外部图片地址。"
+    },
+    "Divider": {
+      "semanticDesc": "分割线。",
+      "useWhen": "需要在区块之间做视觉分隔时用。"
+    },
+    "Space": {
+      "semanticDesc": "间距容器，在子元素间加固定间隔。",
+      "useWhen": "需要一组元素之间保持统一间距（按钮组、标签组）时用。"
+    },
+    "Empty": {
+      "semanticDesc": "空状态占位。",
+      "useWhen": "需要显式展示「无数据」占位时用。"
+    },
+    "Form": {
+      "semanticDesc": "表单容器，聚合表单项与校验。",
+      "useWhen": "需要录入并提交一组字段时用；纯查询筛选请用 SearchForm。"
+    },
+    "IFrame": {
+      "semanticDesc": "内嵌 iframe。",
+      "useWhen": "需要嵌入外部页面时用；内网地址不要写进 schema。"
+    },
+    "QiankunApp": {
+      "semanticDesc": "嵌入乾坤微应用。",
+      "useWhen": "需要嵌入已注册的乾坤子应用时用。"
+    },
+    "search_common": {
+      "semanticDesc": "公共查询组件（平台预置，契约未声明属性）。",
+      "useWhen": "仅在明确需要平台公共查询区时用；一般情况下用 SearchForm 自行组合筛选控件。"
+    }
+  }
+}

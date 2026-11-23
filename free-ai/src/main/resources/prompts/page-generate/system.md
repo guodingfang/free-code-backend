@@ -54,6 +54,8 @@
   写在 `Pagination` 自己的 `config.props` 上。
   **不要**给 `TablePro` 写 `showPagination` / `pageSize` / `pagerAlign` / `prevText` / `nextText`
   —— `TablePro` 没有这些属性，写了会被判为未知属性，分页也不会生效。
+- **config.props 是嵌套对象**：写成 props: {formItem: {name: 'x'}}，
+  不要写成 props: {'formItem.name': 'x'}（扁平点号键会被判未知属性且保存失败）。
 - **只用契约声明过的属性**：`config.props` 的键必须能在 `componentCatalog[].props` 里找到；
   契约没声明的键一律不要写（宁缺不编）。图例 / 坐标轴等图表配置写进已声明的嵌套配置
   （如 `ChartPro` 的 `grids` / `xAxis`），**不要**新增 `legendPosition` 这类契约外的键。

@@ -11,6 +11,7 @@
  *   node scripts/eval/run-p2-generation-eval.mjs --only=P2-G01,P2-G02
  *   node scripts/eval/run-p2-generation-eval.mjs --limit=3 --out=out.json
  *   node scripts/eval/run-p2-generation-eval.mjs --drift=false --publish=false
+ *   node scripts/eval/run-p2-generation-eval.mjs --apply-report=apply-report.json
  *
  * ⚠️ 基线只允许**全量运行**保存。用 `--only` 跑单条时服务端会拒绝覆盖整集基线
  *    （子集基线会让其余用例的漂移比对静默跳过）。确实要存子集基线：
@@ -154,7 +155,9 @@ function emptyPageSchema() {
  *            只要绑定一致页面就能跑，不构成契约。
  * 这些都是**有则更好、无则不失败**的信号，硬卡只会让报告全红、失去诊断价值。
  */
-const SOFT_PREFIXES = ['api:', 'field:', 'metric:', 'style:', 'metrics', 'var:'];
+// applySmoke:skipped 是「还没做应用烟测」，属于待办不是失败，所以标 soft；
+// 真正跑过之后的 applySmoke 仍是 hard（渲染不出来就是不行）
+const SOFT_PREFIXES = ['api:', 'field:', 'metric:', 'style:', 'metrics', 'var:', 'applySmoke:skipped'];
 
 function severityOf(name) {
   return SOFT_PREFIXES.some((prefix) => name.startsWith(prefix)) ? 'soft' : 'hard';
@@ -542,7 +545,7 @@ function hasField(fields, name) {
   return fields.some((value) => typeof value === 'string' && value.includes(name));
 }
 
-function evaluate(sample, run) {
+function evaluate(sample, run, applyReport) {
   const checks = [];
   const add = (name, ok, detail) => checks.push({ name, ok, detail, severity: severityOf(name) });
   if (run.error) {
@@ -659,7 +662,20 @@ function evaluate(sample, run) {
     }
   }
   if (expect.mustApply) {
-    add('applySmoke', true, '未执行（下一步：应用烟测）');
+    // 「必须可应用」只有真渲染过才算数。结果来自 apply-smoke.mjs（无头浏览器渲染一遍）。
+    // ⚠️ 没有报告时**不能默认通过** —— 那等于把这条断言变成永远成立的空话，
+    // 之前 applySmoke 恒为 true 就是这么来的。这里判失败但标 soft：
+    // 不用两阶段也能跑主评测，但报告里能清楚看到「应用烟测没做」。
+    const applied = applyReport && applyReport[sample.id];
+    if (applied) {
+      add('applySmoke', applied.passed === true,
+        applied.passed
+          ? `渲染通过（canvas=${applied.canvasCount}）`
+          : `渲染失败：${applied.reason || (applied.hardErrors || [])[0] || '见 apply 报告'}`);
+    } else {
+      add('applySmoke:skipped', false,
+        '未执行应用烟测：先跑 apply-smoke.mjs --schemas=<dir>，再用 --apply-report=<file> 带上结果');
+    }
   }
   return {
     passed: checks.every((check) => check.ok || check.severity === 'soft'),
@@ -679,6 +695,37 @@ function evaluate(sample, run) {
  * 要改题：改 `p2-generation-golden-set.json` 后执行
  * `node scripts/eval/import-cases.mjs --bump` 导入库（该文件只是导入源的种子）。
  */
+/**
+ * 读取应用烟测报告（`apply-smoke.mjs --out=` 产出的那个）。
+ *
+ * 为什么用文件而不是直接内联：烟测必须在**独立的 Chrome 会话**里跑，
+ * 与生成/校验流程耦合在一起会让主评测变脆（浏览器崩了整轮评测就废）。
+ * 两阶段的好处：主评测照常跑，烟测单独跑、单独重跑。
+ *
+ * 没传 `--apply-report` 时返回 null —— 此时 mustApply 断言判「未执行」并标 soft，
+ * 不会让整轮失败，但报告里看得出来这条没验证。
+ */
+async function loadApplyReport() {
+  const file = args.get('apply-report');
+  if (!file) {
+    return null;
+  }
+  try {
+    const raw = JSON.parse(await readFile(path.resolve(process.cwd(), file), 'utf8'));
+    const map = {};
+    for (const item of raw.cases || []) {
+      if (item && item.caseId) {
+        map[item.caseId] = item.apply || {};
+      }
+    }
+    console.log(`应用烟测报告：${Object.keys(map).length} 条（来自 ${file}）`);
+    return map;
+  } catch (error) {
+    console.warn(`应用烟测报告读取失败，按未执行处理: ${error.message}`);
+    return null;
+  }
+}
+
 async function loadGoldenSet() {
   const token = await loginForPublish();
   if (!token) {
@@ -720,6 +767,7 @@ async function loadGoldenSet() {
 
 async function main() {
   const data = await loadGoldenSet();
+  const applyReport = await loadApplyReport();
   let samples = data.samples || [];
   if (only.length) {
     samples = samples.filter((sample) => only.includes(sample.id));
@@ -734,7 +782,7 @@ async function main() {
     let evaluation;
     try {
       run = await generate(sample);
-      evaluation = evaluate(sample, run);
+      evaluation = evaluate(sample, run, applyReport);
     } catch (error) {
       run = { error: { code: -1, message: error.message }, mode: 'direct' };
       evaluation = { passed: false, checks: [{ name: 'runner', ok: false, detail: error.message }] };

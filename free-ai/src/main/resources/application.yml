@@ -50,9 +50,11 @@ ai:
       webhook: ${AI_EVAL_ALERT_WEBHOOK:}
       secret: ${AI_EVAL_ALERT_SECRET:}
       min-schema-rate: ${AI_EVAL_ALERT_MIN_SCHEMA_RATE:0.9}
-    # 每日自检：默认关闭（评测消耗配额，要不要每天烧一次需运维显式开启）
+    # 每日自检：只读 Mongo 聚合 + 写一条 marker，**不调模型、不消耗配额**。
+    # 默认开启：它给的是「昨天质量如何」的每日一行日志，成本接近零。
+    # 要关掉设 AI_EVAL_DAILY_ENABLED=false。
     daily:
-      enabled: ${AI_EVAL_DAILY_ENABLED:false}
+      enabled: ${AI_EVAL_DAILY_ENABLED:true}
       cron: ${AI_EVAL_DAILY_CRON:0 10 2 * * *}
       alert-error-free-rate: 0.6
   provider:

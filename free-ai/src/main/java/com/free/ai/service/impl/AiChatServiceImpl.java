@@ -110,6 +110,7 @@ public class AiChatServiceImpl implements AiChatService {
     private final ComponentCatalogEnricher componentCatalogEnricher;
     private final ComponentCatalogProvider componentCatalogProvider;
     private final ReferencePageClient referencePageClient;
+    private final com.free.ai.client.knowledge.ExemplarReporter exemplarReporter;
     private final BindingNormalizer bindingNormalizer;
     private final SchemaTreeNormalizer schemaTreeNormalizer;
     private final PageStyleNormalizer pageStyleNormalizer;
@@ -272,6 +273,8 @@ public class AiChatServiceImpl implements AiChatService {
         state.assistantMessageId = new ObjectId().toHexString();
         state.sceneCode = scene.code();
         state.pageId = pageId != null ? pageId : conversationRef.getPageId();
+        state.userPrompt = dto.getMessage();
+        state.moduleId = contextPreparer.moduleId(dto);
         state.selectedElementId = dto.getContext().getSelectedElementId();
         state.scene = scene;
         state.options = options;
@@ -501,6 +504,7 @@ public class AiChatServiceImpl implements AiChatService {
         release(state, usage.totalTokens());
 
         recordGrowthMetric(state, parsed, durationMs, usage.totalTokens(), truncated);
+        recordExemplar(state, parsed);
 
         if (sent) {
             log.info("AI 流完成 conversationId={}, scene={}, model={}, tokens={}, durationMs={}, resultType={}, saved={}",
@@ -872,6 +876,28 @@ public class AiChatServiceImpl implements AiChatService {
     }
 
     /**
+     * 把零错误结果喂回范例池，让 few-shot 语料随使用自然增长。
+     * <p>
+     * 与埋点并列的旁路：失败只记 debug，不影响已经发给用户的结果。
+     * 只报「校验零错误」的页面结果 —— 有错的产物当范例会教坏模型。
+     */
+    private void recordExemplar(StreamState state, ParsedResult parsed) {
+        try {
+            if (parsed == null || !Boolean.TRUE.equals(parsed.getValidated())) {
+                return;
+            }
+            ValidationResult validation = parsed.getValidation();
+            if (validation == null || (validation.getErrors() != null && !validation.getErrors().isEmpty())) {
+                return;
+            }
+            exemplarReporter.report(state.userPrompt, parsed.getSchema(), state.sceneCode, 0,
+                    state.moduleId);
+        } catch (RuntimeException e) {
+            log.debug("范例上报跳过 scene={}: {}", state.sceneCode, e.getMessage());
+        }
+    }
+
+    /**
      * 环境指纹：只有这**四项**都相同，两次生成的指标才可直接比较。
      * <p>
      * 第四项是组件契约（{@code contractHash}）。不把它算进去会出现一个很坑的假象：
@@ -1060,6 +1086,10 @@ public class AiChatServiceImpl implements AiChatService {
         private String sceneCode;
         private String pageId;
         private String selectedElementId;
+        /** 本轮用户原文：范例入库要按它做检索键，所以必须留到 finalize 之后 */
+        private String userPrompt;
+        /** 模块 id：范例带上模块后，检索时同模块范例会被加权 */
+        private Long moduleId;
         private AiSceneHandler scene;
         private AiProperties.SceneOptions options;
         private String requestedModel;

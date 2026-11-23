@@ -17,6 +17,7 @@ import com.free.knowledge.model.vo.ComponentCapabilityVO;
 import com.free.knowledge.model.vo.ComponentSyncResultVO;
 import com.free.knowledge.service.ComponentCapabilityService;
 import com.free.knowledge.service.support.ComponentContractDeriver;
+import com.free.knowledge.service.support.ComponentSemantics;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
@@ -42,6 +43,7 @@ public class ComponentCapabilityServiceImpl implements ComponentCapabilityServic
     private final ComponentSourceClient componentSourceClient;
     private final ComponentContractDeriver contractDeriver;
     private final ComponentCapabilityConverter componentCapabilityConverter;
+    private final ComponentSemantics componentSemantics;
 
     @Override
     public PageResult<ComponentCapabilityVO> list(ComponentCapabilityListDTO dto) {
@@ -191,8 +193,14 @@ public class ComponentCapabilityServiceImpl implements ComponentCapabilityServic
         target.setName(truncate(source.name(), 100));
         target.setGroupName(truncate(source.groupName(), 50));
         target.setSource(truncate(source.source(), 20));
-        // 现有 description 作为语义描述；人工改过的 useWhen / 契约字段不动
-        if (source.description() != null && !source.description().isBlank()) {
+        // 语义以仓库里的 component-semantics.json 为准：那里同时给了 semanticDesc 与 useWhen，
+        // 而平台侧的 description 基本是空的（实测 55 个组件覆盖率 0），模型因此只知道类型名。
+        ComponentSemantics.Entry semantics = componentSemantics.find(target.getType());
+        if (semantics != null && semantics.semanticDesc() != null) {
+            target.setSemanticDesc(truncate(semantics.semanticDesc(), 500));
+            target.setUseWhen(truncate(semantics.useWhen(), 500));
+        } else if (source.description() != null && !source.description().isBlank()) {
+            // 没有人工语义时退回平台 description，至少不是空
             target.setSemanticDesc(source.description());
         }
         target.setChildTypes(source.childTypes() == null || source.childTypes().isEmpty()

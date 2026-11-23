@@ -21,6 +21,8 @@
 - 如果没有 `selectedElementId`，按用户指令修改整页，但仍要保留所有未被要求修改的部分。
 - 新增、删除、移动元素时，同步维护 `elements` 与 `elementsMap`，所有 id 唯一，父子引用一致，不能形成环。
 - 组件类型只能来自 `componentCatalog`（若提供）；没有目录时沿用当前页面已有类型，不要发明新类型。
+- **config.props 是嵌套对象**：写成 props: {formItem: {name: 'x'}}，
+  不要写成 props: {'formItem.name': 'x'}（扁平点号键会被判未知属性且保存失败）。
 - **只用契约声明过的属性**：新增或修改 `config.props` 时，键必须能在 `componentCatalog[].props` 里找到；
   契约没声明的键一律不要写（宁缺不编）。图例 / 坐标轴等图表配置写进已声明的嵌套配置
   （如 `ChartPro` 的 `grids` / `xAxis`），**不要**新增 `legendPosition` 这类契约外的键。

@@ -35,6 +35,14 @@ public class EvalGrowthServiceImpl implements EvalGrowthService {
 
     /** 「类型错误」类警告：属性用错导致渲染失败，是当前最主要的劣化来源 */
     private static final String PROP_TYPE = "PROP_TYPE";
+
+    /**
+     * 每日自检写入的 marker 场景码。
+     * <p>
+     * 它与真实生成混在同一集合里，但**不是生成**：聚合时必须排除，
+     * 否则每个开自检的日子都会多一条「零错误样本」，把零错率抬高。
+     */
+    static final String SELF_CHECK_SCENE = "eval_daily_selfcheck";
     private static final String UNKNOWN_PROP = "UNKNOWN_PROP";
     private static final int MAX_WINDOW_DAYS = 180;
     private static final int MAX_ROWS = 2000;
@@ -159,7 +167,15 @@ public class EvalGrowthServiceImpl implements EvalGrowthService {
         try {
             List<AiGenMetric> rows =
                     repository.findTop2000ByCreatedAtAfterOrderByCreatedAtAsc(since);
-            return rows == null ? List.of() : rows;
+            if (rows == null) {
+                return List.of();
+            }
+            // 每日自检留下的 marker 不是「一次生成」，混进来会虚高零错率：
+            // marker 恒为 0 错误，而样本数每个有真实生成的日子会多 1 条。
+            // 连续开一个月，零错率会被抬高一截，看起来「质量变好了」—— 假象比没数据更糟。
+            return rows.stream()
+                    .filter(row -> !SELF_CHECK_SCENE.equals(row.getScene()))
+                    .toList();
         } catch (RuntimeException e) {
             log.warn("生成指标查询失败: {}", e.getMessage());
             return List.of();
