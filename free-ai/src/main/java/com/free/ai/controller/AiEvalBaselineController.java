@@ -58,8 +58,11 @@ public class AiEvalBaselineController {
     }
 
     @Operation(summary = "保存基线",
-            description = "body: {runId, caseSetVersion, generatedAt, schemas:{caseId: PageSchema}}；"
-                    + "同 runId 重复保存为覆盖。体积较大（每 run 上百 KB），只存结构不存提示词")
+            description = "body: {runId, caseSetVersion, generatedAt, expectedCaseCount, "
+                    + "allowPartial, schemas:{caseId: PageSchema}}；同 runId 重复保存为覆盖。"
+                    + "expectedCaseCount 小于生效用例集条数时会被拒绝（防止用 --only 跑一条就覆盖整集基线，"
+                    + "导致其余用例的漂移比对静默跳过）；确实要存子集基线时传 allowPartial=true。"
+                    + "体积较大（每 run 上百 KB），只存结构不存提示词")
     @RequirePerm("ai:eval:manage")
     @PostMapping("/save")
     public R<?> save(@RequestBody JsonNode body) {
@@ -69,9 +72,12 @@ public class AiEvalBaselineController {
         String runId = body.path("runId").asText(null);
         String version = body.path("caseSetVersion").asText(null);
         String generatedAt = body.path("generatedAt").asText(null);
+        Integer expected = body.hasNonNull("expectedCaseCount")
+                ? body.path("expectedCaseCount").asInt() : null;
+        boolean allowPartial = body.path("allowPartial").asBoolean(false);
         try {
             return R.ok(evalBaselineService.save(runId, version, generatedAt,
-                    body.get("schemas"), UserContext.getUsername()));
+                    body.get("schemas"), expected, allowPartial, UserContext.getUsername()));
         } catch (IllegalArgumentException e) {
             return R.fail(com.free.common.constant.ResultCode.PARAM_ERROR, e.getMessage());
         }

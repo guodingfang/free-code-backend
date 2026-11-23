@@ -2,10 +2,19 @@
 /**
  * P2 生成质量黄金集 runner。
  *
+ * 一条命令走完：取库里的用例集 → 逐条生成校验 → 与库里的结构基线比对漂移
+ * → publish 结果落库 → 把本次结构存为新基线。
+ *
  * 用法：
  *   node scripts/eval/run-p2-generation-eval.mjs
  *   node scripts/eval/run-p2-generation-eval.mjs --only=P2-G01,P2-G02
- *   node scripts/eval/run-p2-generation-eval.mjs --limit=3 --out=baseline.json
+ *   node scripts/eval/run-p2-generation-eval.mjs --limit=3 --out=out.json
+ *   node scripts/eval/run-p2-generation-eval.mjs --drift=false --publish=false
+ *   node scripts/eval/run-p2-generation-eval.mjs --cases-from=file   强制用仓库里的用例
+ *
+ * ⚠️ 基线只允许**全量运行**保存。用 `--only` 跑单条时服务端会拒绝覆盖整集基线
+ *    （子集基线会让其余用例的漂移比对静默跳过）。确实要存子集基线：
+ *   `--save-baseline=force`。完全跳过保存：`--save-baseline=false`。
  *
  * 默认直接调 free-ai 的 /api/ai/chat/stream（page_generate）；
  * page_modify 会先按 basePageId 从 free-page /api/pages/published 取当前 schema。
@@ -867,7 +876,8 @@ async function publishRun(summary, version) {
   // 先把本次存成新基线，下次就有对照。
   // 顺序很重要：必须在比对**之后**保存，否则会拿自己比自己（漂移恒为 0）。
   if (args.get('save-baseline') !== 'false' && Object.keys(currentSchemas).length) {
-    await saveBaseline(runId, version, summary.generatedAt, currentSchemas, publishToken);
+    await saveBaseline(runId, version, summary.generatedAt, currentSchemas,
+      summary.total, publishToken);
   }
 }
 
@@ -970,19 +980,41 @@ async function fetchBaseline(publishToken) {
   }
 }
 
-async function saveBaseline(runId, version, generatedAt, schemas, publishToken) {
+/**
+ * 保存本次结构为新基线。
+ *
+ * 传 expectedCaseCount（本次运行的**用例数**，不是成功数）让服务端判断是不是全集：
+ * 用 `--only=P2-G09` 只跑一条就覆盖整集基线，会让其余 10 条在下次全量跑时找不到对照，
+ * 漂移比对**静默跳过** —— 这种坏数据不报错，只让结论失去意义。服务端会拒绝，
+ * 真需要存子集基线时加 `--save-baseline=force`。
+ */
+async function saveBaseline(runId, version, generatedAt, schemas, expectedCaseCount, publishToken) {
+  const allowPartial = args.get('save-baseline') === 'force';
   try {
     const response = await fetch(`${gatewayBase}/api/ai/eval/baseline/save`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${publishToken}` },
-      body: JSON.stringify({ runId, caseSetVersion: version, generatedAt, schemas }),
+      body: JSON.stringify({
+        runId,
+        caseSetVersion: version,
+        generatedAt,
+        expectedCaseCount,
+        allowPartial,
+        schemas
+      }),
       signal: AbortSignal.timeout(30000)
     });
     const body = await response.json();
     if (body.code === 0) {
-      console.log(`[baseline] 已保存本次结构为基线 runId=${runId}（${Object.keys(schemas).length} 条）`);
+      console.log(`[baseline] 已保存本次结构为基线 runId=${runId}`
+        + `（${Object.keys(schemas).length} 条结构 / ${expectedCaseCount} 条用例）`);
     } else {
-      console.warn(`[baseline] 保存失败: code=${body.code} ${body.message}`);
+      // 子集运行被拒是**预期行为**，不是故障：明确告诉人怎么处理，别让人以为评测挂了
+      console.warn(`[baseline] 未保存为基线: ${body.message}`);
+      if (String(body.message || '').includes('不能覆盖整集基线')) {
+        console.warn('[baseline] 本次是子集运行，基线保持上一次的整体版本'
+          + '（这是对的：子集基线会让其余用例的漂移比对失效）');
+      }
     }
   } catch (error) {
     console.warn(`[baseline] 保存调用失败: ${error.message}`);

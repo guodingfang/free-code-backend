@@ -5,6 +5,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.free.ai.model.document.AiEvalBaseline;
 import com.free.ai.repository.AiEvalBaselineRepository;
 import com.free.ai.service.EvalBaselineService;
+import com.free.ai.service.EvalCaseService;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.data.domain.Sort;
@@ -29,17 +30,20 @@ import java.util.Map;
 public class EvalBaselineServiceImpl implements EvalBaselineService {
 
     private final AiEvalBaselineRepository repository;
+    private final EvalCaseService evalCaseService;
     private final ObjectMapper objectMapper;
 
     @Override
     public Map<String, Object> save(String runId, String caseSetVersion, String generatedAt,
-                                    JsonNode schemas, String username) {
+                                    JsonNode schemas, Integer expectedCaseCount,
+                                    boolean allowPartial, String username) {
         if (!StringUtils.hasText(runId)) {
             throw new IllegalArgumentException("runId 不能为空");
         }
         if (schemas == null || !schemas.isObject() || schemas.isEmpty()) {
             throw new IllegalArgumentException("schemas 必须是非空对象");
         }
+        assertCoversWholeCaseSet(caseSetVersion, expectedCaseCount, allowPartial);
         AiEvalBaseline baseline = repository.findByRunId(runId).orElseGet(AiEvalBaseline::new);
         boolean created = baseline.getId() == null;
         baseline.setRunId(runId);
@@ -60,6 +64,52 @@ public class EvalBaselineServiceImpl implements EvalBaselineService {
         result.put("caseCount", schemas.size());
         result.put("created", created);
         return result;
+    }
+
+    /**
+     * 拒绝「子集运行」覆盖整体基线。
+     * <p>
+     * 判据是**本次运行的用例数**（{@code expectedCaseCount}）与生效用例集条数的比较，
+     * 而不是「成功产出几条 schema」—— 全量跑时某条用例模型报错、拿不到结构，
+     * 那仍然是全量运行，应当允许保存（其余用例照样可作参照）。
+     * <p>
+     * {@code expectedCaseCount} 为 null 时不校验（兼容老调用方）。
+     */
+    private void assertCoversWholeCaseSet(String caseSetVersion, Integer expectedCaseCount,
+                                          boolean allowPartial) {
+        if (expectedCaseCount == null || allowPartial) {
+            return;
+        }
+        Integer total = activeCaseCount(caseSetVersion);
+        if (total == null || total <= 0) {
+            // 没有生效用例集时无从比较，放行（否则空库里连基线都建不了）
+            return;
+        }
+        if (expectedCaseCount < total) {
+            throw new IllegalArgumentException(
+                    "本次只跑了 " + expectedCaseCount + " / " + total + " 条用例，不能覆盖整集基线"
+                            + "（会导致其余 " + (total - expectedCaseCount) + " 条用例的漂移比对静默跳过）。"
+                            + "跑全量，或显式传 allowPartial=true 保存子集基线");
+        }
+    }
+
+    /** 生效用例集的条数；查不到返回 null */
+    private Integer activeCaseCount(String caseSetVersion) {
+        try {
+            if (StringUtils.hasText(caseSetVersion)) {
+                Map<String, Object> view = evalCaseService.byVersionView(caseSetVersion);
+                if (view != null && view.get("samples") instanceof JsonNode samples) {
+                    return samples.size();
+                }
+            }
+            Map<String, Object> active = evalCaseService.activeSetView();
+            if (active != null && active.get("samples") instanceof JsonNode samples) {
+                return samples.size();
+            }
+        } catch (RuntimeException e) {
+            log.warn("读取用例集条数失败，跳过全集校验: {}", e.getMessage());
+        }
+        return null;
     }
 
     @Override
