@@ -39,8 +39,10 @@ spring:
 ai:
   enabled: ${AI_ENABLED:true}
   eval:
-    # live-gate 产物目录；默认相对 free-ai 工作目录
-    live-root: ${AI_EVAL_LIVE_ROOT:../docs/eval/live}
+    # 磁盘回落目录：默认**关闭**（空值）。评测结果与结构基线都已落 Mongo，
+    # 部署机不挂任何目录也能看到数据；仅当确实要读历史遗留目录时才配 AI_EVAL_LIVE_ROOT。
+    # ⚠️ 不要留在 ../docs/eval/live：该目录已删除，会让人误以为数据应该在那里。
+    live-root: ${AI_EVAL_LIVE_ROOT:}
     alert:
       enabled: ${AI_EVAL_ALERT_ENABLED:false}
       # generic / feishu / dingtalk
