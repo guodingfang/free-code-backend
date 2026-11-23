@@ -120,6 +120,35 @@ async function api(pathname, body, token) {
 const CHART_TYPES = new Set(['ChartPro', 'BarChart', 'ColumnChart', 'LineChart', 'PieChart',
   'TinyLine', 'TinyColumn', 'Progress', 'RingProgress']);
 
+/** 收集页面里的所有图表组件节点 */
+function collectCharts(schema) {
+  const charts = [];
+  const walk = (node) => {
+    if (!node || typeof node !== 'object') return;
+    if (Array.isArray(node)) { node.forEach(walk); return; }
+    if (CHART_TYPES.has(node.type)) charts.push(node);
+    for (const value of Object.values(node)) {
+      if (value && typeof value === 'object') walk(value);
+    }
+  };
+  walk(schema?.elements);
+  return charts;
+}
+
+/**
+ * 图表是否绑了数据来源。
+ * <p>
+ * 判据是「有没有可能拿到数据」：绑了 apiId（接口）或写了静态 dataList。
+ * 只有 `dataField` 不算 —— 它只是响应里的字段名，没有接口等于没有数据。
+ */
+function isDataBound(chart) {
+  const config = (chart && chart.config) || {};
+  const api = config.api || {};
+  if (api.apiId) return true;
+  if (chart && chart.api && chart.api.apiId) return true;
+  const props = config.props || {};
+  return Array.isArray(props.dataList) && props.dataList.length > 0;
+}
 function collectTypes(schema) {
   const types = new Set();
   const walk = (node) => {
@@ -277,17 +306,32 @@ async function renderOnce(chrome, caseId, schema, token) {
     exceptions.forEach((text) => { if (!bucket(text)) hardExceptions.push(text); });
 
     const types = collectTypes(schema);
-    const canvasExpected = [...types].some((t) => CHART_TYPES.has(t));
+    const chartCount = collectCharts(schema).length;
+    const boundCharts = collectCharts(schema).filter(isDataBound).length;
+    const canvasExpected = chartCount > 0;
     const canvasOk = !canvasExpected || info.canvasCount > 0;
+
+    // 判定分三种，别混成一种：
+    //  1) 有图表但一条都没绑数据源 → **真缺陷**：这些图表永远不会渲染；
+    //  2) 绑了数据源但 canvas=0 → **无结论**：评测环境没有业务后端，
+    //     接口取不到数据时图表本来就不出，不能据此判页面坏了；
+    //  3) 渲染出 canvas → 通过。
+    const unboundCharts = canvasExpected && boundCharts === 0;
+    const noDataInEnv = boundCharts > 0 && info.canvasCount === 0;
 
     // 编辑器自身抛的异常 → 本次结论无效（不计入通过率）
     // 注意 console.error 里也会出现模块加载期异常（SyntaxError 等），两个来源都要判
     const editorCrashed = [...hardExceptions, ...hardErrors].some(isEditorInternal);
-    const passed = hardErrors.length === 0 && hardExceptions.length === 0 && canvasOk;
+    const inconclusive = editorCrashed || noDataInEnv;
+    const passed = !inconclusive && hardErrors.length === 0 && hardExceptions.length === 0
+      && canvasOk && !unboundCharts;
+    const reason = editorCrashed
+      ? '编辑器自身代码异常（前端可能正在改动），本次结论无效'
+      : (noDataInEnv ? '图表已绑数据源但接口在评测环境不可达，渲染结果无法判断' : null);
 
     return {
-      inconclusive: editorCrashed,
-      reason: editorCrashed ? '编辑器自身代码异常（前端可能正在改动），本次结论无效' : null,
+      inconclusive,
+      reason,
       caseId,
       pageId,
       editorUrl: url.replace(/#ticket=.*/, '#ticket=<redacted>'),
@@ -295,6 +339,9 @@ async function renderOnce(chrome, caseId, schema, token) {
         passed,
         canvasCount: info.canvasCount,
         canvasExpected,
+        chartCount,
+        boundCharts,
+        unboundCharts,
         knownWarnings: known,
         consoleErrors,
         exceptions,
@@ -386,7 +433,10 @@ async function main() {
       const a = item.apply;
       const detail = a.error
         ? a.error
-        : [...(a.hardErrors || []), ...(a.hardExceptions || [])][0] || '未渲染出 canvas';
+        : [...(a.hardErrors || []), ...(a.hardExceptions || [])][0]
+          || (a.unboundCharts
+            ? `图表未绑定数据源（${a.chartCount} 个图表，0 个绑了 apiId）`
+            : '未渲染出 canvas');
       console.log(`  ${item.caseId}: ${String(detail).slice(0, 160)}`);
     }
   }
