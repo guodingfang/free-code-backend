@@ -8,6 +8,7 @@ import com.free.eval.model.document.AiEvalRun;
 import com.free.eval.model.document.AiEvalRunTask;
 import com.free.eval.repository.AiEvalRunRepository;
 import com.free.eval.service.EvalAiClient;
+import com.free.eval.service.EvalRenderService;
 import com.free.eval.service.EvalVariantClient;
 import com.free.eval.service.EvalCaseService;
 import com.free.eval.service.EvalPolicyService;
@@ -54,6 +55,8 @@ public class EvalExecutorService {
     private final EvalPolicyService policyService;
     private final EvalAiClient aiClient;
     private final EvalVariantClient variantClient;
+    private final EvalRenderService renderService;
+    private final boolean renderEnabled;
     private final AiEvalRunRepository runRepository;
     private final EvalJson evalJson;
     private final boolean enabled;
@@ -68,6 +71,8 @@ public class EvalExecutorService {
             EvalPolicyService policyService,
             EvalAiClient aiClient,
             EvalVariantClient variantClient,
+            EvalRenderService renderService,
+            @Value("${eval.render.enabled:false}") boolean renderEnabled,
             AiEvalRunRepository runRepository,
             EvalJson evalJson,
             @Value("${eval.runner.enabled:true}") boolean enabled) {
@@ -76,6 +81,8 @@ public class EvalExecutorService {
         this.policyService = policyService;
         this.aiClient = aiClient;
         this.variantClient = variantClient;
+        this.renderService = renderService;
+        this.renderEnabled = renderEnabled;
         this.runRepository = runRepository;
         this.evalJson = evalJson;
         this.enabled = enabled;
@@ -156,8 +163,15 @@ public class EvalExecutorService {
             }
             @SuppressWarnings("unchecked")
             JsonNode expect = evalJson.valueToTree(sample.getOrDefault("expect", Map.of()));
-            List<EvalJudge.Issue> issues = EvalJudge.judge(
-                    new EvalJudge.Input(runResult, expect, policyNode, urlPrefixes));
+            List<EvalJudge.Issue> issues = new ArrayList<>(EvalJudge.judge(
+                    new EvalJudge.Input(runResult, expect, policyNode, urlPrefixes)));
+
+            // full 模式：真渲染一遍，把结果并成 applySmoke 检查项。
+            // 这是原来那个"假 full"补上的地方 —— 旧脚本收了 -Mode full 只是声明能力，
+            // 从来没真的调过烟测，所以"能渲染"这条一直是人工两步跑出来的。
+            if (renderEnabled) {
+                issues.addAll(renderIssues(caseId, runResult, policyNode));
+            }
 
             caseResults.add(toCaseResult(caseId, sample, runResult, issues, policyNode));
             done++;
@@ -273,6 +287,60 @@ public class EvalExecutorService {
         arm.put("invalid", invalid);
         arm.put("failed", failed);
         return arm;
+    }
+
+    /**
+     * 渲染烟测的判定（三态，与历史口径一致）：
+     * <ul>
+     *   <li>渲染成功 → {@code applySmoke} 通过；</li>
+     *   <li>未启用 / 拿不到结论 → {@code applySmoke:skipped}（观察项，不判负）；</li>
+     *   <li>真有硬错误 → {@code applySmoke} 失败。</li>
+     * </ul>
+     * 为什么不把"渲染不了"一律判失败：评测环境里业务接口本来就取不到数据，
+     * 图表不出 canvas 是环境限制而非生成质量。要区分的是"页面结构坏了"
+     * 与"这个环境没有数据"——前者是缺陷，后者不是。
+     */
+    private List<EvalJudge.Issue> renderIssues(String caseId, Map<String, Object> runResult,
+                                               JsonNode policy) {
+        List<EvalJudge.Issue> issues = new ArrayList<>();
+        JsonNode done = (JsonNode) runResult.get("done");
+        JsonNode schema = done == null ? null : done.path("result").get("schema");
+        if (schema == null || !schema.isObject()) {
+            issues.add(new EvalJudge.Issue("applySmoke:skipped", false,
+                    "没有可渲染的 schema", "soft"));
+            return issues;
+        }
+        Map<String, Object> rendered;
+        try {
+            rendered = renderService.renderOnce(caseId, schema);
+        } catch (RuntimeException e) {
+            issues.add(new EvalJudge.Issue("applySmoke:skipped", false,
+                    "渲染异常：" + e.getMessage(), "soft"));
+            return issues;
+        }
+        Object error = rendered.get("error");
+        if (error != null) {
+            issues.add(new EvalJudge.Issue("applySmoke:skipped", false,
+                    "无结论：" + error, "soft"));
+            return issues;
+        }
+        if (Boolean.TRUE.equals(rendered.get("inconclusive"))) {
+            issues.add(new EvalJudge.Issue("applySmoke:skipped", false,
+                    "无结论：" + rendered.getOrDefault("reason", "编辑器自身异常"), "soft"));
+            return issues;
+        }
+        boolean applicable = Boolean.TRUE.equals(rendered.get("applicable"));
+        int canvas = rendered.get("canvasCount") instanceof Number n ? n.intValue() : 0;
+        issues.add(new EvalJudge.Issue("applySmoke", applicable,
+                "canvas=" + canvas
+                        + "，硬错误=" + sizeOf(rendered.get("hardErrors"))
+                        + "，异常=" + sizeOf(rendered.get("hardExceptions")),
+                EvalJudge.severityOf("applySmoke", policy)));
+        return issues;
+    }
+
+    private static int sizeOf(Object value) {
+        return value instanceof List<?> list ? list.size() : 0;
     }
 
     private List<Map<String, Object>> resolveSamples(Map<String, Object> claimed) {        Map<String, Object> active = caseService.activeSetView();

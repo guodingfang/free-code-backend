@@ -37,10 +37,11 @@ class EvalExecutorAbSafetyTest {
     private final EvalAiClient aiClient = mock(EvalAiClient.class);
     private final EvalVariantClient variantClient = mock(EvalVariantClient.class);
     private final AiEvalRunRepository runRepository = mock(AiEvalRunRepository.class);
+    private final EvalRenderService renderService = mock(EvalRenderService.class);
 
     private EvalExecutorService executor() {
         return new EvalExecutorService(taskService, caseService, policyService,
-                aiClient, variantClient, runRepository, new EvalJson(), false);
+                aiClient, variantClient, renderService, false, runRepository, new EvalJson(), false);
     }
 
     /** 造一个"已领取的 A/B 任务"视图（claim 返回的是 {task: {...}}，这里直接给解包后的形状） */
