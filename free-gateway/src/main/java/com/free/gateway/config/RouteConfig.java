@@ -29,6 +29,16 @@ public class RouteConfig {
     @Value("${knowledge.response-timeout-ms:600000}")
     private long knowledgeResponseTimeoutMs;
 
+    /**
+     * 评测接口的超时。
+     * <p>
+     * 评测本身是长任务（一次全量 10+ 分钟），但通过 HTTP 暴露的只有**提交任务**与**查进度**，
+     * 真正跑评测的是 free-eval 内部执行器。所以这里不需要给到分钟级 ——
+     * 60s 足够覆盖"同步生成一条用例"这类调试场景，又不会让 worker 与 API 的超时混为一谈。
+     */
+    @Value("${eval.response-timeout-ms:60000}")
+    private long evalResponseTimeoutMs;
+
     @Bean
     public RouteLocator customRoutes(RouteLocatorBuilder builder) {
         return builder.routes()
@@ -143,9 +153,48 @@ public class RouteConfig {
                         .metadata(Map.of("response-timeout", knowledgeResponseTimeoutMs))
                         .uri("lb://free-knowledge"))
 
+                // ===== free-eval 路由（必须排在 /api/ai/** 之前）=====
+
+                // 18a. 生成质量评测 → free-eval
+                //      路径保持 /api/ai/eval/**，前端无需改动。
+                //
+                //      ⚠️ 两条例外必须排在本条**之前**，它们的数据属于「生成域」而不是「评测域」：
+                //        · /api/ai/eval/growth/**   读 ai_gen_metrics（每次生成的埋点，产品看板）
+                //        · /api/ai/eval/variant/**  管 ai_gen_variants（会被注入生成 prompt）
+                //      这两块留在 free-ai，因为它们的表由生成链路写入；搬进 free-eval
+                //      会造成跨库读，破坏「各服务不共享表」的边界。
+                //      同理，已废弃的 drift / baseline / alert 也留在 free-ai（前端尚未切到
+                //      regression），由下面两条例外覆盖。
+                .route("evalGrowth", r -> r
+                        .path("/api/ai/eval/growth/**")
+                        .filters(f -> f.stripPrefix(0))
+                        .metadata(Map.of("response-timeout", 60_000))
+                        .uri("lb://free-ai"))
+
+                .route("evalVariant", r -> r
+                        .path("/api/ai/eval/variant/**")
+                        .filters(f -> f.stripPrefix(0))
+                        .metadata(Map.of("response-timeout", 60_000))
+                        .uri("lb://free-ai"))
+
+                // 已废弃端点（漂移/基线/告警）：保留在 free-ai 以便前端平滑切换，
+                // 切到 /api/ai/eval/regression/* 之后这三条与本段可一起删除。
+                .route("evalLegacy", r -> r
+                        .path("/api/ai/eval/drift/**", "/api/ai/eval/baseline/**", "/api/ai/eval/alert/**")
+                        .filters(f -> f.stripPrefix(0))
+                        .metadata(Map.of("response-timeout", 60_000))
+                        .uri("lb://free-ai"))
+
+                // 18b. 其余 /api/ai/eval/** → free-eval（用例 / 判据 / 能力规则 / 运行任务 / 回归）
+                .route("eval", r -> r
+                        .path("/api/ai/eval/**")
+                        .filters(f -> f.stripPrefix(0))
+                        .metadata(Map.of("response-timeout", evalResponseTimeoutMs))
+                        .uri("lb://free-eval"))
+
                 // ===== free-ai 路由 =====
 
-                // 18. /api/ai/** → free-ai（必须过 JWT，不加入白名单）
+                // 18c. /api/ai/** → free-ai（必须过 JWT，不加入白名单）
                 //     SSE 单条连接可能持续几分钟，路由级超时只放宽 AI，不影响其它服务。
                 .route("ai", r -> r
                         .path("/api/ai/**")

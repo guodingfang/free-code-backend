@@ -55,10 +55,21 @@
             <artifactId>spring-cloud-starter-alibaba-nacos-config</artifactId>
         </dependency>
 
-        <!-- MongoDB：ai_eval_* 七张集合（独立库 free_eval） -->
+        <!-- MongoDB：ai_eval_* 集合（独立库 free_eval） -->
         <dependency>
             <groupId>org.springframework.boot</groupId>
             <artifactId>spring-boot-starter-data-mongodb</artifactId>
+        </dependency>
+
+        <!--
+            Redis：**不是可选项**。free-common 的 @RequirePerm 切面要读权限快照
+            `sys:perm:{userId}`（由 free-system 登录时写入），评测接口用了
+            @RequirePerm("ai:eval:manage") / ("ai:eval:run")，没有它应用根本起不来
+            （启动即 NoClassDefFoundError: StringRedisTemplate）。
+        -->
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-starter-data-redis</artifactId>
         </dependency>
 
         <!-- AOP（free-common 的 RequirePermAspect 需要） -->

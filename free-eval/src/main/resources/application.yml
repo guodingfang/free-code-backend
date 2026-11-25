@@ -25,6 +25,11 @@ spring:
       uri: mongodb://${MONGO_HOST:127.0.0.1}:${MONGO_PORT:27017}/free_eval
       # 索引由 MongoEvalIndexConfig 显式建立（auto-index-creation 在生产不建议开）
       auto-index-creation: false
+    # 必需：@RequirePerm 切面读 `sys:perm:{userId}` 权限快照（free-system 登录时写入）。
+    # 缺了 Redis 应用起不来，不是"可选缓存"。
+    redis:
+      host: ${REDIS_HOST:127.0.0.1}
+      port: ${REDIS_PORT:6379}
 
 eval:
   # 调用 free-ai 生成接口（lb:// 走 Nacos + LoadBalancer；也可用 http:// 直连调试）
