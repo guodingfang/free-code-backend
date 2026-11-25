@@ -1,7 +1,9 @@
 package com.free.ai.controller;
 
+import com.fasterxml.jackson.databind.JsonNode;
 import com.free.ai.model.document.AiGenVariant;
 import com.free.ai.service.GenVariantService;
+import com.free.ai.support.AiJson;
 import com.free.common.core.R;
 import com.free.common.security.RequirePerm;
 import com.free.common.security.UserContext;
@@ -33,6 +35,13 @@ import java.util.Map;
 public class AiEvalVariantController {
 
     private final GenVariantService genVariantService;
+    /**
+     * 只用于把入库的 JSON 字符串解析成结构化对象再返回。
+     * <p>
+     * 库里存字符串是 Mongo 映射的硬约束（Spring Data 不能直接映射 ObjectNode，
+     * 见 {@code AiEvalCaseSet} 的说明），但 **API 不该把这个存储细节暴露给前端**。
+     */
+    private final AiJson aiJson;
 
     @Operation(summary = "变体列表", description = "按创建时间倒序；status 为空返回全部")
     @GetMapping("/list")
@@ -76,7 +85,10 @@ public class AiEvalVariantController {
         }
     }
 
-    @Operation(summary = "人工裁决", description = "action: adopt / reject / retire / test；覆盖自动结果")
+    @Operation(summary = "人工裁决", description = "action: adopt / reject / retire / test；覆盖自动结果。"
+            + "**A/B 进行中会被拒（1200）**：候选臂期间变体状态本来就是 adopted（注入所需），"
+            + "此时人工裁决会被 A/B 结束后的自动裁决覆盖，所以直接拦住。"
+            + "响应里 abRunning=true 表示该变体正在跑 A/B，前端应置灰按钮")
     @RequirePerm("ai:eval:manage")
     @PostMapping("/decide")
     public R<?> decide(@RequestBody Map<String, Object> body) {
@@ -86,6 +98,9 @@ public class AiEvalVariantController {
             return R.ok(toRow(genVariantService.decide(id, action, UserContext.getUsername()), true));
         } catch (IllegalArgumentException e) {
             return R.fail(com.free.common.constant.ResultCode.PARAM_ERROR, e.getMessage());
+        } catch (IllegalStateException e) {
+            // 正在 A/B：用 1200 而不是 1001 —— 这不是参数错，是"时机不对"，前端据此提示等待
+            return R.fail(com.free.common.constant.ResultCode.BUSINESS_ERROR, e.getMessage());
         }
     }
 
@@ -121,7 +136,23 @@ public class AiEvalVariantController {
         return result;
     }
 
-    private static Map<String, Object> toRow(AiGenVariant variant, boolean withMetrics) {
+    /**
+     * 把一个变体转成响应行。
+     * <p>
+     * <b>为什么 metric 要解析成对象</b>：库里存的是 JSON 字符串（Mongo 映射约束），
+     * 但直接返回字符串会让前端拿到 {@code "{\"errorCount\":0,...}"} 这种转义文本 ——
+     * {@code detail.baselineMetric.errorCount} 是 {@code undefined}，页面上只能显示一坨原始 JSON。
+     * 这是存储细节泄漏到 API，不是前端该处理的复杂度。
+     * <p>
+     * <b>三个接口的字段集是刻意不同的</b>（前端要知道，否则会以为数据丢了）：
+     * <ul>
+     *   <li>{@code /list} 不含 metric —— 列表页只显示状态与内容，一百条变体各带三个指标没必要；</li>
+     *   <li>{@code /detail}、{@code /decide}、{@code /propose} 含 metric ——
+     *       它们要么是详情、要么是写操作回传完整对象供前端直接更新，省一次往返。</li>
+     * </ul>
+     * 三处 metric **形状完全一致**，前端可以用同一个解析函数。
+     */
+    private Map<String, Object> toRow(AiGenVariant variant, boolean withMetrics) {
         Map<String, Object> row = new LinkedHashMap<>();
         row.put("id", variant.getId());
         row.put("scope", variant.getScope());
@@ -133,11 +164,28 @@ public class AiEvalVariantController {
         row.put("createdAt", variant.getCreatedAt());
         row.put("decidedAt", variant.getDecidedAt());
         row.put("lastEvaluatedAt", variant.getLastEvaluatedAt());
+        // 正在 A/B 中：前端据此置灰「采纳/淘汰」并把状态显示成「A/B 进行中」，
+        // 而不是照实显示 adopted（候选臂必须 injected，状态会是 adopted）
+        row.put("abRunning", genVariantService.isAbRunning(variant.getId()));
         if (withMetrics) {
-            row.put("baselineMetric", variant.getBaselineMetricJson());
-            row.put("candidateMetric", variant.getCandidateMetricJson());
-            row.put("delta", variant.getDeltaJson());
+            row.put("baselineMetric", metricNode(variant.getBaselineMetricJson()));
+            row.put("candidateMetric", metricNode(variant.getCandidateMetricJson()));
+            row.put("delta", metricNode(variant.getDeltaJson()));
         }
         return row;
+    }
+
+    /**
+     * JSON 字符串 → 结构化节点。
+     * <p>
+     * 解析失败时**返回原字符串而不是 null**：前端能据此显示"指标数据不可解析"
+     * 并保留原文排查；返回 null 会让界面变成空白，连"这条有没有数据"都看不出来。
+     */
+    private Object metricNode(String json) {
+        if (json == null || json.isBlank()) {
+            return null;
+        }
+        JsonNode node = aiJson.tryRead(json);
+        return node == null ? json : node;
     }
 }

@@ -18,8 +18,18 @@ import org.springframework.web.bind.annotation.RestController;
 import java.util.List;
 import java.util.Map;
 
-@Tag(name = "AI 评测漂移", description = "P2 生成质量基线、漂移分数与用例详情；读取优先 Mongo，"
-        + "发布由 run-p2-generation-eval.mjs 跑完自动提交")
+/**
+ * ⚠️ **已废弃（保留接口只是避免前端白屏）**。
+ * <p>
+ * 结构漂移把「换了个等价接口」「字段名变了」也算成破坏性变更，而接口/字段细节不该决定
+ * 页面能不能用 —— 这与「只看页面是否可用」的质量方向冲突。
+ * 替代它的是 {@link AiEvalRegressionController}（{@code /api/ai/eval/regression/*}）：
+ * 直接比历次评测的**可用率**与退步用例，不需要基线快照。
+ * 前端切过去之后，本控制器与 {@code EvalBaseline*} 系列可一并删除。
+ */
+@Tag(name = "AI 评测漂移（已废弃）", description = "⚠️ 请改用 /api/ai/eval/regression/*；"
+        + "结构漂移把接口/字段增减算成破坏性变更，与「页面是否可用」无关。"
+        + "读取优先 Mongo，发布由 run-p2-generation-eval.mjs 跑完自动提交")
 @RestController
 @RequestMapping("/api/ai/eval/drift")
 @RequiredArgsConstructor
@@ -62,7 +72,11 @@ public class AiEvalDriftController {
 
     @Operation(summary = "发布一次 live 基线",
             description = "由 scripts/eval/run-p2-generation-eval.mjs 跑完自动调用；同 runId 覆盖（幂等）。"
-                    + "落 Mongo ai_eval_runs，看板优先读库，因此不依赖部署机挂载 live 目录")
+                    + "落 Mongo ai_eval_runs，看板优先读库，因此不依赖部署机挂载 live 目录。"
+                    + "**必须带 apply 与 gate 两段**：不带的话看板「应用通过率」恒为 —，"
+                    + "且 gatePassed 恒 false 会让告警每次误报、最终被忽略。"
+                    + "四个版本号（policyVersion / capabilityRuleVersion / caseSetVersion / "
+                    + "evaluatorVersion）用于历史结论复现。发布成功后自动触发质量告警（旁路，失败不影响发布）")
     @PostMapping("/publish")
     public R<Map<String, Object>> publish(@Valid @RequestBody EvalRunPublishDTO dto) {
         return R.ok(evalDriftService.publish(dto, UserContext.getUserId(), UserContext.getUsername()));

@@ -1,6 +1,7 @@
 package com.free.knowledge.controller;
 
 import com.free.common.core.R;
+import com.free.common.security.RequirePerm;
 import com.free.common.security.UserContext;
 import com.free.knowledge.model.dto.PageIndexListDTO;
 import com.free.knowledge.model.dto.PageIndexRebuildDTO;
@@ -40,6 +41,7 @@ public class PageIndexController {
             description = "传 schema 时直接使用（发布回调 / 前端推送）；否则按 env 从 free-page 的 "
                     + "GET /api/pages/published 拉取。schemaHash 未变化时直接返回 changed=false，"
                     + "force=true 可强制重建")
+    @RequirePerm("knowledge:ops:manage")
     @PostMapping("/rebuild")
     public R<?> rebuild(@Valid @RequestBody PageIndexRebuildDTO dto) {
         return R.ok(pageIndexService.rebuild(dto, UserContext.getUserId(), UserContext.getUsername()));

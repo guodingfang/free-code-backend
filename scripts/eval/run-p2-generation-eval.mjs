@@ -24,6 +24,7 @@
  */
 import { writeFile, mkdir } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
+import os from 'node:os';
 import path from 'node:path';
 import { computeDrift, summarizeDrift, DEFAULT_DRIFT_THRESHOLD, DEFAULT_ALLOWED_BREAKING } from './drift-lib.mjs';
 
@@ -70,16 +71,102 @@ function resolveOut(value, fallbackName) {
 const outFile = resolveOut(args.get('out'), 'p2-generation-baseline-results.json');
 const dumpDir = args.get('dump-dir') ? path.resolve(args.get('dump-dir')) : null;
 const timeoutMs = Number(args.get('timeout') || 300000);
-/**
- * 漂移判定口径来自 `drift-lib.mjs` 的常量（策略常量在 drift-lib.mjs）。
- * 可用 `--drift-threshold=<数>` 临时覆盖。
- */
-const driftThreshold = Number(args.get('drift-threshold') || DEFAULT_DRIFT_THRESHOLD);
 
-/** 已知豁免 breaking 的用例（来源见 drift-lib.mjs 的说明） */
-function allowedBreakingCases() {
-  if (DEFAULT_ALLOWED_BREAKING.length) {
-    console.log(`[drift] 已知豁免 breaking 的用例：${DEFAULT_ALLOWED_BREAKING.join(',')}`);
+/**
+ * 重复轮次：≥1。多轮是**唯一能区分"改进"与"运气"的办法**——
+ * 实测同一份代码 3 轮跑出 4/11、9/11、7/11，单次数字直接拿来判断改进会得出相反结论。
+ * 可被 `--claim` 领到的任务参数覆盖。
+ */
+let repeatTimes = Math.max(1, Math.min(Number(args.get('repeat') || 1), 10));
+
+/**
+ * 评测器版本：**改动"什么算通过"时必须 +1**。
+ *
+ * 为什么需要它：判据（L2）和能力规则（L3）已经版本化了，但"怎么算分"这件事
+ * 在脚本里——比如把 passed 从"业务断言全过"改成"结构合法"。口径一变，
+ * 新旧 run 的比率画在同一条线上就会看起来像质量突变。
+ * 有了版本号，回看历史能知道"那次用的是哪套算法"。
+ *
+ * v1 = passed 绑死单一业务域；
+ * v2 = 拆成 schemaValid（结构）与 usable（可用：结构+数据来源+真渲染）；
+ * v3 = 补 apply/gate 段落库、能力规则 L3、四版本号落库。
+ */
+const EVALUATOR_VERSION = 'eval-3.0.0';
+
+/**
+ * 本次评测的 runId（`日期-时分秒`，与历史磁盘产物的目录命名一致）。
+ *
+ * **必须在脚本启动时就定下来**，不能等到 publish 时再算：它会作为
+ * `X-Eval-Run-Id` 请求头随每一次生成请求发出，服务端据此把埋点标成
+ * `source=eval`。算晚了，前面那几十次生成已经被当成真实用户流量记进线上指标了。
+ *
+ * 同一个值也会写进 `ai_eval_runs.runId`，于是"这批观测属于哪一次评测"可以对上。
+ */
+const evalRunId = (() => {
+  const stamp = new Date();
+  const pad = (n) => String(n).padStart(2, '0');
+  return `${stamp.getFullYear()}-${pad(stamp.getMonth() + 1)}-${pad(stamp.getDate())}`
+    + `-${pad(stamp.getHours())}${pad(stamp.getMinutes())}${pad(stamp.getSeconds())}`;
+})();
+console.log(`[eval] runId=${evalRunId}（生成请求将带 X-Eval-Run-Id，埋点标 source=eval）`);
+
+/**
+ * 漂移判定口径的**唯一来源是判据（库）**。
+ *
+ * 阈值与豁免名单原来写死在 `drift-lib.mjs` 里，问题不是"改起来麻烦"，
+ * 而是没人知道有这份名单、历史结论也无法复现（三个月前用的哪套口径？）。
+ * 现在优先级：命令行 > 判据（库）> 代码兜底。
+ *
+ * 算法本身（怎么算这个比例）仍留在 `drift-lib.mjs`：它需要单测与 review，
+ * 不属于"改一次不该发版"的东西。
+ */
+let runtimePolicy = null;
+
+/**
+ * 能力规则版本（L3）。和能力规则本身一样进库，随结果落库用于复现。
+ * 读不到给 null 而不是报错：能力规则是新增能力，老环境没有它也该能跑评测。
+ */
+let capabilityRuleVersion = null;
+
+/** 读取生效的能力规则版本；失败只告警，不阻断评测 */
+async function loadCapabilityRuleVersion(token) {
+  try {
+    const response = await fetch(`${gatewayBase}/api/ai/eval/capability-rules/active`, {
+      headers: { Authorization: `Bearer ${token}` },
+      signal: AbortSignal.timeout(15000)
+    });
+    const payload = await response.json();
+    if (payload.code === 0 && payload.data) {
+      capabilityRuleVersion = payload.data.version || null;
+      console.log(`能力规则：${capabilityRuleVersion}（来源 ${payload.data.source}）`
+        + `｜能力 ${payload.data.capabilities ?? 0} 个`);
+    }
+  } catch (error) {
+    console.warn(`[capability] 读取能力规则失败（不影响结构结论）：${error.message}`);
+  }
+}
+
+function resolveDriftThreshold() {
+  const fromArg = args.get('drift-threshold');
+  if (fromArg != null) {
+    return Number(fromArg);
+  }
+  const fromPolicy = runtimePolicy ? runtimePolicy.driftThreshold : null;
+  if (fromPolicy != null && Number.isFinite(Number(fromPolicy))) {
+    return Number(fromPolicy);
+  }
+  return DEFAULT_DRIFT_THRESHOLD;
+}
+
+function resolveAllowedBreaking() {
+  const fromArg = args.get('allowed-breaking');
+  if (fromArg != null) {
+    // 传空字符串表示"这次不豁免任何用例"，与"没传"必须区分开
+    return fromArg === '' ? [] : fromArg.split(',').map((s) => s.trim()).filter(Boolean);
+  }
+  const fromPolicy = runtimePolicy ? runtimePolicy.allowedBreaking : null;
+  if (Array.isArray(fromPolicy)) {
+    return fromPolicy;
   }
   return DEFAULT_ALLOWED_BREAKING;
 }
@@ -121,6 +208,10 @@ function headers() {
     result['X-User-Id'] = userId;
     result['X-Username'] = username;
   }
+  // 评测流量标记：服务端据此把 ai_gen_metrics.source 记成 eval，
+  // 线上指标聚合默认排除。**不能**改塞进 context —— 那会被序列化进 prompt，
+  // 改变生成行为，评测就不再测线上那条链路了。
+  result['X-Eval-Run-Id'] = evalRunId;
   return result;
 }
 
@@ -157,10 +248,64 @@ function emptyPageSchema() {
  */
 // applySmoke:skipped 是「还没做应用烟测」，属于待办不是失败，所以标 soft；
 // 真正跑过之后的 applySmoke 仍是 hard（渲染不出来就是不行）
-const SOFT_PREFIXES = ['api:', 'field:', 'metric:', 'style:', 'metrics', 'var:', 'applySmoke:skipped'];
+/**
+ * 判据从**库里**读，不在代码里写死。
+ *
+ * 为什么：判据会变（今天「有数据来源」算可用，明天可能要求「必须能渲染」；
+ * 现在豁免某条用例，修好后要取消豁免）。写死在代码里意味着改判据要改代码 + 提交 + 部署，
+ * 而且历史结论无法复现 —— 没人记得三个月前用的是哪套判据。
+ * 进库后：改判据只改数据，每次评测还能记下用的是哪一版。
+ *
+ * 读不到就**直接退出**，不用默认值兜底：判据是评测的前提，猜一个出来
+ * 只会让报告看起来正常、实际口径不明 —— 那比跑不起来更糟。
+ */
+async function loadPolicy(token) {
+  let payload;
+  try {
+    const response = await fetch(`${gatewayBase}/api/ai/eval/policy/active`, {
+      headers: { Authorization: `Bearer ${token}` },
+      signal: AbortSignal.timeout(15000)
+    });
+    payload = await response.json();
+  } catch (error) {
+    console.error(`读取质量判据失败（接口不可达）：${error.message}`);
+    process.exit(2);
+  }
+  if (payload.code !== 0 || !payload.data) {
+    console.error(`读取质量判据失败：code=${payload.code} ${payload.message}`);
+    process.exit(2);
+  }
+  const policy = payload.data;
+  if (!Array.isArray(policy.usableChecks) || !policy.usableChecks.length) {
+    console.error('质量判据里 usableChecks 为空：任何结果都会被判为可用，拒绝继续。'
+      + '请先调用 POST /api/ai/eval/policy/save 写一份判据。');
+    process.exit(2);
+  }
+  console.log(`质量判据：${policy.version}（来源 ${policy.source}）`
+    + `｜可用项 ${policy.usableChecks.length} 个`
+    + `｜漂移阈值 ${policy.driftThreshold ?? '未设（用兜底）'}`
+    + `｜漂移豁免 ${(policy.allowedBreaking || []).join(',') || '无'}`
+    + (policy.allowedUnusableCases && policy.allowedUnusableCases.length
+      ? `｜可用豁免 ${policy.allowedUnusableCases.join(',')}` : ''));
+  return {
+    version: policy.version,
+    source: policy.source,
+    usableChecks: new Set(policy.usableChecks),
+    schemaChecks: new Set(policy.schemaChecks && policy.schemaChecks.length
+      ? policy.schemaChecks : policy.usableChecks),
+    dataComponentTypes: new Set(policy.dataComponentTypes || []),
+    minUsableRate: policy.minUsableRate == null ? null : Number(policy.minUsableRate),
+    allowedUnusableCases: new Set(policy.allowedUnusableCases || []),
+    // 漂移口径也在判据里：阈值 + 豁免名单，改它们不该发版
+    driftThreshold: policy.driftThreshold == null ? null : Number(policy.driftThreshold),
+    allowedBreaking: Array.isArray(policy.allowedBreaking) ? policy.allowedBreaking : null,
+    defaultMaxWarnings: policy.defaultMaxWarnings == null
+      ? null : Number(policy.defaultMaxWarnings)
+  };
+}
 
-function severityOf(name) {
-  return SOFT_PREFIXES.some((prefix) => name.startsWith(prefix)) ? 'soft' : 'hard';
+function severityOf(name, policy) {
+  return policy.usableChecks.has(name) ? 'hard' : 'soft';
 }
 
 async function fetchPublishedSchema(basePageId) {
@@ -429,7 +574,7 @@ function collectStrings(node, output) {
   }
 }
 
-function schemaIndex(schema) {
+function schemaIndex(schema, policy) {
   const elements = Object.values(schema.elementsMap || {}).filter((item) => item && typeof item === 'object');
   const types = new Set(elements.map((item) => item.type).filter(Boolean));
   const typeById = new Map(elements.map((item) => [item.id, item.type]));
@@ -452,6 +597,9 @@ function schemaIndex(schema) {
    * 硬指定其中一种会把合法实现判成失败。真正该保证的是「点开不是空的」。
    */
   let selectWithOptions = 0;
+  /** 需要数据的组件总数，以及其中「绑了来源」的个数（可用性判据：不能全是空壳） */
+  let dataComponents = 0;
+  let boundDataComponents = 0;
 
   for (const api of apis) {
     if (api.dataSourceCode) {
@@ -504,6 +652,18 @@ function schemaIndex(schema) {
     if (element.type === 'TablePro' && Array.isArray(props.columns)) {
       tableColumns = Math.max(tableColumns, props.columns.length);
     }
+    if (policy.dataComponentTypes.has(element.type)) {
+      dataComponents++;
+      const api = config.api || {};
+      const hasApi = typeof api.apiId === 'string' && api.apiId.trim() !== '';
+      const hasDict = typeof api.dictType === 'string' && api.dictType.trim() !== '';
+      const hasStatic = Array.isArray(props.dataList) && props.dataList.length > 0;
+      // 变量插值也算有来源（静态页可以写 {{ vars.xxx }}）
+      const hasVar = JSON.stringify(element).includes('{{ vars.');
+      if (hasApi || hasDict || hasStatic || hasVar) {
+        boundDataComponents++;
+      }
+    }
     if (config.api && config.api.dataSourceCode) {
       dataSources.add(config.api.dataSourceCode);
     }
@@ -537,17 +697,37 @@ function schemaIndex(schema) {
 
   return {
     elements, types, typeById, apis, urls, dataSources, dicts, variables, fields,
-    seriesTypes, chartGrids, dataCards, tableColumns, selectWithOptions
+    seriesTypes, chartGrids, dataCards, tableColumns, selectWithOptions,
+    dataComponents, boundDataComponents
   };
 }
+
+// 需要数据来源的组件类型由判据（库）提供：改动它不该改代码。
 
 function hasField(fields, name) {
   return fields.some((value) => typeof value === 'string' && value.includes(name));
 }
 
-function evaluate(sample, run, applyReport) {
+/**
+ * 告警上限：用例自定义 > 判据默认 > 代码兜底。
+ *
+ * 原来每条用例各写一个 12 这类魔数，改口径要改 11 处；现在统一由判据给默认值，
+ * 用例只在确实需要例外时覆盖。
+ */
+function defaultMaxWarnings(expect, policy) {
+  if (expect.maxWarnings != null) {
+    return expect.maxWarnings;
+  }
+  if (policy && policy.defaultMaxWarnings != null) {
+    return policy.defaultMaxWarnings;
+  }
+  return 99;
+}
+
+function evaluate(sample, run, applyReport, policy) {
   const checks = [];
-  const add = (name, ok, detail) => checks.push({ name, ok, detail, severity: severityOf(name) });
+  const add = (name, ok, detail) =>
+    checks.push({ name, ok, detail, severity: severityOf(name, policy) });
   if (run.error) {
     add('sse', false, `${run.error.code}: ${run.error.message}`);
     return { passed: false, checks };
@@ -569,11 +749,22 @@ function evaluate(sample, run, applyReport) {
   add('validated', result.validated === true, `validated=${result.validated}`);
   add('errors', (validation.errors || []).length <= (expect.maxErrors ?? 0),
     `errors=${(validation.errors || []).length}, max=${expect.maxErrors ?? 0}`);
-  add('warnings', (validation.warnings || []).length <= (expect.maxWarnings ?? 99),
-    `warnings=${(validation.warnings || []).length}, max=${expect.maxWarnings ?? 99}`);
+  add('warnings', (validation.warnings || []).length <= defaultMaxWarnings(expect, policy),
+    `warnings=${(validation.warnings || []).length}, max=${defaultMaxWarnings(expect, policy)}`);
   add('truncated', done.truncated === false, `truncated=${done.truncated}`);
 
-  const index = schemaIndex(schema);
+  const index = schemaIndex(schema, policy);
+  // 可用性判据：页面有数据组件时，至少要有一个真的拿到了数据来源，否则用户打开是空壳
+  add('hasDataSource',
+    index.dataComponents === 0 || index.boundDataComponents > 0,
+    index.dataComponents === 0
+      ? '无数据组件（静态页）'
+      : `${index.boundDataComponents}/${index.dataComponents} 个数据组件有数据来源`);
+  // 部分组件没绑来源：不算不可用（页面还能看），但要能看出退化趋势，所以单列一个观察项
+  if (index.dataComponents > 0) {
+    add('dataBinding', index.boundDataComponents === index.dataComponents,
+      `${index.boundDataComponents}/${index.dataComponents} 个数据组件有来源`);
+  }
   for (const type of expect.requiredTypes || []) {
     add(`type:${type}`, index.types.has(type), index.types.has(type) ? '存在' : '缺失');
   }
@@ -768,8 +959,427 @@ async function loadGoldenSet() {
   };
 }
 
+/**
+ * 任务队列模式（`--claim`）：从页面发起的任务里领一条来跑，跑完上报。
+ *
+ * 为什么要有这个模式：页面上点「跑评测」只是排进 `ai_eval_run_tasks`，
+ * 真正执行必须落在有浏览器、能访问编辑器的机器上（浏览器烟测的硬依赖）。
+ * 于是 runner 在那边轮询，领到就跑 —— 应用侧只依赖 Mongo，不需要起进程。
+ *
+ * 只领到任务才跑；没有任务就正常退出（退出码 0），方便放进 while 循环或计划任务。
+ */
+async function claimTask(token, runnerId) {
+  // 不传 --mode 时**不发 mode**（而不是默认 struct）：
+  // 发 struct 会让 runner 永远领不到 ab 任务 —— A/B 恰好也不需要浏览器，
+  // 和 struct 是同一台机器能干的活。后端把"未声明能力"解释为「只接不需要浏览器的任务」。
+  // 要跑 full（浏览器烟测）必须显式传 --mode=full。
+  const requestedMode = args.get('mode');
+  const body = { runnerId };
+  if (requestedMode) {
+    body.mode = requestedMode;
+  }
+  const response = await fetch(`${gatewayBase}/api/ai/eval/runs/claim`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+    body: JSON.stringify(body),
+    signal: AbortSignal.timeout(15000)
+  });
+  const payload = await response.json();
+  if (payload.code !== 0) {
+    throw new Error(`领取任务失败：code=${payload.code} ${payload.message}`);
+  }
+  return payload.data && payload.data.task ? payload.data.task : null;
+}
+
+/** 上报进度或终态；失败只告警，不能让一次上报失败把整轮结果丢掉 */
+/**
+ * 当前有效的登录 token。
+ *
+ * 为什么需要模块级缓存：JWT 15 分钟就过期，而一次全量 / A/B 要跑 20+ 分钟。
+ * 只在启动时登录一次的话，后半程所有调用（进度上报、变体状态切换、ab-result）
+ * 都会 `1002 token 无效或已过期`，而且**没有任何一处会自己恢复**。
+ * 所以统一走这里：拿不到就用环境凭据重登，成功后缓存。
+ */
+let cachedToken = null;
+
+/** 取当前 token；cachedToken 为空时用 claimToken 兜底（首次已登录过） */
+async function authToken(fallback) {
+  if (cachedToken) {
+    return cachedToken;
+  }
+  if (fallback) {
+    cachedToken = fallback;
+    return cachedToken;
+  }
+  cachedToken = await loginForPublish();
+  return cachedToken;
+}
+
+/** 强制重新登录（token 被拒时调用） */
+async function refreshAuthToken() {
+  cachedToken = await loginForPublish();
+  return cachedToken;
+}
+
+/**
+ * 上报进度或终态。
+ *
+ * 返回 `{ ok, task }`：**调用方必须看 `ok`**。
+ * 早期只 warn 不返回，于是日志里打印「已上报终态」而实际上请求失败了，
+ * 任务状态仍是 running → 租约过期后被下一个 runner 领走 → 同样的 11 条白跑一遍。
+ * 「打印了」不等于「成功了」。
+ *
+ * <b>token 过期必须自动重登并重试</b>：实测 16:58 启动的任务跑到 17:13 token 就失效，
+ * 之后所有上报全 `1002` —— 表现是**进度条卡住不动**、**租约无法续期**
+ * （会被别的 runner 接管重跑）、**终态上报失败**（任务永远停 running）。
+ */
+async function reportTask(token, taskId, runnerId, body, retried = false) {
+  const effective = await authToken(token);
+  if (!effective) {
+    console.warn('[task] 没有可用 token，跳过上报');
+    return { ok: false, task: null };
+  }
+  try {
+    const response = await fetch(`${gatewayBase}/api/ai/eval/runs/${taskId}/report`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${effective}` },
+      body: JSON.stringify({ ...body, runnerId }),
+      signal: AbortSignal.timeout(15000)
+    });
+    const payload = await response.json();
+    if ((payload.code === 1002 || payload.code === 1003) && !retried) {
+      // token 过期 / 权限快照失效：重新登录一次再试。只重试一次，避免凭据真错时死循环。
+      console.warn('[task] 上报被拒（token 失效），重新登录后重试');
+      const fresh = await refreshAuthToken();
+      if (fresh) {
+        return reportTask(fresh, taskId, runnerId, body, true);
+      }
+      return { ok: false, task: null };
+    }
+    if (payload.code !== 0) {
+      console.warn(`[task] 上报失败：code=${payload.code} ${payload.message}`);
+      return { ok: false, task: null };
+    }
+    return { ok: true, task: payload.data };
+  } catch (error) {
+    console.warn(`[task] 上报异常：${error.message}`);
+    return { ok: false, task: null };
+  }
+}
+
+/**
+ * 变体 A/B：同题跑两臂，自动裁决。
+ *
+ * ```
+ * 阶段 1  变体置 testing（不注入）→ 跑一遍 → 基线指标
+ * 阶段 2  变体置 adopted（注入）  → 跑一遍 → 候选指标
+ * 阶段 3  强制恢复 testing → 调 ab-result 自动裁决 → adopted / rejected
+ * ```
+ *
+ * <b>为什么必须把「恢复 testing」放在 finally</b>：
+ * `adopted` 状态会**立即注入所有生产生成**。脚本中途崩了、或者 ab-result 调用失败，
+ * 变体就会停在 adopted —— 一条没验证过的要求从此一直生效，而且没人知道。
+ * 这是本流程唯一的不可逆风险点，所以恢复动作无条件执行。
+ *
+ * <b>指标口径</b>：累计 `errors` / `warningCount`，与 `ab-variant.mjs` 的 `runArm` 一致。
+ * 但生成走 runner 自己的 `generate()`（带 `X-Eval-Run-Id`），
+ * 所以 A/B 的生成**不会混进线上真实用户指标** —— 老脚本没带这个头，这点比它好。
+ */
+async function runAbTask(task, token, runnerId, data) {
+  const variantId = task.variantId;
+  if (!variantId) {
+    console.error('[ab] 任务缺少 variantId，无法执行');
+    await reportTask(token, task.taskId, runnerId, {
+      status: 'failed', stage: 'done', error: '任务缺少 variantId'
+    });
+    process.exit(1);
+  }
+  const wanted = only.length ? only : null;
+  let samples = data.samples || [];
+  if (wanted) {
+    samples = samples.filter((sample) => wanted.includes(sample.id));
+    const missing = wanted.filter((id) => !samples.some((sample) => sample.id === id));
+    if (missing.length) {
+      console.error(`[ab] 用例集里没有这些 id：${missing.join(',')}`);
+      await reportTask(token, task.taskId, runnerId, {
+        status: 'failed', stage: 'done',
+        error: `用例集里没有这些 id：${missing.join(',')}`
+      });
+      process.exit(2);
+    }
+  }
+  if (!samples.length) {
+    console.error('[ab] 没有可跑的用例');
+    await reportTask(token, task.taskId, runnerId, {
+      status: 'failed', stage: 'done', error: '没有可跑的用例'
+    });
+    process.exit(2);
+  }
+
+  const perArm = samples.length * repeatTimes;
+  const totalCount = perArm * 2;
+  let doneCount = 0;
+  console.log(`[ab] 变体 ${variantId} ｜ 用例 ${samples.length} 条 × ${repeatTimes} 次`
+    + ` = 每臂 ${perArm} 次生成，总计 ${totalCount} 次`);
+
+  /** 跑一臂，返回与 ab-result 口径一致的指标 */
+  const runArm = async (label, armPrefix) => {
+    let errorCount = 0;
+    let warningCount = 0;
+    let invalid = 0;
+    let failed = 0;
+    for (let round = 1; round <= repeatTimes; round++) {
+      for (const sample of samples) {
+        // 每条开始前上报：进度 + 当前臂/用例 + 取消检测
+        const started = await reportTask(token, task.taskId, runnerId, {
+          done: doneCount,
+          total: totalCount,
+          stage: 'generate',
+          currentCase: `${armPrefix}:${sample.id}`
+        });
+        if (started.task && started.task.status === 'cancelled') {
+          console.log('\n[ab] 任务已被取消，停止执行');
+          process.exit(0);
+        }
+        process.stdout.write(`[${label}] ${sample.id} ... `);
+        let run;
+        try {
+          run = await generate(sample);
+        } catch (error) {
+          run = { error: { code: -1, message: error.message }, mode: 'direct' };
+        }
+        if (run.error) {
+          failed++;
+          warningCount += 0;
+          console.log(`生成失败 (${run.error.code}: ${run.error.message})`);
+        } else {
+          const result = (run.done && run.done.result) || {};
+          const validation = result.validation || {};
+          const errors = (validation.errors || []).length;
+          const warnings = (validation.warnings || []).length;
+          errorCount += errors;
+          warningCount += warnings;
+          if (result.validated !== true) {
+            invalid++;
+          }
+          console.log(`errors=${errors} warnings=${warnings}`
+            + ` validated=${result.validated === true}`);
+        }
+        doneCount++;
+        const reported = await reportTask(token, task.taskId, runnerId, {
+          done: doneCount,
+          total: totalCount,
+          stage: 'generate'
+        });
+        if (reported.task && reported.task.status === 'cancelled') {
+          console.log('\n[ab] 任务已被取消，停止执行');
+          process.exit(0);
+        }
+      }
+    }
+    const caseCount = samples.length * repeatTimes;
+    const metrics = { errorCount, warningCount, caseCount, invalid, failed };
+    console.log(`[ab] ${label}臂汇总：errors=${errorCount} warnings=${warningCount}`
+      + ` 未通过校验=${invalid} 生成失败=${failed} / ${caseCount} 次`);
+    return metrics;
+  };
+
+  /**
+   * 带 token 自愈的 gateway POST / GET。
+   *
+   * 为什么单独抽出来：A/B 一次跑 20+ 分钟，JWT 15 分钟就过期。
+   * `decideVariant`（切变体状态）与 `ab-result`（自动裁决）都在**跑完之后**才调用，
+   * 那时 token 必然过期。而这两个动作恰恰是最不能失败的：
+   * 前者负责把变体从 adopted 退回 testing（否则一条未验证的要求永久生效），
+   * 后者决定最终采纳/淘汰。
+   *
+   * ⚠️ 局部变量必须叫 `tk` 而不是 `token`：`token` 是 runAbTask 的参数，
+   * 在闭包里再 `let token = ...` 会把它遮蔽进 TDZ，报
+   * `ReferenceError: Cannot access 'token' before initialization`。
+   */
+  const gatewayCall = async (method, path, payload, label) => {
+    const send = async (tk) => {
+      const init = {
+        method,
+        headers: { Authorization: `Bearer ${tk}` },
+        signal: AbortSignal.timeout(20000)
+      };
+      if (payload !== undefined) {
+        init.headers['Content-Type'] = 'application/json';
+        init.body = JSON.stringify(payload);
+      }
+      const response = await fetch(`${gatewayBase}${path}`, init);
+      return response.json();
+    };
+    let tk = await authToken(token);
+    let result = await send(tk);
+    if (result.code === 1002 || result.code === 1003) {
+      console.warn(`[ab] ${label} 被拒（token 失效），重新登录后重试`);
+      tk = await refreshAuthToken();
+      if (!tk) {
+        throw new Error(`${label} 失败：无法重新登录`);
+      }
+      result = await send(tk);
+    }
+    if (result.code !== 0) {
+      throw new Error(`${label} 失败：code=${result.code} ${result.message}`);
+    }
+    return result.data;
+  };
+
+  const gatewayPost = (path, body, label) => gatewayCall('POST', path, body, label);
+  const gatewayGet = async (path) => {
+    try {
+      return await gatewayCall('GET', path, undefined, `GET ${path}`);
+    } catch (error) {
+      console.warn(`[ab] ${error.message}`);
+      return null;
+    }
+  };
+
+  /** 调变体状态机；失败要抛出，因为状态没切对，后面的跑批就没有意义 */
+  const decideVariant = (action) =>
+    gatewayPost('/api/ai/eval/variant/decide', { id: variantId, action },
+      `variant/decide(${action})`);
+
+  let baseline;
+  let candidate;
+  let failure = null;
+  try {
+    console.log('\n[ab] 臂 A（基线）：变体置 testing（不注入）');
+    await decideVariant('test');
+    baseline = await runArm('基线', '基线');
+
+    console.log('\n[ab] 臂 B（候选）：变体置 adopted（注入）');
+    await decideVariant('adopt');
+    candidate = await runArm('候选', '候选');
+  } catch (error) {
+    failure = error;
+    console.error(`[ab] 执行中断：${error.message}`);
+  }
+
+  // 候选臂跑完后、回退之前，先确认状态没被人动过。
+  // <p>
+  // 为什么必须有这一步：候选臂期间变体状态**本来就是 adopted**（注入所需），
+  // 页面看起来像"已采纳"，人可能在这期间手动裁决。如果这里无条件 `test` 回退，
+  // 会把人的决定抹成 testing，然后 ab-result 再按指标判一遍 —— 人的操作白费。
+  // 所以：状态已不是 adopted 就说明有人动过，直接跳过回退与自动裁决，按现状收尾。
+  const current = await gatewayGet(`/api/ai/eval/variant/detail?id=${encodeURIComponent(variantId)}`);
+  const humanDecided = current && current.status && current.status !== 'adopted';
+
+  if (humanDecided) {
+    console.log(`\n[ab] 变体已被人工裁决为「${current.status}」（${current.decidedBy || 'manual'}），`
+      + '跳过自动裁决 —— 人的决定优先');
+  } else {
+    // 恢复 testing：这是唯一不能省的善后。
+    // adopted 会立即注入所有生产生成，一旦流程中断而停在 adopted，
+    // 一条没验证过的要求会永久生效且无人知晓。
+    await decideVariant('test').catch((restoreError) => {
+      console.error(`[ab] ⚠️ 恢复变体 ${variantId} 为 testing 失败，`
+        + `请在页面手工置为「测试中」：${restoreError.message}`);
+    });
+  }
+
+  if (failure) {
+    await reportTask(token, task.taskId, runnerId, {
+      status: 'failed', stage: 'done', error: failure.message
+    });
+    process.exit(1);
+  }
+
+  if (humanDecided) {
+    await reportTask(token, task.taskId, runnerId, {
+      status: 'failed', stage: 'done',
+      error: `两臂已跑完，但变体期间已被人工裁决为「${current.status}」，未执行自动裁决。`
+        + `指标：基线 errors=${baseline.errorCount}/warnings=${baseline.warningCount}，`
+        + `候选 errors=${candidate.errorCount}/warnings=${candidate.warningCount}`
+    });
+    process.exit(0);
+  }
+
+  // 走 ab-result 自动裁决：阈值与保守判据都在服务端，脚本不复制一份
+  console.log('\n[ab] 提交两臂指标，由服务端按阈值裁决');
+  let decideResult = null;
+  try {
+    decideResult = (await gatewayPost('/api/ai/eval/variant/ab-result',
+      { id: variantId, baseline, candidate, autoDecide: true }, 'ab-result')) || {};
+    console.log(`[ab] 裁决结果：decision=${decideResult.decision}`
+      + (decideResult.why ? `（${decideResult.why}）` : ''));
+  } catch (error) {
+    console.error(`[ab] ab-result 调用失败：${error.message}`);
+    await reportTask(token, task.taskId, runnerId, {
+      status: 'failed', stage: 'done',
+      error: `两臂已跑完，但自动裁决失败：${error.message}（变体已退回 testing，可手工裁决）`
+    });
+    process.exit(1);
+  }
+
+  const decision = decideResult.decision || 'unknown';
+  await reportTask(token, task.taskId, runnerId, {
+    status: 'succeeded',
+    done: totalCount,
+    total: totalCount,
+    stage: 'done',
+    error: null
+  });
+  console.log(`\n[ab] 完成：${decision === 'adopted'
+    ? '候选更好，已自动采纳（后续生成会带这条额外要求）'
+    : '未通过，已自动淘汰（行为保持基线）'}`);
+  process.exit(0);
+}
+
 async function main() {
+  const runnerId = args.get('runner-id') || `runner-${os.hostname()}-${process.pid}`;
+  const claimMode = args.get('claim') === 'true';
+  let claimedTask = null;
+  let claimToken = null;
+
+  if (claimMode) {
+    claimToken = await loginForPublish();
+    if (!claimToken) {
+      console.error('--claim 需要登录凭据：设 FREE_AGENT_TEST_USER / PASSWORD，或传 --token');
+      process.exit(2);
+    }
+    claimedTask = await claimTask(claimToken, runnerId);
+    if (!claimedTask) {
+      console.log('[task] 没有待执行的评测任务，退出');
+      process.exit(0);
+    }
+    console.log(`[task] 领到任务 ${claimedTask.taskId}：mode=${claimedTask.mode}`
+      + ` total=${claimedTask.total} repeat=${claimedTask.repeat}`);
+    // 任务参数覆盖命令行：页面点的是"跑哪几条"，不该被本地默认值盖掉
+    if (Array.isArray(claimedTask.caseIds) && claimedTask.caseIds.length) {
+      only.length = 0;
+      only.push(...claimedTask.caseIds);
+    }
+    if (claimedTask.repeat && Number(claimedTask.repeat) > 1) {
+      repeatTimes = Number(claimedTask.repeat);
+    }
+  }
+
   const data = await loadGoldenSet();
+
+  // ── 变体 A/B：走单独流程 ────────────────────────────────────────────
+  // 为什么在这里分叉而不是在下面复用：
+  // A/B 要的是「同一批题，注入 vs 不注入」的**累计 errors/warnings 差异**，
+  // 不需要判据、能力规则、漂移比对（那些是"这次够不够好"，不是"哪个更好"）。
+  // 强行复用会让两臂都跑一遍完整断言，既慢又偏离 ab-result 的裁决口径。
+  if (claimedTask && claimedTask.mode === 'ab') {
+    await runAbTask(claimedTask, claimToken, runnerId, data);
+    return;
+  }
+
+  // 判据必须在跑之前拿到：它决定哪些检查算「可用」
+  const policyToken = await loginForPublish();
+  if (!policyToken) {
+    console.error('无法读取质量判据：没有可用 token。'
+      + '请设置 FREE_AGENT_TEST_USER / FREE_AGENT_TEST_PASSWORD，或传 --token=<jwt>');
+    process.exit(2);
+  }
+  const policy = await loadPolicy(policyToken);
+  // 漂移口径也在判据里，拿到判据后立即生效（见 resolveDriftThreshold / resolveAllowedBreaking）
+  runtimePolicy = policy;
+  await loadCapabilityRuleVersion(policyToken);
   const applyReport = await loadApplyReport();
   let samples = data.samples || [];
   if (only.length) {
@@ -778,14 +1388,52 @@ async function main() {
   if (limit > 0) {
     samples = samples.slice(0, limit);
   }
-  const results = [];
-  for (const sample of samples) {
-    process.stdout.write(`${sample.id} ${sample.name} ... `);
+  /**
+   * 多轮：同一份代码单次通过率实测波动 5 条（4/11、9/11、7/11），
+   * 所以**单次数字不能用来判断改进**。多轮跑之后取中位数与极差，
+   * 才知道"这次比上次好"是真的还是运气。
+   *
+   * 保留每一轮的通过数，最后一轮的明细作为 `results`（兼容既有消费方）。
+   */
+  const rounds = [];
+  let results = [];
+  /**
+   * 全轮累计完成条数（跨轮累计，不是单轮）。
+   * <p>
+   * 为什么要在**每条用例之后**上报，而不是每轮结束上报一次：
+   * 11 条全量要跑 10+ 分钟，只在轮末报意味着这 10 分钟里 `done` 恒为 0，
+   * 前端进度条一直停在起点 —— 用户看到的就是「点了没反应，卡在开始」。
+   * 这正是本字段存在的唯一理由。
+   */
+  let doneCount = 0;
+  const totalCount = repeatTimes * samples.length;
+  for (let round = 1; round <= repeatTimes; round++) {
+    if (repeatTimes > 1) {
+      console.log(`\n=== 第 ${round} / ${repeatTimes} 轮 ===`);
+    }
+    results = [];
+    for (const sample of samples) {
+      // 开跑前先报"正在跑哪条"：全量里 G11 单条要 3 分钟，
+      // 这段时间 done 不会动，只靠百分比用户会以为卡死。
+      // 这一次上报同时完成"取消检测"（响应里带 status）。
+      if (claimedTask && claimToken) {
+        const started = await reportTask(claimToken, claimedTask.taskId, runnerId, {
+          done: doneCount,
+          total: totalCount,
+          stage: 'generate',
+          currentCase: sample.id
+        });
+        if (started.task && started.task.status === 'cancelled') {
+          console.log('\n[task] 任务已被取消，停止执行（已跑的用例结果不入库）');
+          process.exit(0);
+        }
+      }
+      process.stdout.write(`${sample.id} ${sample.name} ... `);
     let run;
     let evaluation;
     try {
       run = await generate(sample);
-      evaluation = evaluate(sample, run, applyReport);
+      evaluation = evaluate(sample, run, applyReport, policy);
     } catch (error) {
       run = { error: { code: -1, message: error.message }, mode: 'direct' };
       evaluation = { passed: false, checks: [{ name: 'runner', ok: false, detail: error.message }] };
@@ -793,24 +1441,42 @@ async function main() {
     const failed = evaluation.checks.filter((check) => !check.ok);
     const hardFailed = failed.filter((check) => check.severity !== 'soft');
     const softFailed = failed.filter((check) => check.severity === 'soft');
-    // 软失败不影响通过判定，但必须显示出来，否则「PASS」会掩盖真实偏差
-    const softNote = softFailed.length ? ` ｜ 软偏差 ${softFailed.length} 项` : '';
+    // 观察项不影响可用判定，但必须显示出来，否则「可用」会把细节退化藏起来
+    const softNote = softFailed.length ? ` ｜ 观察项未达 ${softFailed.length} 项` : '';
     console.log(evaluation.passed
-      ? `PASS${softNote}`
-      : `FAIL (${hardFailed.map((item) => item.name).join(', ')})${softNote}`);
+      ? `可用${softNote}`
+      : `不可用 (${hardFailed.map((item) => item.name).join(', ')})${softNote}`);
     let schemaPath = null;
     if (dumpDir && run.done && run.done.result && run.done.result.schema) {
       await mkdir(dumpDir, { recursive: true });
       schemaPath = path.join(dumpDir, sample.id + '.json');
       await writeFile(schemaPath, JSON.stringify(run.done.result.schema, null, 2), 'utf8');
     }
+    // 两个指标分开记，不能混：
+    //   schemaValid = 结构/引用合法（Schema 校验通过）—— 基线漂移看的是这个
+    //   usable      = 用户拿到能不能用（结构合法 + 有数据来源 + 真渲染通过）
+    // 早期只有一个 passed：把「可用」塞进「Schema 通过率」会让漂移看板显示错数。
+    const schemaValid = evaluation.checks
+      .filter((check) => policy.schemaChecks.has(check.name))
+      .every((check) => check.ok);
     results.push({
       id: sample.id,
       name: sample.name,
       scene: sample.scene,
       prompt: sample.prompt,
-      passed: evaluation.passed,
+      // passed 保留「结构合法」语义（漂移看板依赖它）
+      passed: schemaValid,
+      schemaValid,
+      usable: evaluation.passed,
       failed: failed.map((item) => item.name),
+      observations: softFailed.map((item) => item.name),
+      // 渲染三态：not_run / passed / failed / inconclusive（前端自身异常或环境取不到数据）
+      renderStatus: (() => {
+        const applied = applyReport && applyReport[sample.id];
+        if (!applied) return 'not_run';
+        if (applied.inconclusive) return 'inconclusive';
+        return applied.passed ? 'passed' : 'failed';
+      })(),
       checks: evaluation.checks,
       usage: run.done ? run.done.usage : null,
       latencyMs: run.totalMs,
@@ -830,13 +1496,188 @@ async function main() {
       // 写盘时由 stripSchemas() 剔掉，避免产物 JSON 膨胀到几十 MB。
       schema: run.done && run.done.result ? (run.done.result.schema || null) : null
     });
+      // 每跑完一条就上报：进度条才有东西可动。
+      // 同时借这次响应的 status 感知「用户已取消」——一条用例一次请求，
+      // 既报了进度又当了取消检查点，不多花一次往返。
+      if (claimedTask && claimToken) {
+        doneCount++;
+        const reported = await reportTask(claimToken, claimedTask.taskId, runnerId, {
+          done: doneCount,
+          total: totalCount,
+          stage: 'generate'
+        });
+        if (reported.task && reported.task.status === 'cancelled') {
+          console.log('\n[task] 任务已被取消，停止执行（已跑的用例结果不入库）');
+          process.exit(0);
+        }
+      }
+    }
+    rounds.push({
+      round,
+      total: results.length,
+      passed: results.filter((item) => item.schemaValid).length,
+      usable: results.filter((item) => item.usable).length,
+      passedCases: results.filter((item) => item.schemaValid).map((item) => item.id),
+      failedCases: results.filter((item) => !item.schemaValid).map((item) => item.id),
+      // 累计告警码：这是判断"有没有变好"最稳的依据。
+      // 单次通过率受随机性影响 ±2 条，而多轮累计的错误码计数稳定得多。
+      errorCodes: (() => {
+        const codes = {};
+        for (const item of results) {
+          const validation = item.validation || {};
+          for (const issue of [...(validation.errors || []), ...(validation.warnings || [])]) {
+            if (issue && issue.code) {
+              codes[issue.code] = (codes[issue.code] || 0) + 1;
+            }
+          }
+        }
+        return codes;
+      })()
+    });
+    if (claimedTask && claimToken) {
+      // 轮末不再单独上报：进度已经逐条报过了（见内层循环），
+      // 这里再报一次只会重复计数、让 done 原地跳一下。
+      console.log(`[task] 第 ${round} 轮完成（累计 ${doneCount}/${totalCount}）`);
+    }
   }
+
+  /**
+   * 稳定性：多轮之间的波动 + **每条用例的 flip 率**。
+   * <p>
+   * 为什么必须有 per-case：只给整体的 `spread` 只能回答"这次稳不稳"，
+   * 回答不了"哪条用例不稳"。而后者才是行动依据——实测 G03（图表系列类型）
+   * 是长期顽疾，G08/G01 是"改好规则后就消失"的偶发，两者修法完全不同。
+   * <p>
+   * `flakyCases` = 多轮里既有通过又有失败的用例；`alwaysFailedCases` = 全败。
+   * 这两个集合比"通过率 7/11"有用得多。
+   */
+  const stability = repeatTimes > 1 ? (() => {
+    const roundPassCounts = rounds.map((item) => item.passed);
+    // 每条用例在几轮里过了几次
+    const perCase = new Map();
+    for (const round of rounds) {
+      const passed = new Set(round.passedCases || []);
+      for (const id of [...(round.passedCases || []), ...(round.failedCases || [])]) {
+        const slot = perCase.get(id) || { pass: 0, total: 0 };
+        slot.total += 1;
+        if (passed.has(id)) {
+          slot.pass += 1;
+        }
+        perCase.set(id, slot);
+      }
+    }
+    const flakyCases = [];
+    const alwaysFailedCases = [];
+    const cases = [];
+    for (const [caseId, slot] of perCase) {
+      const flaky = slot.pass > 0 && slot.pass < slot.total;
+      if (flaky) {
+        flakyCases.push(caseId);
+      }
+      if (slot.pass === 0) {
+        alwaysFailedCases.push(caseId);
+      }
+      cases.push({ caseId, passed: slot.pass, total: slot.total, flaky });
+    }
+    // 多轮累计告警码：判断改进应主要看它，而不是单次通过率
+    const errorCodes = {};
+    for (const round of rounds) {
+      for (const [code, count] of Object.entries(round.errorCodes || {})) {
+        errorCodes[code] = (errorCodes[code] || 0) + count;
+      }
+    }
+    return {
+      repeat: repeatTimes,
+      rounds: rounds.map((item) => `${item.passed}/${item.total}`),
+      min: Math.min(...roundPassCounts),
+      max: Math.max(...roundPassCounts),
+      spread: Math.max(...roundPassCounts) - Math.min(...roundPassCounts),
+      median: [...roundPassCounts].sort((a, b) => a - b)[Math.floor(roundPassCounts.length / 2)],
+      flakyCases,
+      alwaysFailedCases,
+      errorCodes,
+      cases
+    };
+  })() : null;
+  // passed 现在等于「可用」：只有 USABILITY_CHECKS 里那几项算数。
+  // observations 统计观察项（组件选型 / 具体接口 / 字段名 …）未达的条数 ——
+  // 它是趋势参考，不参与成败判定，避免用例换了业务域就整片变红。
+  const observationGaps = results.reduce((sum, item) => sum
+    + (item.checks || []).filter((check) => check.severity === 'soft' && !check.ok).length, 0);
+  const observationCases = results.filter((item) => (item.checks || [])
+    .some((check) => check.severity === 'soft' && !check.ok)).length;
+  const renderInconclusive = results.filter((item) => item.renderStatus === 'inconclusive').length;
+  const usable = results.filter((item) => item.usable).length;
+  const schemaValidCount = results.filter((item) => item.schemaValid).length;
+  const usableRate = results.length ? Number((usable / results.length).toFixed(4)) : null;
+
+  /**
+   * 应用烟测段：只有**真渲染过**的用例进分母。
+   * <p>
+   * 没跑烟测时 total=0，看板显示「—」而不是 0%——
+   * 0/0 的真实含义是"没测"，显示成 0% 会被读成"测了 11 条全失败"，那是完全相反的信号。
+   */
+  const applySegment = (() => {
+    const ran = results.filter((item) =>
+      item.renderStatus === 'passed' || item.renderStatus === 'failed');
+    const passed = results.filter((item) => item.renderStatus === 'passed').length;
+    return {
+      generatedAt: new Date().toISOString(),
+      total: ran.length,
+      passed,
+      failed: ran.length - passed,
+      inconclusive: renderInconclusive,
+      notRun: results.filter((item) => item.renderStatus === 'not_run').length,
+      cases: results
+        .filter((item) => item.renderStatus !== 'not_run')
+        .map((item) => ({ caseId: item.id, status: item.renderStatus }))
+    };
+  })();
+
+  /**
+   * 发布门槛：判据在库里（usableChecks / minUsableRate / allowedUnusableCases），不在代码里。
+   * <p>
+   * 为什么必须发布这个段：看板与告警都读 `gatePassed`。不发的话它恒为 false，
+   * 于是 `unhealthy = !gatePassed || ...` **永远为真** —— 配了 webhook 就会每次告警，
+   * 告警因"永远不健康"被彻底忽略，等于没有告警。
+   */
+  const gateSegment = (() => {
+    const blocked = results.filter((item) => !item.usable && !policy.allowedUnusableCases.has(item.id));
+    const rateOk = policy.minUsableRate == null || (usableRate ?? 0) >= policy.minUsableRate;
+    return {
+      passed: blocked.length === 0 && rateOk,
+      usableRate,
+      minUsableRate: policy.minUsableRate,
+      policyVersion: policy.version,
+      blockedCases: blocked.map((item) => item.id),
+      allowedUnusableCases: [...policy.allowedUnusableCases]
+    };
+  })();
+
   const summary = {
     version: data.version,
     generatedAt: new Date().toISOString(),
     total: results.length,
-    passed: results.filter((item) => item.passed).length,
-    failed: results.filter((item) => !item.passed).length,
+    passed: schemaValidCount,
+    failed: results.length - schemaValidCount,
+    usable,
+    usableRate,
+    apply: applySegment,
+    gate: gateSegment,
+    // 多轮才有：单次数字不能用来判断改进（实测波动 5 条）
+    rounds,
+    stability,
+    observationGaps,
+    observationCases,
+    renderInconclusive,
+    /**
+     * 指标口径版本。改了「什么算通过」就 +1，前端据此断开趋势线。
+     * v1（旧）= passed 是「业务断言全过」，绑死单一业务域；
+     * v2 = 拆成 schemaValid（结构）与 usable（可用：结构+有数据来源+真渲染）；
+     * v3 = 补 apply/gate、能力规则 L3、多轮 stability、四版本号。
+     * 不标记的话，新旧 run 的比率会画在同一条线上，看起来像质量突变。
+     */
+    metricVersion: 3,
     results
   };
   // 写盘时剥掉 schema：产物是给人看/给 CI 存档的，几十 MB 的 schema 不适合进 JSON。
@@ -846,9 +1687,48 @@ async function main() {
     results: summary.results.map(({ schema, ...rest }) => rest)
   };
   await writeFile(outFile, JSON.stringify(onDisk, null, 2), 'utf8');
-  console.log(`\n通过 ${summary.passed}/${summary.total}，结果：${outFile}`);
+  const rate = summary.usableRate == null ? '-' : `${(summary.usableRate * 100).toFixed(1)}%`;
+  console.log(`\n可用 ${summary.usable}/${summary.total}（可用率 ${rate}）`
+    + `｜ 结构合法 ${summary.passed}/${summary.total}`);
+  console.log(`观察项未达 ${summary.observationGaps} 条，分布在 ${summary.observationCases}/${summary.total} 条用例`
+    + '（组件选型 / 具体接口 / 字段名等，只作趋势参考，不决定成败）');
+  console.log(`结果：${outFile}`);
 
   await publishRun(summary, data.version);
+  if (claimedTask && claimToken) {
+    // 终态必须上报，且**必须确认成功**：不报的话任务永远停在 running，
+    // 页面进度条一直转；更糟的是租约过期后又被下一个 runner 领走，
+    // 同样的 11 条白跑一遍（实测发生过：14:38 那次"上报"其实失败了，14:58 又被领走）。
+    // 所以这里重试 3 次（间隔递增），失败时把话说明白，不假装成功。
+    const terminal = {
+      status: summary.failed ? 'failed' : 'succeeded',
+      done: summary.total * repeatTimes,
+      total: summary.total * repeatTimes,
+      stage: 'done',
+      runId: evalRunId,
+      error: summary.failed ? `${summary.failed} 条用例未通过结构校验` : null
+    };
+    let reported = { ok: false, task: null };
+    for (let attempt = 1; attempt <= 3; attempt++) {
+      reported = await reportTask(claimToken, claimedTask.taskId, runnerId, terminal);
+      if (reported.ok) {
+        break;
+      }
+      if (attempt < 3) {
+        const waitMs = attempt * 2000;
+        console.warn(`[task] 终态上报失败（第 ${attempt}/3 次），${waitMs / 1000}s 后重试`);
+        await new Promise((resolve) => setTimeout(resolve, waitMs));
+      }
+    }
+    if (reported.ok) {
+      console.log(`[task] 终态已入库 taskId=${claimedTask.taskId} runId=${evalRunId}`
+        + `（${terminal.status}）`);
+    } else {
+      // 说清后果：任务停在 running → 租约到期后会被重跑，白烧一次 token
+      console.error(`[task] ⚠️ 终态上报 3 次全部失败，taskId=${claimedTask.taskId} 会停在 running；`
+        + '租约到期后可能被重新领走重跑。请到页面取消该任务，或手工改状态');
+    }
+  }
   process.exit(summary.failed ? 2 : 0);
 }
 
@@ -869,11 +1749,9 @@ async function publishRun(summary, version) {
     console.warn('[publish] 没有可用 token，跳过入库（设 FREE_AGENT_TEST_USER/PASSWORD 或传 --token）');
     return;
   }
-  // runId 用「日期-时分秒」，与历史磁盘产物的目录命名保持一致，便于两端对得上
-  const stamp = new Date();
-  const pad = (n) => String(n).padStart(2, '0');
-  const runId = `${stamp.getFullYear()}-${pad(stamp.getMonth() + 1)}-${pad(stamp.getDate())}`
-    + `-${pad(stamp.getHours())}${pad(stamp.getMinutes())}${pad(stamp.getSeconds())}`;
+  // 复用启动时定下的 evalRunId：埋点的 source=eval 标记就是按它打的，
+  // 这里再算一次会让"哪批观测属于哪次评测"对不上。
+  const runId = evalRunId;
 
   const currentSchemas = collectSchemas(summary);
   const drift = await compareWithBaseline(summary, currentSchemas, publishToken, version);
@@ -881,27 +1759,61 @@ async function publishRun(summary, version) {
   const payload = {
     runId,
     generatedAt: summary.generatedAt,
+    // 四个版本号：历史结论可复现的前提（"当时用的是哪套口径"）
+    policyVersion: runtimePolicy ? runtimePolicy.version : null,
+    capabilityRuleVersion,
+    caseSetVersion: version,
+    evaluatorVersion: EVALUATOR_VERSION,
+    // apply / gate 两段以前**从来不发**，后果是两个：
+    //  ① 看板「应用通过率」恒为「—」，即使烟测跑过也没有数；
+    //  ② gatePassed 恒 false → 告警的 unhealthy 条件永远成立 → 配了 webhook 就每次告警，
+    //     告警因"永远不健康"被忽略，等于没有告警。
+    apply: summary.apply,
+    gate: summary.gate,
     // schema 段是看板的主要数据源：passed/total 与逐用例明细都从这里读
     schema: {
       version,
       generatedAt: summary.generatedAt,
       total: summary.total,
+      // passed = 结构/引用合法数（漂移看板的「Schema 通过率」读它）
       passed: summary.passed,
       failed: summary.failed,
+      // usable = 用户拿到能不能用（结构合法 + 有数据来源 + 真渲染通过）
+      usable: summary.usable,
+      usableRate: summary.usableRate,
+      metricVersion: summary.metricVersion,
+      renderInconclusive: summary.renderInconclusive,
+      // 多轮稳定性：单次通过率不可用于判断改进，页面要显示"波动 ±N"
+      rounds: summary.rounds,
+      stability: summary.stability,
+      // 观察项：组件选型 / 具体接口 / 字段名等，只作趋势，不参与成败
+      observationGaps: summary.observationGaps,
+      observationCases: summary.observationCases,
       cases: summary.results.map((item) => ({
         id: item.id,
         name: item.name,
         passed: item.passed,
+        schemaValid: item.schemaValid,
+        usable: item.usable,
         failed: item.failed,
+        observations: item.observations,
         latencyMs: item.latencyMs,
         repairRounds: item.repairRounds,
         usage: item.usage,
         // 校验明细必须一起入库：否则事后只能看到「这条没过」，
         // 查不出「哪个属性、哪个码」——改提示词或修契约就只能靠猜。
         validation: item.validation,
-        // 只存失败断言的名字，快速看出「因为哪几条没过」
+        // 只存失败断言的名字，快速看出「因为哪几条没过」。
+        // ⚠️ 包含 soft 观察项（api: / field: / metric: 等）：它们"未达"不代表用例失败。
+        // 所以归因**不能**用它判断"哪些用例失败了"，否则会出现
+        // 「schema 2/2 全过、归因却说 2 条失败」这种自相矛盾的看板。
         failedChecks: (item.checks || [])
           .filter((check) => !check.ok)
+          .map((check) => check.name),
+        // 硬失败断言（severity !== soft）才是"这条用例为什么没过"。
+        // 归因优先读这个字段；老 run 没有它时退回 failedChecks。
+        failedHardChecks: (item.checks || [])
+          .filter((check) => !check.ok && check.severity !== 'soft')
           .map((check) => check.name)
       }))
     }
@@ -978,7 +1890,12 @@ async function compareWithBaseline(summary, currentSchemas, publishToken, versio
     console.log('[drift] 库里还没有基线，本次跳过比对（已把本次存为新基线）');
     return null;
   }
-  const allowedBreaking = allowedBreakingCases();
+  const allowedBreaking = resolveAllowedBreaking();
+  const driftThreshold = resolveDriftThreshold();
+  console.log(`[drift] 口径：threshold=${driftThreshold}`
+    + `｜豁免 ${allowedBreaking.length ? allowedBreaking.join(',') : '（无）'}`
+    + `｜来源 ${args.get('drift-threshold') != null || args.get('allowed-breaking') != null
+      ? '命令行覆盖' : '判据（库）'}`);
   const results = [];
   for (const item of summary.results) {
     const current = currentSchemas[item.id];

@@ -44,4 +44,21 @@ public class EvalRunPublishDTO {
 
     @Schema(description = "用例漂移明细：caseId → {driftScore, stable, breaking[], warnings[], info[]}")
     private Map<String, JsonNode> cases;
+
+    /**
+     * 以下四个版本号让历史结论可复现：三个月后回看一次评测，
+     * 能知道"当时用的是哪套口径"。只有 caseSetVersion 是不够的——
+     * 判据、能力规则、评测器本身都会变，而它们直接决定"什么样算通过"。
+     */
+    @Schema(description = "质量判据版本（ai_eval_policy.version）")
+    private String policyVersion;
+
+    @Schema(description = "能力规则版本（ai_eval_capability_rules.version）")
+    private String capabilityRuleVersion;
+
+    @Schema(description = "用例集版本（冗余自 schema 段，便于检索）")
+    private String caseSetVersion;
+
+    @Schema(description = "评测器版本（脚本内的常量，口径变化时 +1）")
+    private String evaluatorVersion;
 }

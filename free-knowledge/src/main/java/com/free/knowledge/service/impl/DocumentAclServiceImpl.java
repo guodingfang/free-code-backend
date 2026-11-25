@@ -120,13 +120,13 @@ public class DocumentAclServiceImpl implements com.free.knowledge.service.Docume
 
     public void assertRead(Long documentId) {
         if (!canRead(document(documentId))) {
-            throw new BusinessException(ResultCode.FORBIDDEN, "没有文档权限: view");
+            throw new BusinessException(ResultCode.NO_PERMISSION, "没有文档权限: view");
         }
     }
 
     public void assertEdit(Long documentId) {
         if (!canEdit(document(documentId))) {
-            throw new BusinessException(ResultCode.FORBIDDEN, "没有文档权限: edit");
+            throw new BusinessException(ResultCode.NO_PERMISSION, "没有文档权限: edit");
         }
     }
 
@@ -171,7 +171,7 @@ public class DocumentAclServiceImpl implements com.free.knowledge.service.Docume
                 && document.getOwnerId().equals(UserContext.getUserId()))) {
             return;
         }
-        throw new BusinessException(ResultCode.FORBIDDEN, "只有文档所有者或管理员可以管理权限");
+        throw new BusinessException(ResultCode.NO_PERMISSION, "只有文档所有者或管理员可以管理权限");
     }
 
     public boolean isAdmin() {

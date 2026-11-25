@@ -22,6 +22,13 @@ public class RouteConfig {
     @Value("${agent.response-timeout-ms:600000}")
     private long agentResponseTimeoutMs;
 
+    // 知识库的语雀 / Confluence 同步是同步接口：实测 limit=200 单批约 143–185s，
+    // 整库 374 篇分两批约 3–6 分钟。这里与 agent 同宽显式放宽。
+    // 不配时 Spring Cloud Gateway 默认不限响应时长，但一旦有人加了全局
+    // spring.cloud.gateway.httpclient.response-timeout，这类长请求会被静默截断。
+    @Value("${knowledge.response-timeout-ms:600000}")
+    private long knowledgeResponseTimeoutMs;
+
     @Bean
     public RouteLocator customRoutes(RouteLocatorBuilder builder) {
         return builder.routes()
@@ -128,9 +135,12 @@ public class RouteConfig {
                 // ===== free-knowledge 路由 =====
 
                 // 17. /api/knowledge/** → free-knowledge（必须过 JWT，不加入白名单）
+                //     含 /documents/yuque|confluence/sync 这类长同步（实测 3–6 分钟），
+                //     路由级超时显式放宽到 knowledgeResponseTimeoutMs。
                 .route("knowledge", r -> r
                         .path("/api/knowledge/**")
                         .filters(f -> f.stripPrefix(0))
+                        .metadata(Map.of("response-timeout", knowledgeResponseTimeoutMs))
                         .uri("lb://free-knowledge"))
 
                 // ===== free-ai 路由 =====

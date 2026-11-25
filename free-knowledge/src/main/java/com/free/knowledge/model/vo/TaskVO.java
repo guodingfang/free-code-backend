@@ -29,4 +29,10 @@ public class TaskVO {
     private LocalDateTime createdAt;
     private LocalDateTime updatedAt;
     private LocalDateTime finishedAt;
+
+    /**
+     * 仅 enqueue 返回：true 表示命中了幂等键，本次没有新建任务，
+     * 返回的是已存在那条（status 是它当前状态，可能已是 succeeded）。
+     */
+    private Boolean deduplicated;
 }

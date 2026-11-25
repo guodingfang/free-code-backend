@@ -19,7 +19,10 @@ jobs:
       # 改用 run-p2-generation-eval.mjs：
       #   取库里的用例 → 生成 → 与库里的基线比对漂移 → publish 结果与基线
       # 旧的 live-gate.mjs 走 scene=page_generate，而 Agent 实际走 page_generate_from_plan，
-      # 结论对不上真实链路；且它依赖的 drift.mjs / ci-gate.mjs / apply-smoke 已移除。
+      # 结论对不上真实链路；它依赖的 drift.mjs / ci-gate.mjs 已移除。
+      # ⚠️ apply-smoke.mjs 仍然存在且是 full 模式的浏览器烟测入口，只是**不在本 job 里跑**
+      #    （它需要 Chrome + 可访问编辑器，self-hosted runner 未必具备）。
+      #    本 job 只跑 struct 模式，所以 applyTotal 会是 0、看板显示「应用烟测未运行」——这是预期。
       # 需要环境变量：FREE_AGENT_TEST_USER / FREE_AGENT_TEST_PASSWORD（网关登录换取 token）
       - name: Run golden-set eval
         env:

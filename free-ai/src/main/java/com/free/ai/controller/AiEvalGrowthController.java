@@ -31,18 +31,24 @@ public class AiEvalGrowthController {
     private final EvalGrowthService evalGrowthService;
 
     @Operation(summary = "成长汇总",
-            description = "窗口内：零错率、平均警告数、类型问题比例、平均自修轮数。"
-                    + "无数据时字段为 null 而非报错，前端据此显示空态")
+            description = "窗口内：尝试数 / 成功率 / 零错率 / 一次成型率 / 平均告警 / 类型问题比例 / 平均自修轮数。"
+                    + "无数据时比率字段为 null 而非报错，前端据此显示空态。"
+                    + "scene 支持前缀（如 page_），不传为全部场景；"
+                    + "includeEval 默认 false —— 评测流量走同一接口，混进来会污染线上指标")
     @GetMapping("/summary")
-    public R<?> summary(@RequestParam(defaultValue = "7") int days) {
-        return R.ok(evalGrowthService.summary(days));
+    public R<?> summary(@RequestParam(defaultValue = "7") int days,
+                        @RequestParam(required = false) String scene,
+                        @RequestParam(defaultValue = "false") boolean includeEval) {
+        return R.ok(evalGrowthService.summary(days, scene, includeEval));
     }
 
     @Operation(summary = "成长趋势",
             description = "按天聚合的趋势点，日期正序；fingerprintHash 变化说明环境变更，"
-                    + "前端必须在变化处断开折线，否则趋势是假的")
+                    + "前端必须在变化处断开折线，否则趋势是假的。scene / includeEval 语义同 summary")
     @GetMapping("/trend")
-    public R<?> trend(@RequestParam(defaultValue = "30") int days) {
-        return R.ok(evalGrowthService.trend(days));
+    public R<?> trend(@RequestParam(defaultValue = "30") int days,
+                      @RequestParam(required = false) String scene,
+                      @RequestParam(defaultValue = "false") boolean includeEval) {
+        return R.ok(evalGrowthService.trend(days, scene, includeEval));
     }
 }

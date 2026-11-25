@@ -57,6 +57,14 @@ ai:
       enabled: ${AI_EVAL_DAILY_ENABLED:true}
       cron: ${AI_EVAL_DAILY_CRON:0 10 2 * * *}
       alert-error-free-rate: 0.6
+  quality:
+    # 建议效果回写：采纳建议 7 天后，取目标维度的当前值判断"到底有没有用"。
+    # 这是自成长闭环最容易漏的一环——没有回写，"采纳"就只是个状态变更，
+    # 下次看到同样问题无法判断上次改动是否有效。
+    # 开销：只读 Mongo + 一次聚合，不调模型。
+    effect:
+      enabled: ${AI_QUALITY_EFFECT_ENABLED:true}
+      cron: ${AI_QUALITY_EFFECT_CRON:0 20 3 * * *}
   provider:
     # 仅用于 /api/ai/config 展示；协议固定为标准 `/chat/completions` 对话接口
     name: ${AI_PROVIDER_NAME:chat-completions}

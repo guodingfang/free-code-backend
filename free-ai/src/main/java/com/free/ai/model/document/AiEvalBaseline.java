@@ -43,6 +43,15 @@ public class AiEvalBaseline {
 
     private Integer caseCount;
 
+    /**
+     * 本次是**子集运行**时，合并进来的上一份基线的 runId；全量运行为 null。
+     * <p>
+     * 为什么需要记：子集跑只产出几条 schema，直接整体替换会把其余用例的比对基准抹掉
+     * （历史上用 {@code --only=P2-G09} 调试，把 11 条基线覆盖成了 1 条，漂移结论从此不可用）。
+     * 现在改为按 caseId 合并，这个字段让"这份基线是从哪份合过来的"可追溯。
+     */
+    private String mergedFromRunId;
+
     private String savedBy;
 
     private LocalDateTime createdAt;

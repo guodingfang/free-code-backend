@@ -170,7 +170,8 @@ public class PageAclServiceImpl implements com.free.page.service.PageAclService 
                 return;
             }
         }
-        throw new BusinessException(ResultCode.FORBIDDEN, "没有页面权限: " + required);
+        // 资源级拒绝也是「真没权限」：重登无用，前端应提示联系管理员（1004 而非 1003）
+        throw new BusinessException(ResultCode.NO_PERMISSION, "没有页面权限: " + required);
     }
 
     private boolean matches(PgPageAcl acl, Long userId, Set<Long> roleIds) {
@@ -191,7 +192,7 @@ public class PageAclServiceImpl implements com.free.page.service.PageAclService 
 
     private void assertOwnerOrAdmin(PageAclContext context) {
         if (!isOwnerOrAdmin(context)) {
-            throw new BusinessException(ResultCode.FORBIDDEN, "只有页面所有者或管理员可以管理权限");
+            throw new BusinessException(ResultCode.NO_PERMISSION, "只有页面所有者或管理员可以管理权限");
         }
     }
 

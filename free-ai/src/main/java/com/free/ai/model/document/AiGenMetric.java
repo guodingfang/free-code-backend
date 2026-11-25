@@ -25,11 +25,62 @@ public class AiGenMetric {
     @Id
     private String id;
 
+    /** {@link #outcome} 的取值常量，避免各处拼字符串拼错 */
+    public static final String OUTCOME_SUCCESS = "success";
+    public static final String OUTCOME_TIMEOUT = "timeout";
+    public static final String OUTCOME_EMPTY = "empty";
+    public static final String OUTCOME_ERROR = "error";
+    public static final String OUTCOME_CANCELLED = "cancelled";
+
+    /** {@link #source} 的取值常量 */
+    public static final String SOURCE_USER = "user";
+    public static final String SOURCE_EVAL = "eval";
+
+    /** {@link #adoption} 的取值常量 */
+    public static final String ADOPTION_AS_IS = "asIs";
+    public static final String ADOPTION_EDITED = "edited";
+    public static final String ADOPTION_DISCARDED = "discarded";
+
     /** AI 场景码，如 page_generate_from_plan / page_generate / page_modify */
     @Indexed
     private String scene;
 
     private Long userId;
+
+    /**
+     * 本次生成的**结果状态**：{@code success} / {@code timeout} / {@code empty} / {@code error} /
+     * {@code cancelled}。
+     * <p>
+     * 为什么必须有：早期只有「成功收尾」才写埋点，超时 / 空响应 / 上游异常在收尾前就 return 了。
+     * 于是 {@code sampleCount} 的真实语义是「成功完成的生成数」而不是「生成尝试数」——
+     * 一天 10 次请求 3 次超时，库里只有 7 条，零错率可能 100%，而用户体感是「十次错三次」。
+     * 这不是误差，是反向信号。失败也必须落一条，才能算成功率。
+     * <p>
+     * 历史数据没有这个字段（读取时按 {@code success} 兜底），所以聚合要兼容 null。
+     */
+    @Indexed
+    private String outcome;
+
+    /**
+     * 观测来源：{@code user}（真实用户生成）/ {@code eval}（评测脚本）。
+     * <p>
+     * 为什么必须分开：评测脚本走的是和生产**完全相同**的 /api/ai/chat/stream，
+     * 不区分来源的话，每跑一次全量评测就往线上指标里塞 11 条样本，
+     * 把结构合法率、采用率拉向评测环境的水平。跑三轮全量，线上指标就被自己的评测淹了。
+     * <p>
+     * 判定方式：请求头 {@code X-Eval-Run-Id} 存在即为 eval，见 {@code EvalContext}。
+     */
+    @Indexed
+    private String source;
+
+    /**
+     * 失败原因摘要（如 {@code "1200: AI 生成超时"}）；成功时为 null。
+     * <p>
+     * 与 {@link #errorCodes} 不是一回事：后者是**校验**错误码（PROP_TYPE 等），
+     * 只在成功解析后有值。失败样本没有校验结果，需要单独一个字段说明为什么没拿到结果，
+     * 否则「失败 30%」这句话无法下钻，也归不了因。
+     */
+    private String errorMessage;
 
     /** 校验错误数；结构化场景恒为 0 */
     private int errorCount;
@@ -54,6 +105,56 @@ public class AiGenMetric {
 
     /** 自动修复的轮数 */
     private int repairRounds;
+
+    /**
+     * 会话与消息 id：把一次生成和「用户最后怎么用它的」对上。
+     * <p>
+     * 为什么必须存：采用率是唯一能回答「质量行不行」的信号——结构合法只说明能编译，
+     * 只有人真的点了保存才说明有用。前端保存页面时只能拿到消息 id，
+     * 没有这两个字段就无法把"采用"回写到具体那次生成上。
+     */
+    @Indexed
+    private String conversationId;
+
+    @Indexed
+    private String assistantMessageId;
+
+    /**
+     * 上游编排层（free-agent）的追踪 id，来自请求头 {@code X-Trace-Id}。
+     * <p>
+     * 前端在编辑器里只拿得到 Agent 的 {@code runId}，拿不到本服务的
+     * {@code assistantMessageId}。没有这根线，采用率就挂不回质量指标。
+     * 一次 Agent 运行可能产生多条观测（plan / generate / repair），
+     * 所以查的时候取**最近一条**——用户采纳的是最后一版页面。
+     */
+    @Indexed
+    private String traceId;
+
+    /**
+     * 采用结果：{@code asIs}（原样采用）/ {@code edited}（改后采用）/ {@code discarded}（丢弃）。
+     * <p>
+     * null 表示前端还没上报（老数据或用户还没离开页面）。
+     * 同一指标只记最终结果：用户先改后丢，应记 discarded。
+     */
+    private String adoption;
+
+    /** 改动比例 0~1（仅 {@code edited} 时有意义）；用于区分"小修"与"重写" */
+    private Double editedRatio;
+
+    /**
+     * 本轮注入的知识引用数（Plan 链路的 citations）。
+     * <p>
+     * 知识库有没有用，只能靠对比：有引用组 vs 无引用组 的质量差（{@code citationUplift}）。
+     * 没有这个数，"知识库提升了质量"永远只是信仰。
+     */
+    private int citationCount;
+
+    /**
+     * 本轮命中的范例数（参考页面里来自范例池的条数）。
+     * <p>
+     * 与 {@link #citationCount} 同理，用来算 {@code exemplarUplift}。
+     */
+    private int exemplarHitCount;
 
     /** 解析修复是否发生过（JSON 不合法被再次要求修复） */
     private boolean parseRepaired;

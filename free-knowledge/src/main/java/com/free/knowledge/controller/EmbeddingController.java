@@ -1,6 +1,7 @@
 package com.free.knowledge.controller;
 
 import com.free.common.core.R;
+import com.free.common.security.RequirePerm;
 import com.free.common.security.UserContext;
 import com.free.knowledge.model.dto.EmbeddingRebuildDTO;
 import com.free.knowledge.model.vo.EmbeddingProbeVO;
@@ -44,6 +45,7 @@ public class EmbeddingController {
             description = "同步扫描当前版本切块，调用 embedding 并写入 Qdrant，落 jobType=embed 任务记录；"
                     + "单次上限由 knowledge.embedding.max-chunks-per-run 控制，超出返回 1001。"
                     + "force=false 时只处理未嵌入、失败或模型/维度与配置不一致的切块")
+    @RequirePerm("knowledge:ops:manage")
     @PostMapping("/rebuild")
     public R<EmbeddingRebuildResultVO> rebuild(@RequestBody(required = false) EmbeddingRebuildDTO dto) {
         return R.ok(embeddingService.rebuild(dto, UserContext.getUserId(), UserContext.getUsername()));

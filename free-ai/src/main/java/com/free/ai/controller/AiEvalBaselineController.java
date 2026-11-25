@@ -58,10 +58,10 @@ public class AiEvalBaselineController {
     }
 
     @Operation(summary = "保存基线",
-            description = "body: {runId, caseSetVersion, generatedAt, expectedCaseCount, "
-                    + "allowPartial, schemas:{caseId: PageSchema}}；同 runId 重复保存为覆盖。"
-                    + "expectedCaseCount 小于生效用例集条数时会被拒绝（防止用 --only 跑一条就覆盖整集基线，"
-                    + "导致其余用例的漂移比对静默跳过）；确实要存子集基线时传 allowPartial=true。"
+            description = "body: {runId, caseSetVersion, generatedAt, expectedCaseCount, schemas:{caseId: PageSchema}}；"
+                    + "同 runId 重复保存为覆盖。**子集运行会自动合并**：expectedCaseCount 小于生效用例集条数时，"
+                    + "本次产出的用例覆盖到上一份基线上，其余原样保留（早期是拒绝保存，但调试跑本身合法，"
+                    + "且已被污染的历史数据不会因此恢复）。wholeRun=false 时响应带 mergedFromRunId。"
                     + "体积较大（每 run 上百 KB），只存结构不存提示词")
     @RequirePerm("ai:eval:manage")
     @PostMapping("/save")

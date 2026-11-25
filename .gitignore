@@ -45,3 +45,11 @@ logs/
 
 ### scripts/run-*.ps1 -Detach 的 pid 与日志（本地产物，禁止提交） ###
 .run/
+
+### 评测运行产物 ###
+# run-p2-generation-eval.mjs 的 --out 默认落在脚本目录（纯文件名按脚本目录解析），
+# 那是**运行产物**不是源码：一次全量跑就会写出一份，别让它进 git。
+# p2-generation-golden-set.json 是导入种子的真源，必须保留。
+scripts/eval/*.json
+!scripts/eval/p2-generation-golden-set.json
+

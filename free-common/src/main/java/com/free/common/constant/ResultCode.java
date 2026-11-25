@@ -14,7 +14,16 @@ public enum ResultCode {
     SUCCESS(0, "成功"),
     PARAM_ERROR(1001, "参数校验失败"),
     UNAUTHORIZED(1002, "未认证 / token 无效或过期"),
-    FORBIDDEN(1003, "无权限"),
+    /**
+     * 权限缓存未同步：{@code sys:perm:{userId}} 未命中（TTL 2h，只在登录 / {@code GET /auth/user} 时写入）。
+     * 前端应引导重新登录刷新权限快照 —— 重新登录后仍有问题才会落到 {@link #NO_PERMISSION}。
+     */
+    FORBIDDEN(1003, "权限未同步，请重新登录"),
+    /**
+     * 确实没有该权限：功能权限码缺失（{@code @RequirePerm}）或资源级 ACL 拒绝。
+     * 重新登录无用，前端应提示联系管理员分配，不要引导重登。
+     */
+    NO_PERMISSION(1004, "无该功能权限"),
     NOT_FOUND(1100, "资源不存在"),
     ALREADY_EXISTS(1101, "资源已存在"),
     REFERENCE_CONFLICT(1102, "存在关联引用"),

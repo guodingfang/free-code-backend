@@ -24,11 +24,17 @@ public class UserContextInterceptor implements HandlerInterceptor {
             } catch (NumberFormatException ignored) {
             }
         }
+        // 评测流量标记：只读头，不做校验。缺失即为真实用户流量。
+        EvalContext.set(request.getHeader(EvalContext.HEADER_EVAL_RUN_ID));
+        // 上游追踪 id：Agent 传自己的 runId 过来，采用率上报靠它精确命中这一次生成
+        TraceContext.set(request.getHeader(TraceContext.HEADER_TRACE_ID));
         return true;
     }
 
     @Override
     public void afterCompletion(HttpServletRequest request, HttpServletResponse response, Object handler, Exception ex) {
         UserContext.clear();
+        EvalContext.clear();
+        TraceContext.clear();
     }
 }

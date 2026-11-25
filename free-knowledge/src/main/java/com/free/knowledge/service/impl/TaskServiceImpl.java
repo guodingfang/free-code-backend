@@ -1,12 +1,14 @@
 package com.free.knowledge.service.impl;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+import com.baomidou.mybatisplus.core.toolkit.Wrappers;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.free.common.constant.ResultCode;
 import com.free.common.core.PageResult;
 import com.free.common.exception.BusinessException;
+import com.free.knowledge.mapper.RqDocumentMapper;
 import com.free.knowledge.mapper.RqTaskMapper;
 import com.free.knowledge.model.dto.TaskEnqueueDTO;
 import com.free.knowledge.model.dto.TaskListDTO;
@@ -17,6 +19,7 @@ import com.free.knowledge.service.TaskService;
 import com.free.knowledge.service.support.TaskTypes;
 import com.free.knowledge.util.HashUtils;
 import lombok.RequiredArgsConstructor;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -24,13 +27,23 @@ import org.springframework.transaction.annotation.Transactional;
 import java.time.Duration;
 import java.time.LocalDateTime;
 import java.util.List;
+import java.util.Set;
 
 @Service
 @RequiredArgsConstructor
 public class TaskServiceImpl implements TaskService {
 
+    /** 目标在 free-knowledge 自己的库里，入队前可以廉价校验 —— 避免排进一个必然失败的任务 */
+    private static final Set<String> DOCUMENT_TARGET_TYPES = Set.of(
+            TaskTypes.DOCUMENT_REINDEX, TaskTypes.EMBEDDING_REBUILD);
+
     private final RqTaskMapper taskMapper;
+    private final RqDocumentMapper documentMapper;
     private final ObjectMapper objectMapper;
+
+    /** 失败任务保留更久：它是唯一的失败证据，清掉就再也查不到原因了 */
+    @Value("${knowledge.task.failed-retention-days:90}")
+    private int failedRetentionDays;
 
     @Override
     @Transactional
@@ -42,6 +55,7 @@ public class TaskServiceImpl implements TaskService {
         if (dto.getBizId() == null && !TaskTypes.DOCUMENT_IMPORT.equals(type)) {
             throw new BusinessException(ResultCode.PARAM_ERROR, "bizId 不能为空");
         }
+        requireTargetExists(type, dto.getBizId());
         String payloadJson = dto.getPayload() == null ? null : dto.getPayload().toString();
         String key = dto.getIdempotencyKey();
         if (key == null || key.isBlank()) {
@@ -49,7 +63,7 @@ public class TaskServiceImpl implements TaskService {
         RqTask existing = taskMapper.selectOne(new LambdaQueryWrapper<RqTask>()
                 .eq(RqTask::getIdempotencyKey, key));
         if (existing != null) {
-            return toVO(existing);
+            return deduplicated(existing);
         }
         RqTask task = new RqTask();
         task.setTaskType(type);
@@ -73,7 +87,7 @@ public class TaskServiceImpl implements TaskService {
             RqTask raced = taskMapper.selectOne(new LambdaQueryWrapper<RqTask>()
                     .eq(RqTask::getIdempotencyKey, key));
             if (raced != null) {
-                return toVO(raced);
+                return deduplicated(raced);
             }
             throw duplicate;
         }
@@ -172,7 +186,16 @@ public class TaskServiceImpl implements TaskService {
         task.setLeaseOwner(null);
         task.setLeaseUntil(null);
         task.setFinishedAt(LocalDateTime.now());
+        boolean hadError = task.getLastError() != null;
+        task.setLastError(null);
         taskMapper.updateById(task);
+        if (hadError) {
+            // updateById 会跳过 null 字段：重试成功的那条任务不能还挂着上次失败的红字。
+            // 用字符串列名而不是 lambda：这条 null-set 不需要 lambda 缓存，单测里也能跑。
+            taskMapper.update(null, Wrappers.<RqTask>update()
+                    .eq("id", id)
+                    .set("last_error", null));
+        }
     }
 
     @Override
@@ -222,12 +245,31 @@ public class TaskServiceImpl implements TaskService {
 
     @Override
     public int cleanupFinished(int days) {
-        int keepDays = Math.max(1, days);
-        LocalDateTime cutoff = LocalDateTime.now().minusDays(keepDays);
-        return taskMapper.delete(new LambdaQueryWrapper<RqTask>()
+        // 物理删除不可恢复：下限 1 天，避免「刚跑完就被清掉」；上限 365 天，避免误传大数
+        int keepDays = Math.min(Math.max(1, days), 365);
+        LocalDateTime now = LocalDateTime.now();
+        int deleted = taskMapper.delete(new LambdaQueryWrapper<RqTask>()
                 .in(RqTask::getStatus, RqTask.STATUS_SUCCEEDED, RqTask.STATUS_CANCELLED)
                 .isNotNull(RqTask::getFinishedAt)
-                .lt(RqTask::getFinishedAt, cutoff));
+                .lt(RqTask::getFinishedAt, now.minusDays(keepDays)));
+        // failed 是唯一的失败证据：按独立（更长）的保留期清理，不跟着 succeeded 一起删
+        int failedDays = Math.min(Math.max(keepDays, failedRetentionDays), 3650);
+        deleted += taskMapper.delete(new LambdaQueryWrapper<RqTask>()
+                .eq(RqTask::getStatus, RqTask.STATUS_FAILED)
+                .isNotNull(RqTask::getFinishedAt)
+                .lt(RqTask::getFinishedAt, now.minusDays(failedDays)));
+        return deleted;
+    }
+
+    /** 入队前校验目标存在：只有目标在 free-knowledge 自己库里的类型才校验 */
+    private void requireTargetExists(String type, Long bizId) {
+        if (bizId == null || !DOCUMENT_TARGET_TYPES.contains(type)) {
+            return;
+        }
+        // @TableLogic 会过滤已软删的文档，所以「已删除」同样判为不存在
+        if (documentMapper.selectById(bizId) == null) {
+            throw new BusinessException(ResultCode.NOT_FOUND, "文档不存在: " + bizId);
+        }
     }
 
     private long count(String status) {
@@ -266,6 +308,13 @@ public class TaskServiceImpl implements TaskService {
             throw new BusinessException(ResultCode.NOT_FOUND, "任务不存在: " + id);
         }
         return task;
+    }
+
+    /** 命中幂等键：明确告诉调用方「没新建，这是已有那条」，别傻等它变 running */
+    private TaskVO deduplicated(RqTask existing) {
+        TaskVO vo = toVO(existing);
+        vo.setDeduplicated(true);
+        return vo;
     }
 
     private TaskVO toVO(RqTask task) {
