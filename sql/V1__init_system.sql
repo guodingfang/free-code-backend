@@ -10,98 +10,98 @@ USE `free_system`;
 
 -- 用户表
 CREATE TABLE IF NOT EXISTS `sys_user` (
-    `id` BIGINT NOT NULL,
-    `username` VARCHAR(50) NOT NULL,
-    `password` VARCHAR(100) NOT NULL,
-    `nickname` VARCHAR(50) NOT NULL,
+    `id` BIGINT NOT NULL COMMENT '主键（雪花 ID，应用侧生成）',
+    `username` VARCHAR(50) NOT NULL COMMENT '登录名，唯一（uk_username）',
+    `password` VARCHAR(100) NOT NULL COMMENT '密码哈希（BCrypt，不可逆）',
+    `nickname` VARCHAR(50) NOT NULL COMMENT '显示名',
     `status` TINYINT DEFAULT 1 COMMENT '1启用 0停用',
     `deleted` TINYINT DEFAULT 0 COMMENT '逻辑删除',
-    `created_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
-    `updated_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+    `created_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT '创建时间',
+    `updated_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP COMMENT '更新时间',
     PRIMARY KEY (`id`),
     UNIQUE KEY `uk_username` (`username`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='用户表';
 
 -- 角色表
 CREATE TABLE IF NOT EXISTS `sys_role` (
-    `id` BIGINT NOT NULL,
-    `code` VARCHAR(50) NOT NULL,
-    `name` VARCHAR(50) NOT NULL,
-    `description` VARCHAR(255) DEFAULT NULL,
+    `id` BIGINT NOT NULL COMMENT '主键（雪花 ID，应用侧生成）',
+    `code` VARCHAR(50) NOT NULL COMMENT '角色编码，唯一（uk_code），权限判定用它',
+    `name` VARCHAR(50) NOT NULL COMMENT '角色名',
+    `description` VARCHAR(255) DEFAULT NULL COMMENT '角色说明',
     `is_builtin` TINYINT DEFAULT 0 COMMENT '内置角色不可删',
-    `deleted` TINYINT DEFAULT 0,
-    `created_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
-    `updated_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+    `deleted` TINYINT DEFAULT 0 COMMENT '软删除：0 正常 / 1 已删',
+    `created_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT '创建时间',
+    `updated_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP COMMENT '更新时间',
     PRIMARY KEY (`id`),
     UNIQUE KEY `uk_code` (`code`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='角色表';
 
 -- 用户-角色关联表
 CREATE TABLE IF NOT EXISTS `sys_user_role` (
-    `user_id` BIGINT NOT NULL,
-    `role_id` BIGINT NOT NULL,
+    `user_id` BIGINT NOT NULL COMMENT '用户 ID（sys_user.id）',
+    `role_id` BIGINT NOT NULL COMMENT '角色 ID（sys_role.id）',
     PRIMARY KEY (`user_id`, `role_id`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='用户角色关联表';
 
 -- 菜单/权限点表
 CREATE TABLE IF NOT EXISTS `sys_menu` (
-    `id` BIGINT NOT NULL,
+    `id` BIGINT NOT NULL COMMENT '主键（雪花 ID，应用侧生成）',
     `parent_id` BIGINT DEFAULT 0 COMMENT '父菜单，0=根',
     `code` VARCHAR(50) NOT NULL COMMENT '权限码',
-    `label` VARCHAR(50) NOT NULL,
-    `icon` VARCHAR(100) DEFAULT NULL,
-    `path` VARCHAR(200) DEFAULT NULL,
-    `sort` INT DEFAULT 0,
-    `visible` TINYINT DEFAULT 1,
+    `label` VARCHAR(50) NOT NULL COMMENT '显示名（菜单名 / 按钮名）',
+    `icon` VARCHAR(100) DEFAULT NULL COMMENT '菜单图标：图标名或 URL',
+    `path` VARCHAR(200) DEFAULT NULL COMMENT '前端路由路径（type=button 时为 NULL）',
+    `sort` INT DEFAULT 0 COMMENT '同级排序，越小越靠前',
+    `visible` TINYINT DEFAULT 1 COMMENT '是否显示：1 显示 / 0 隐藏',
     `type` VARCHAR(20) NOT NULL DEFAULT 'menu' COMMENT '类型：catalog 目录 / menu 菜单 / button 按钮',
-    `created_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
-    `updated_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+    `created_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT '创建时间',
+    `updated_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP COMMENT '更新时间',
     PRIMARY KEY (`id`),
     UNIQUE KEY `uk_code` (`code`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='菜单权限表';
 
 -- 角色-菜单关联表
 CREATE TABLE IF NOT EXISTS `sys_role_menu` (
-    `role_id` BIGINT NOT NULL,
-    `menu_id` BIGINT NOT NULL,
+    `role_id` BIGINT NOT NULL COMMENT '角色 ID（sys_role.id）',
+    `menu_id` BIGINT NOT NULL COMMENT '菜单 / 权限 ID（sys_menu.id）',
     PRIMARY KEY (`role_id`, `menu_id`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='角色菜单关联表';
 
 -- 审计日志表
 CREATE TABLE IF NOT EXISTS `sys_log` (
-    `id` BIGINT NOT NULL,
-    `operator` VARCHAR(50) DEFAULT NULL,
-    `action` VARCHAR(50) DEFAULT NULL,
-    `action_label` VARCHAR(100) DEFAULT NULL,
-    `target_type` VARCHAR(50) DEFAULT NULL,
-    `target_id` VARCHAR(64) DEFAULT NULL,
-    `detail` VARCHAR(500) DEFAULT NULL,
-    `ip` VARCHAR(50) DEFAULT NULL,
-    `created_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
-    `updated_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+    `id` BIGINT NOT NULL COMMENT '主键（雪花 ID，应用侧生成）',
+    `operator` VARCHAR(50) DEFAULT NULL COMMENT '操作人用户名（写入时快照，用户改名不影响历史）',
+    `action` VARCHAR(50) DEFAULT NULL COMMENT '动作码，如 user.create / page.publish',
+    `action_label` VARCHAR(100) DEFAULT NULL COMMENT '动作中文名，供列表直接展示',
+    `target_type` VARCHAR(50) DEFAULT NULL COMMENT '操作对象类型：user / role / menu / page / document …',
+    `target_id` VARCHAR(64) DEFAULT NULL COMMENT '操作对象 ID（字符串，兼容非数字主键）',
+    `detail` VARCHAR(500) DEFAULT NULL COMMENT '变更摘要（不放敏感字段）',
+    `ip` VARCHAR(50) DEFAULT NULL COMMENT '来源 IP',
+    `created_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT '发生时间',
+    `updated_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP COMMENT '更新时间（日志实际不改，保留通用列）',
     PRIMARY KEY (`id`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='审计日志表';
 
 -- 系统设置表（单行）
 CREATE TABLE IF NOT EXISTS `sys_settings` (
-    `id` TINYINT NOT NULL DEFAULT 1,
-    `site_name` VARCHAR(100) DEFAULT NULL,
-    `logo` VARCHAR(500) DEFAULT NULL,
-    `footer` VARCHAR(500) DEFAULT NULL,
-    `enable_register` TINYINT DEFAULT 0,
-    `enable_review` TINYINT DEFAULT 0,
-    `theme` VARCHAR(20) DEFAULT NULL,
-    `language` VARCHAR(20) DEFAULT NULL,
-    `icp` VARCHAR(100) DEFAULT NULL,
-    `updated_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+    `id` TINYINT NOT NULL DEFAULT 1 COMMENT '主键，恒为 1（单行表）',
+    `site_name` VARCHAR(100) DEFAULT NULL COMMENT '站点名称',
+    `logo` VARCHAR(500) DEFAULT NULL COMMENT '站点 Logo URL',
+    `footer` VARCHAR(500) DEFAULT NULL COMMENT '页脚文案',
+    `enable_register` TINYINT DEFAULT 0 COMMENT '是否允许自助注册：1 允许 / 0 关闭',
+    `enable_review` TINYINT DEFAULT 0 COMMENT '新注册用户是否需要审核：1 需要 / 0 直接启用',
+    `theme` VARCHAR(20) DEFAULT NULL COMMENT '默认主题',
+    `language` VARCHAR(20) DEFAULT NULL COMMENT '默认语言（如 zh-CN）',
+    `icp` VARCHAR(100) DEFAULT NULL COMMENT 'ICP 备案号',
+    `updated_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP COMMENT '更新时间（单行表，无 created_at）',
     PRIMARY KEY (`id`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='系统设置表';
 
 -- 访问统计表
 CREATE TABLE IF NOT EXISTS `stat_visit` (
-    `date` DATE NOT NULL,
-    `visits` INT DEFAULT 0,
-    `updated_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+    `date` DATE NOT NULL COMMENT '统计日期（主键，一天一行，重复写靠 ON DUPLICATE KEY 累加）',
+    `visits` INT DEFAULT 0 COMMENT '当日访问次数',
+    `updated_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP COMMENT '最后一次累加时间',
     PRIMARY KEY (`date`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='访问统计表';
 

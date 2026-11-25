@@ -10,101 +10,101 @@ USE `free_page`;
 
 -- 页面元数据表
 CREATE TABLE IF NOT EXISTS `pg_page` (
-    `id` BIGINT NOT NULL,
-    `name` VARCHAR(100) NOT NULL,
-    `description` VARCHAR(255) DEFAULT NULL,
+    `id` BIGINT NOT NULL COMMENT '主键（雪花 ID，应用侧生成）',
+    `name` VARCHAR(100) NOT NULL COMMENT '页面名',
+    `description` VARCHAR(255) DEFAULT NULL COMMENT '页面说明',
     `status` VARCHAR(20) DEFAULT 'draft' COMMENT 'draft/published/offline',
-    `version` INT DEFAULT 0,
-    `author` VARCHAR(50) DEFAULT NULL,
-    `preview_img` VARCHAR(500) DEFAULT NULL,
-    `module_id` BIGINT DEFAULT NULL,
+    `version` INT DEFAULT 0 COMMENT '当前版本号（对应 pg_page_version.version）；Schema 正文在 Mongo page_schemas',
+    `author` VARCHAR(50) DEFAULT NULL COMMENT '创建人用户名（写入时快照）',
+    `preview_img` VARCHAR(500) DEFAULT NULL COMMENT '预览图 URL',
+    `module_id` BIGINT DEFAULT NULL COMMENT '所属模块 ID（pg_module.id），NULL = 未归属',
     `deleted` TINYINT DEFAULT 0 COMMENT '逻辑删除',
-    `created_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
-    `updated_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+    `created_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT '创建时间',
+    `updated_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP COMMENT '更新时间',
     PRIMARY KEY (`id`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='页面元数据表';
 
 -- 页面版本快照表
 CREATE TABLE IF NOT EXISTS `pg_page_version` (
-    `id` BIGINT NOT NULL,
-    `page_id` BIGINT NOT NULL,
-    `version` INT NOT NULL,
-    `operator` VARCHAR(50) DEFAULT NULL,
-    `remark` VARCHAR(255) DEFAULT NULL,
+    `id` BIGINT NOT NULL COMMENT '主键（雪花 ID，应用侧生成）',
+    `page_id` BIGINT NOT NULL COMMENT '页面 ID（pg_page.id）',
+    `version` INT NOT NULL COMMENT '版本号，与 page_id 联合唯一（uk_page_version）',
+    `operator` VARCHAR(50) DEFAULT NULL COMMENT '操作人用户名（写入时快照）',
+    `remark` VARCHAR(255) DEFAULT NULL COMMENT '版本备注',
     `schema_ref` VARCHAR(100) DEFAULT NULL COMMENT 'MongoDB schema 快照 _id',
-    `created_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
-    `updated_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+    `created_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT '创建时间（即该版本的生成时间）',
+    `updated_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP COMMENT '更新时间',
     PRIMARY KEY (`id`),
     UNIQUE KEY `uk_page_version` (`page_id`, `version`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='页面版本快照表';
 
 -- 页面环境部署指针：page + env → version（test / pre / prod）
 CREATE TABLE IF NOT EXISTS `pg_page_env` (
-    `id` BIGINT NOT NULL,
-    `page_id` BIGINT NOT NULL,
+    `id` BIGINT NOT NULL COMMENT '主键（雪花 ID，应用侧生成）',
+    `page_id` BIGINT NOT NULL COMMENT '页面 ID（pg_page.id）',
     `env` VARCHAR(20) NOT NULL COMMENT '环境：test / pre / prod',
     `version` INT NOT NULL COMMENT '当前指向的版本号',
     `schema_ref` VARCHAR(100) DEFAULT NULL COMMENT 'MongoDB 快照 _id（冗余自 pg_page_version）',
-    `operator` VARCHAR(50) DEFAULT NULL,
-    `deployed_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
-    `created_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
-    `updated_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+    `operator` VARCHAR(50) DEFAULT NULL COMMENT '部署人用户名（写入时快照）',
+    `deployed_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT '部署到该环境的时间',
+    `created_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT '创建时间',
+    `updated_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP COMMENT '更新时间',
     PRIMARY KEY (`id`),
     UNIQUE KEY `uk_page_env` (`page_id`, `env`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='页面环境部署指针（page + env → version）';
 
 -- 模板表
 CREATE TABLE IF NOT EXISTS `pg_template` (
-    `id` BIGINT NOT NULL,
-    `name` VARCHAR(100) NOT NULL,
-    `description` VARCHAR(255) DEFAULT NULL,
-    `preview_img` VARCHAR(500) DEFAULT NULL,
-    `author` VARCHAR(50) DEFAULT NULL,
+    `id` BIGINT NOT NULL COMMENT '主键（雪花 ID，应用侧生成）',
+    `name` VARCHAR(100) NOT NULL COMMENT '模板名',
+    `description` VARCHAR(255) DEFAULT NULL COMMENT '模板说明',
+    `preview_img` VARCHAR(500) DEFAULT NULL COMMENT '预览图 URL',
+    `author` VARCHAR(50) DEFAULT NULL COMMENT '创建人用户名（写入时快照）',
     `schema_ref` VARCHAR(100) DEFAULT NULL COMMENT 'MongoDB schema _id',
-    `deleted` TINYINT DEFAULT 0,
-    `created_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
-    `updated_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+    `deleted` TINYINT DEFAULT 0 COMMENT '软删除：0 正常 / 1 已删',
+    `created_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT '创建时间',
+    `updated_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP COMMENT '更新时间',
     PRIMARY KEY (`id`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='模板表';
 
 -- 模块表
 CREATE TABLE IF NOT EXISTS `pg_module` (
-    `id` BIGINT NOT NULL,
-    `code` VARCHAR(50) NOT NULL,
-    `name` VARCHAR(100) NOT NULL,
-    `description` VARCHAR(255) DEFAULT NULL,
-    `status` TINYINT DEFAULT 1,
-    `leader` VARCHAR(50) DEFAULT NULL,
-    `icon` VARCHAR(100) DEFAULT NULL,
-    `envs` JSON DEFAULT NULL,
-    `style_set_ids` JSON DEFAULT NULL,
-    `default_dict_scopes` JSON DEFAULT NULL,
-    `interceptors` JSON DEFAULT NULL,
-    `deleted` TINYINT DEFAULT 0,
-    `created_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
-    `updated_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+    `id` BIGINT NOT NULL COMMENT '主键（雪花 ID，应用侧生成）',
+    `code` VARCHAR(50) NOT NULL COMMENT '模块编码，唯一（uk_code）',
+    `name` VARCHAR(100) NOT NULL COMMENT '模块名',
+    `description` VARCHAR(255) DEFAULT NULL COMMENT '模块说明',
+    `status` TINYINT DEFAULT 1 COMMENT '状态：1 启用 / 0 停用',
+    `leader` VARCHAR(50) DEFAULT NULL COMMENT '模块负责人',
+    `icon` VARCHAR(100) DEFAULT NULL COMMENT '模块图标：图标名或 URL',
+    `envs` JSON DEFAULT NULL COMMENT '该模块拥有的环境列表（JSON）',
+    `style_set_ids` JSON DEFAULT NULL COMMENT '绑定的样式集 ID 数组（JSON）',
+    `default_dict_scopes` JSON DEFAULT NULL COMMENT '默认字典作用域（JSON）',
+    `interceptors` JSON DEFAULT NULL COMMENT '模块级拦截器配置（JSON）',
+    `deleted` TINYINT DEFAULT 0 COMMENT '软删除：0 正常 / 1 已删',
+    `created_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT '创建时间',
+    `updated_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP COMMENT '更新时间',
     PRIMARY KEY (`id`),
     UNIQUE KEY `uk_code` (`code`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='模块表';
 
 -- 数据源表
 CREATE TABLE IF NOT EXISTS `pg_data_source` (
-    `id` BIGINT NOT NULL,
-    `code` VARCHAR(50) DEFAULT NULL,
-    `name` VARCHAR(100) NOT NULL,
-    `status` TINYINT DEFAULT 1,
+    `id` BIGINT NOT NULL COMMENT '主键（雪花 ID，应用侧生成）',
+    `code` VARCHAR(50) DEFAULT NULL COMMENT '数据源编码（软删唯一），页面与指标通过它引用',
+    `name` VARCHAR(100) NOT NULL COMMENT '数据源名',
+    `status` TINYINT DEFAULT 1 COMMENT '状态：1 启用 / 0 停用',
     `source_type` VARCHAR(20) DEFAULT NULL COMMENT 'api/static/expression',
-    `url` VARCHAR(500) DEFAULT NULL,
-    `method` VARCHAR(10) DEFAULT NULL,
-    `headers` JSON DEFAULT NULL,
-    `params` JSON DEFAULT NULL,
-    `body` JSON DEFAULT NULL,
-    `result` JSON DEFAULT NULL,
-    `mock_data` JSON DEFAULT NULL,
-    `interceptors` JSON DEFAULT NULL,
-    `deleted` TINYINT DEFAULT 0,
-    `created_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
-    `updated_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+    `url` VARCHAR(500) DEFAULT NULL COMMENT '请求地址（source_type=api 时必填）',
+    `method` VARCHAR(10) DEFAULT NULL COMMENT 'HTTP 方法：GET / POST',
+    `headers` JSON DEFAULT NULL COMMENT '请求头（JSON 对象）',
+    `params` JSON DEFAULT NULL COMMENT '查询参数（JSON 对象）',
+    `body` JSON DEFAULT NULL COMMENT '请求体（JSON）',
+    `result` JSON DEFAULT NULL COMMENT '响应样例（JSON），字段映射以它为参照',
+    `mock_data` JSON DEFAULT NULL COMMENT 'Mock 数据，接口未就绪时供编辑器预览',
+    `interceptors` JSON DEFAULT NULL COMMENT '请求 / 响应拦截器配置（JSON）',
+    `deleted` TINYINT DEFAULT 0 COMMENT '软删除：0 正常 / 1 已删',
+    `created_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT '创建时间',
+    `updated_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP COMMENT '更新时间',
     PRIMARY KEY (`id`),
     -- 与 V10 一致：函数唯一索引只约束未删除行，软删除后可重建同名 code
     UNIQUE KEY `uk_code_active` ((IF(`deleted` = 0, `code`, NULL)))
@@ -112,35 +112,35 @@ CREATE TABLE IF NOT EXISTS `pg_data_source` (
 
 -- 模块变量表
 CREATE TABLE IF NOT EXISTS `pg_variable` (
-    `id` BIGINT NOT NULL,
-    `code` VARCHAR(50) DEFAULT NULL,
-    `name` VARCHAR(100) NOT NULL,
+    `id` BIGINT NOT NULL COMMENT '主键（雪花 ID，应用侧生成）',
+    `code` VARCHAR(50) DEFAULT NULL COMMENT '变量编码（软删唯一），页面通过 {{ vars.code }} 引用',
+    `name` VARCHAR(100) NOT NULL COMMENT '变量名',
     `value_type` VARCHAR(20) DEFAULT NULL COMMENT 'string/number/boolean/object/array',
-    `value` JSON DEFAULT NULL,
-    `description` VARCHAR(255) DEFAULT NULL,
-    `status` TINYINT DEFAULT 1,
-    `deleted` TINYINT DEFAULT 0,
-    `created_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
-    `updated_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+    `value` JSON DEFAULT NULL COMMENT '默认值（JSON，类型由 value_type 决定）',
+    `description` VARCHAR(255) DEFAULT NULL COMMENT '变量说明',
+    `status` TINYINT DEFAULT 1 COMMENT '状态：1 启用 / 0 停用',
+    `deleted` TINYINT DEFAULT 0 COMMENT '软删除：0 正常 / 1 已删',
+    `created_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT '创建时间',
+    `updated_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP COMMENT '更新时间',
     PRIMARY KEY (`id`),
     UNIQUE KEY `uk_code_active` ((IF(`deleted` = 0, `code`, NULL)))
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='模块变量表';
 
 -- 组件资产表
 CREATE TABLE IF NOT EXISTS `pg_component` (
-    `id` BIGINT NOT NULL,
-    `code` VARCHAR(100) DEFAULT NULL,
-    `name` VARCHAR(100) NOT NULL,
+    `id` BIGINT NOT NULL COMMENT '主键（雪花 ID，应用侧生成）',
+    `code` VARCHAR(100) DEFAULT NULL COMMENT '组件编码（软删唯一），对应 PageSchema 的 element.type',
+    `name` VARCHAR(100) NOT NULL COMMENT '组件名，编辑器面板显示',
     `module_id` BIGINT DEFAULT NULL,
-    `description` VARCHAR(255) DEFAULT NULL,
-    `status` TINYINT DEFAULT 1,
+    `description` VARCHAR(255) DEFAULT NULL COMMENT '组件说明（平台侧多为空，AI 靠 rq_component_capability 的语义描述）',
+    `status` TINYINT DEFAULT 1 COMMENT '状态：1 启用 / 0 停用',
     `visibility` VARCHAR(20) DEFAULT 'private' COMMENT 'public/private',
-    `version` VARCHAR(20) DEFAULT NULL,
-    `author` VARCHAR(50) DEFAULT NULL,
+    `version` VARCHAR(20) DEFAULT NULL COMMENT '组件版本号（字符串，如 1.0）',
+    `author` VARCHAR(50) DEFAULT NULL COMMENT '创建人用户名（写入时快照）',
     `content_ref` VARCHAR(100) DEFAULT NULL COMMENT 'MongoDB content _id',
-    `deleted` TINYINT DEFAULT 0,
-    `created_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
-    `updated_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+    `deleted` TINYINT DEFAULT 0 COMMENT '软删除：0 正常 / 1 已删',
+    `created_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT '创建时间',
+    `updated_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP COMMENT '更新时间',
     PRIMARY KEY (`id`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='组件资产表';
 
@@ -164,53 +164,53 @@ CREATE TABLE IF NOT EXISTS `pg_component_config` (
 
 -- 字典表
 CREATE TABLE IF NOT EXISTS `pg_dict` (
-    `id` BIGINT NOT NULL,
-    `dict_type` VARCHAR(50) NOT NULL,
-    `dict_type_name` VARCHAR(100) DEFAULT NULL,
-    `items` JSON DEFAULT NULL,
-    `remark` VARCHAR(255) DEFAULT NULL,
-    `deleted` TINYINT DEFAULT 0,
-    `created_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
-    `updated_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+    `id` BIGINT NOT NULL COMMENT '主键（雪花 ID，应用侧生成）',
+    `dict_type` VARCHAR(50) NOT NULL COMMENT '字典类型编码（软删唯一），页面通过 config.api.dictType 引用',
+    `dict_type_name` VARCHAR(100) DEFAULT NULL COMMENT '字典类型显示名',
+    `items` JSON DEFAULT NULL COMMENT '字典项数组（JSON）：[{label, value}]',
+    `remark` VARCHAR(255) DEFAULT NULL COMMENT '备注',
+    `deleted` TINYINT DEFAULT 0 COMMENT '软删除：0 正常 / 1 已删',
+    `created_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT '创建时间',
+    `updated_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP COMMENT '更新时间',
     PRIMARY KEY (`id`),
     UNIQUE KEY `uk_dict_type_active` ((IF(`deleted` = 0, `dict_type`, NULL)))
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='字典表';
 
 -- 模块-变量关联表（N:M）
 CREATE TABLE IF NOT EXISTS `pg_module_variable` (
-    `module_id` BIGINT NOT NULL,
-    `variable_id` BIGINT NOT NULL,
+    `module_id` BIGINT NOT NULL COMMENT '模块 ID（pg_module.id）',
+    `variable_id` BIGINT NOT NULL COMMENT '变量 ID（pg_variable.id）：模块的可用范围',
     PRIMARY KEY (`module_id`, `variable_id`),
     KEY `idx_pg_module_variable_variable` (`variable_id`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='模块-变量关联表';
 
 -- 模块-数据源关联表（N:M）
 CREATE TABLE IF NOT EXISTS `pg_module_data_source` (
-    `module_id` BIGINT NOT NULL,
-    `data_source_id` BIGINT NOT NULL,
+    `module_id` BIGINT NOT NULL COMMENT '模块 ID（pg_module.id）',
+    `data_source_id` BIGINT NOT NULL COMMENT '数据源 ID（pg_data_source.id）：模块的可用范围，AI 生成时只能引用这些',
     PRIMARY KEY (`module_id`, `data_source_id`),
     KEY `idx_pg_module_data_source_data_source` (`data_source_id`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='模块-数据源关联表';
 
 -- 模块-字典关联表（N:M）
 CREATE TABLE IF NOT EXISTS `pg_module_dict` (
-    `module_id` BIGINT NOT NULL,
-    `dict_id` BIGINT NOT NULL,
+    `module_id` BIGINT NOT NULL COMMENT '模块 ID（pg_module.id）',
+    `dict_id` BIGINT NOT NULL COMMENT '字典 ID（pg_dict.id）：模块的可用范围',
     PRIMARY KEY (`module_id`, `dict_id`),
     KEY `idx_pg_module_dict_dict` (`dict_id`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='模块-字典关联表';
 
 -- 样式集表
 CREATE TABLE IF NOT EXISTS `pg_style_set` (
-    `id` BIGINT NOT NULL,
-    `code` VARCHAR(50) NOT NULL,
-    `name` VARCHAR(100) NOT NULL,
-    `description` VARCHAR(255) DEFAULT NULL,
-    `status` TINYINT DEFAULT 1,
-    `tokens` JSON DEFAULT NULL,
-    `deleted` TINYINT DEFAULT 0,
-    `created_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
-    `updated_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+    `id` BIGINT NOT NULL COMMENT '主键（雪花 ID，应用侧生成）',
+    `code` VARCHAR(50) NOT NULL COMMENT '样式集编码，唯一，页面 / 模块通过它引用',
+    `name` VARCHAR(100) NOT NULL COMMENT '样式集名',
+    `description` VARCHAR(255) DEFAULT NULL COMMENT '样式集说明',
+    `status` TINYINT DEFAULT 1 COMMENT '状态：1 启用 / 0 停用',
+    `tokens` JSON DEFAULT NULL COMMENT '设计令牌（JSON）：颜色 / 间距 / 字号',
+    `deleted` TINYINT DEFAULT 0 COMMENT '软删除：0 正常 / 1 已删',
+    `created_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT '创建时间',
+    `updated_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP COMMENT '更新时间',
     PRIMARY KEY (`id`),
     UNIQUE KEY `uk_code` (`code`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='样式集表';
