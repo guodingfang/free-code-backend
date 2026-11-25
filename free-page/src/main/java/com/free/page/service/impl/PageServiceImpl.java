@@ -1,7 +1,6 @@
 package com.free.page.service.impl;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
-import com.baomidou.mybatisplus.core.metadata.IPage;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.free.common.constant.ResultCode;
 import com.free.common.core.PageResult;
@@ -16,7 +15,6 @@ import com.free.page.mapper.PgPageMapper;
 import com.free.page.mapper.PgPageVersionMapper;
 import com.free.page.mapper.PgModuleMapper;
 import com.free.page.mapper.PgTemplateMapper;
-import com.free.page.mapper.PgVariableMapper;
 import com.free.page.model.document.PageSchemaDoc;
 import com.free.page.model.document.PageSchemaVersionDoc;
 import com.free.page.model.document.TemplateSchemaDoc;
@@ -35,7 +33,6 @@ import com.free.page.repository.TemplateSchemaRepository;
 import com.free.page.service.PageService;
 import com.free.page.service.PageAclService;
 import com.free.page.service.PageVersionQueryService;
-import com.free.page.service.TemplateService;
 import com.free.page.util.PageEnvSupport;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;

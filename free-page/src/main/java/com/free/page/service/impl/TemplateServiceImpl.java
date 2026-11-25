@@ -12,7 +12,6 @@ import com.free.page.mapper.PgTemplateMapper;
 import com.free.page.model.document.TemplateSchemaDoc;
 import com.free.page.model.dto.PageCreateDTO;
 import com.free.page.model.dto.TemplateCreateDTO;
-import com.free.page.model.entity.PgPage;
 import com.free.page.model.entity.PgTemplate;
 import com.free.page.model.vo.PageMetaVO;
 import com.free.page.model.vo.TemplateVO;

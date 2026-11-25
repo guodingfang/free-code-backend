@@ -3,7 +3,6 @@ package com.free.system.service;
 import com.free.common.core.PageResult;
 import com.free.system.model.dto.ResetPwdDTO;
 import com.free.system.model.dto.UserCreateDTO;
-import com.free.system.model.dto.UserUpdateDTO;
 import com.free.system.model.vo.UserNameVO;
 import com.free.system.model.vo.UserVO;
 

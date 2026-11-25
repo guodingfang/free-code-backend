@@ -23,6 +23,13 @@
 --
 -- 幂等：ALTER TABLE ... COMMENT 重复设置同值是 no-op；
 --       MODIFY COLUMN 用的是当前实际定义（类型/可空/默认值原样保留），只改 COMMENT。
+--
+-- ⚠️ 验证「只改了注释、没动类型」时的一个假阳性坑：
+--    用 information_schema.COLUMNS 的 EXTRA 去比对 mysqldump 会看起来每列都变了 ——
+--    EXTRA 里的 DEFAULT_GENERATED 是 information_schema 对「默认值由表达式生成」的列
+--    的固定标注，任何 DEFAULT CURRENT_TIMESTAMP 列都有，而 mysqldump 不输出它。
+--    证据：从未被本脚本触碰的 pg_page.created_at 同样带它。
+--    比对时要把 DEFAULT_GENERATED 从 EXTRA 里剔除，否则会误判成「改了可空性」。
 -- =====================================================
 
 SET NAMES utf8mb4;

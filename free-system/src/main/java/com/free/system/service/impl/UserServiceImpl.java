@@ -11,7 +11,6 @@ import com.free.system.mapper.SysUserMapper;
 import com.free.system.mapper.SysUserRoleMapper;
 import com.free.system.model.dto.ResetPwdDTO;
 import com.free.system.model.dto.UserCreateDTO;
-import com.free.system.model.dto.UserUpdateDTO;
 import com.free.system.model.entity.SysUser;
 import com.free.system.model.entity.SysUserRole;
 import com.free.system.model.vo.UserNameVO;

@@ -11,7 +11,6 @@ import com.free.knowledge.parser.support.TextDecoding;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Component;
 
-import java.util.List;
 
 /**
  * Confluence Storage Format 解析器。

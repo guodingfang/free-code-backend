@@ -12,7 +12,6 @@ import com.free.page.mapper.PgModuleDictMapper;
 import com.free.page.mapper.PgModuleVariableMapper;
 import com.free.page.mapper.PgVariableMapper;
 import com.free.page.model.entity.PgDataSource;
-import com.free.page.model.entity.PgDict;
 import com.free.page.model.entity.PgModuleDataSource;
 import com.free.page.model.entity.PgModuleDict;
 import com.free.page.model.entity.PgModuleVariable;

@@ -5,7 +5,6 @@ import com.free.knowledge.model.dto.KnowledgeRetrieveDTO;
 import com.free.knowledge.model.dto.MetricResolveDTO;
 import com.free.knowledge.model.dto.PageIndexRebuildDTO;
 import com.free.knowledge.model.dto.PageReferenceQueryDTO;
-import com.free.knowledge.service.ComponentCapabilityService;
 import com.free.knowledge.service.GenExemplarService;
 import com.free.knowledge.service.MetricService;
 import com.free.knowledge.service.PageIndexService;

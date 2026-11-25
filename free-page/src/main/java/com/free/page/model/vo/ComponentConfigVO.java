@@ -4,7 +4,6 @@ import lombok.Builder;
 import lombok.Data;
 
 import java.util.List;
-import java.util.Map;
 
 /**
  * 编辑器组件面板项（{@code /api/pages/bootstrap} 的 {@code componentConfigs}）。

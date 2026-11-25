@@ -8,7 +8,6 @@ import com.free.knowledge.mapper.RqDocumentAclMapper;
 import com.free.knowledge.mapper.RqDocumentMapper;
 import com.free.knowledge.model.entity.RqDocument;
 import com.free.knowledge.model.entity.RqDocumentAcl;
-import com.free.knowledge.service.support.KnowledgeConstants;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;

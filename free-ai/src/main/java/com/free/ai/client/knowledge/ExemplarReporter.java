@@ -3,7 +3,6 @@ package com.free.ai.client.knowledge;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.free.ai.config.AiProperties;
 import com.free.ai.support.AiJson;
-import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.http.HttpEntity;

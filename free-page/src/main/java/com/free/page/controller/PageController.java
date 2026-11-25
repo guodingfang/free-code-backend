@@ -2,7 +2,6 @@ package com.free.page.controller;
 
 import com.free.common.core.PageResult;
 import com.free.common.core.R;
-import com.free.common.dto.IdDTO;
 import com.free.common.security.RequirePerm;
 import com.free.common.security.UserContext;
 import com.free.page.model.dto.PageActionDTO;
