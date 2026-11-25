@@ -3,6 +3,7 @@ package com.free.ai.service.impl;
 import com.free.ai.model.document.AiGenMetric;
 import com.free.ai.repository.AiGenMetricRepository;
 import com.free.ai.service.EvalGrowthService;
+import com.free.ai.support.GenMetricAttribution;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
@@ -26,6 +27,7 @@ import java.util.TreeMap;
  *       也避免「缓存与真实数据不一致」导致的错误结论。真到十万级再加预聚合。</li>
  *   <li><b>fingerprintHash 变化必须被看见</b>：趋势里每天带指纹，
  *       前端在变化处断线。否则换模型 / 改 prompt 会被画成同一条曲线。</li>
+ *   <li><b>失败样本必须进分母</b>：见 {@link #summary} 的口径说明。</li>
  * </ul>
  */
 @Slf4j
@@ -41,11 +43,20 @@ public class EvalGrowthServiceImpl implements EvalGrowthService {
      * <p>
      * 它与真实生成混在同一集合里，但**不是生成**：聚合时必须排除，
      * 否则每个开自检的日子都会多一条「零错误样本」，把零错率抬高。
+     * <p>
+     * 有了 {@code outcome}/{@code source} 之后这条仍保留 —— 老数据没有新字段，
+     * 按场景码排除是唯一能兼容历史的方式。
      */
     static final String SELF_CHECK_SCENE = "eval_daily_selfcheck";
-    private static final String UNKNOWN_PROP = "UNKNOWN_PROP";
+
+    /** {@code outcomes} 里恒定存在的五个键（顺序即前端图例顺序） */
+    public static final List<String> OUTCOMES = List.of(
+            AiGenMetric.OUTCOME_SUCCESS,
+            AiGenMetric.OUTCOME_TIMEOUT,
+            AiGenMetric.OUTCOME_EMPTY,
+            AiGenMetric.OUTCOME_ERROR,
+            AiGenMetric.OUTCOME_CANCELLED);
     private static final int MAX_WINDOW_DAYS = 180;
-    private static final int MAX_ROWS = 2000;
 
     private final AiGenMetricRepository repository;
 
@@ -58,6 +69,12 @@ public class EvalGrowthServiceImpl implements EvalGrowthService {
             if (metric.getCreatedAt() == null) {
                 metric.setCreatedAt(LocalDateTime.now());
             }
+            if (metric.getOutcome() == null) {
+                metric.setOutcome(AiGenMetric.OUTCOME_SUCCESS);
+            }
+            if (metric.getSource() == null) {
+                metric.setSource(AiGenMetric.SOURCE_USER);
+            }
             repository.save(metric);
         } catch (RuntimeException e) {
             // 埋点失败绝不能影响生成主流程
@@ -66,18 +83,71 @@ public class EvalGrowthServiceImpl implements EvalGrowthService {
     }
 
     @Override
-    public Map<String, Object> summary(int days) {
+    public Map<String, Object> summary(int days, String scene, boolean includeEval) {
         int window = clampDays(days);
         LocalDateTime since = LocalDateTime.now().minusDays(window);
-        List<AiGenMetric> rows = safeQuery(since);
+        List<AiGenMetric> rows = safeQuery(since, scene, includeEval);
+
+        int attempts = rows.size();
+        int success = 0;
+        int errorFree = 0;
+        int propTypeHits = 0;
+        int totalWarnings = 0;
+        int totalRepairs = 0;
+        int firstPass = 0;
+        // 五个 outcome 键**必须全部预置为 0**：前端要画失败构成图，
+        // 缺键会让图表塌陷（某一天没有超时，不代表那个柱子应该消失）。
+        Map<String, Integer> outcomes = new LinkedHashMap<>();
+        for (String outcome : OUTCOMES) {
+            outcomes.put(outcome, 0);
+        }
+        for (AiGenMetric row : rows) {
+            String outcome = outcomeOf(row);
+            outcomes.merge(outcome, 1, Integer::sum);
+            if (!AiGenMetric.OUTCOME_SUCCESS.equals(outcome)) {
+                // 失败样本没有校验结果，不能进零错率的分母：
+                // 把「没校验」当成「零错误」正是老口径最大的失真源。
+                continue;
+            }
+            success++;
+            int repairs = Math.max(0, row.getRepairRounds());
+            if (row.getErrorCount() <= 0) {
+                errorFree++;
+            }
+            if (repairs == 0 && !row.isParseRepaired()) {
+                firstPass++;
+            }
+            totalWarnings += Math.max(0, row.getWarningCount());
+            totalRepairs += repairs;
+            if (containsCode(row.getWarningCodes(), PROP_TYPE)
+                    || containsCode(row.getErrorCodes(), PROP_TYPE)) {
+                propTypeHits++;
+            }
+        }
 
         Map<String, Object> result = new LinkedHashMap<>();
         result.put("windowDays", window);
-        result.put("sampleCount", rows.size());
+        result.put("scene", scene == null || scene.isBlank() ? null : scene);
+        result.put("includeEval", includeEval);
+        // 样本数 = 生成**尝试数**（含失败）。前端要把它读成「一共生成了多少次」，
+        // 而不是「成功了多少次」——后者是 successCount。
+        result.put("sampleCount", attempts);
+        result.put("successCount", success);
+        result.put("failureCount", attempts - success);
         result.put("since", since);
-        if (rows.isEmpty()) {
+        result.put("outcomes", outcomes);
+        // 归因：把"失败"路由到具体的责任方（结构/契约/需求/资源/超时/随机）
+        result.put("attribution", GenMetricAttribution.aggregate(rows));
+        result.put("adoption", adoptionOf(rows, success));
+        // 知识传导链**恒定存在**，个别值为 null（样本不足）；不整块缺键。
+        // 缺键会让前端写 `res.knowledge.x` 直接抛错，而"没有数据"应该是可渲染的状态。
+        result.put("knowledge", knowledgeUplift(rows));
+        if (attempts == 0) {
             // 空数据不是错误：前端据此显示空态，而不是重试
+            result.put("successRate", null);
             result.put("errorFreeRate", null);
+            result.put("structureRate", null);
+            result.put("firstPassRate", null);
             result.put("avgWarnings", null);
             result.put("propTypeRate", null);
             result.put("avgRepairRounds", null);
@@ -86,39 +156,41 @@ public class EvalGrowthServiceImpl implements EvalGrowthService {
             return result;
         }
 
-        int errorFree = 0;
-        int propTypeHits = 0;
-        int totalWarnings = 0;
-        int totalRepairs = 0;
-        for (AiGenMetric row : rows) {
-            if (row.getErrorCount() <= 0) {
-                errorFree++;
-            }
-            totalWarnings += Math.max(0, row.getWarningCount());
-            totalRepairs += Math.max(0, row.getRepairRounds());
-            if (containsCode(row.getWarningCodes(), PROP_TYPE)
-                    || containsCode(row.getErrorCodes(), PROP_TYPE)) {
-                propTypeHits++;
-            }
+        // 成功率的分母是尝试数：这是用户体感最直接的指标（"点十次有几次拿到东西"）
+        result.put("successRate", ratio(success, attempts));
+        if (success == 0) {
+            // 有尝试但全部失败：比率类字段给 null，避免画出「零错率 0%」这种误导
+            result.put("errorFreeRate", null);
+            result.put("structureRate", null);
+            result.put("firstPassRate", null);
+            result.put("avgWarnings", null);
+            result.put("propTypeRate", null);
+            result.put("avgRepairRounds", null);
+        } else {
+            // 以下比率的**分母都是成功样本**，语义统一为「拿到的结果里有多少是干净的」
+            result.put("errorFreeRate", ratio(errorFree, success));
+            // structureRate 是 errorFreeRate 的**语义化别名**，不是另一个指标：
+            // "零错率"这个叫法容易被理解成"请求成功率"，而它实际度量的是"结构合法"。
+            // 两个名字都给，是为了兼容既有前端又不逼前端做一次性重命名。
+            result.put("structureRate", ratio(errorFree, success));
+            result.put("firstPassRate", ratio(firstPass, success));
+            result.put("avgWarnings", round((double) totalWarnings / success));
+            result.put("propTypeRate", ratio(propTypeHits, success));
+            result.put("avgRepairRounds", round((double) totalRepairs / success));
+            // 「具体哪些属性总出错」：按 码+路径 聚合，取前 10。
+            // 没有它，统计只能告诉你「有 PROP_TYPE 问题」，说不出改哪里。
+            result.put("topIssuePaths", topIssuePaths(rows, 10));
         }
-        result.put("errorFreeRate", ratio(errorFree, rows.size()));
-        result.put("avgWarnings", round((double) totalWarnings / rows.size()));
-        // 「有类型问题的比例」，比单纯的 PROP_TYPE 计数更能反映劣化程度
-        result.put("propTypeRate", ratio(propTypeHits, rows.size()));
-        result.put("avgRepairRounds", round((double) totalRepairs / rows.size()));
-        // 「具体哪些属性总出错」：按 码+路径 聚合，取前 10。
-        // 没有它，统计只能告诉你「有 PROP_TYPE 问题」，说不出改哪里。
-        result.put("topIssuePaths", topIssuePaths(rows, 10));
         result.put("fingerprint", rows.get(rows.size() - 1).getFingerprint());
         result.put("fingerprintChanged", distinctFingerprints(rows) > 1);
         return result;
     }
 
     @Override
-    public Map<String, Object> trend(int days) {
+    public Map<String, Object> trend(int days, String scene, boolean includeEval) {
         int window = clampDays(days);
         LocalDateTime since = LocalDateTime.now().minusDays(window);
-        List<AiGenMetric> rows = safeQuery(since);
+        List<AiGenMetric> rows = safeQuery(since, scene, includeEval);
 
         // 按天聚合；TreeMap 保证日期正序，前端可直接画折线
         Map<LocalDate, List<AiGenMetric>> byDay = new TreeMap<>();
@@ -131,12 +203,22 @@ public class EvalGrowthServiceImpl implements EvalGrowthService {
         List<Map<String, Object>> points = new ArrayList<>();
         for (Map.Entry<LocalDate, List<AiGenMetric>> entry : byDay.entrySet()) {
             List<AiGenMetric> dayRows = entry.getValue();
+            int success = 0;
             int errorFree = 0;
             int propTypeHits = 0;
             int totalWarnings = 0;
+            int firstPass = 0;
             for (AiGenMetric row : dayRows) {
+                if (!AiGenMetric.OUTCOME_SUCCESS.equals(outcomeOf(row))) {
+                    continue;
+                }
+                success++;
+                int repairs = Math.max(0, row.getRepairRounds());
                 if (row.getErrorCount() <= 0) {
                     errorFree++;
+                }
+                if (repairs == 0 && !row.isParseRepaired()) {
+                    firstPass++;
                 }
                 totalWarnings += Math.max(0, row.getWarningCount());
                 if (containsCode(row.getWarningCodes(), PROP_TYPE)
@@ -147,15 +229,22 @@ public class EvalGrowthServiceImpl implements EvalGrowthService {
             Map<String, Object> point = new LinkedHashMap<>();
             point.put("date", entry.getKey().toString());
             point.put("sampleCount", dayRows.size());
-            point.put("errorFreeRate", ratio(errorFree, dayRows.size()));
-            point.put("avgWarnings", round((double) totalWarnings / dayRows.size()));
-            point.put("propTypeRate", ratio(propTypeHits, dayRows.size()));
+            point.put("successCount", success);
+            point.put("successRate", ratio(success, dayRows.size()));
+            // 成功样本为 0 时给 null 而不是 0：null 让折线断开，0 会画出一个"质量崩塌"的假点
+            point.put("errorFreeRate", success == 0 ? null : ratio(errorFree, success));
+            point.put("structureRate", success == 0 ? null : ratio(errorFree, success));
+            point.put("firstPassRate", success == 0 ? null : ratio(firstPass, success));
+            point.put("avgWarnings", success == 0 ? null : round((double) totalWarnings / success));
+            point.put("propTypeRate", success == 0 ? null : ratio(propTypeHits, success));
             point.put("fingerprintHash", dayRows.get(dayRows.size() - 1).getFingerprint());
             points.add(point);
         }
 
         Map<String, Object> result = new LinkedHashMap<>();
         result.put("windowDays", window);
+        result.put("scene", scene == null || scene.isBlank() ? null : scene);
+        result.put("includeEval", includeEval);
         result.put("sampleCount", rows.size());
         result.put("points", points);
         // 窗口内出现过几个不同指纹：>1 说明中间有环境变更，前端需断线
@@ -163,23 +252,177 @@ public class EvalGrowthServiceImpl implements EvalGrowthService {
         return result;
     }
 
-    private List<AiGenMetric> safeQuery(LocalDateTime since) {
+    /**
+     * 拉取窗口内的样本，并排除两类**不该算进质量**的记录：
+     * <ol>
+     *   <li>每日自检 marker（按场景码，兼容老数据）；</li>
+     *   <li>评测脚本产生的样本（{@code source=eval}）——除非调用方显式要包含。</li>
+     * </ol>
+     */
+    private List<AiGenMetric> safeQuery(LocalDateTime since, String scene, boolean includeEval) {
         try {
             List<AiGenMetric> rows =
                     repository.findTop2000ByCreatedAtAfterOrderByCreatedAtAsc(since);
             if (rows == null) {
                 return List.of();
             }
-            // 每日自检留下的 marker 不是「一次生成」，混进来会虚高零错率：
-            // marker 恒为 0 错误，而样本数每个有真实生成的日子会多 1 条。
-            // 连续开一个月，零错率会被抬高一截，看起来「质量变好了」—— 假象比没数据更糟。
+            String sceneFilter = scene == null ? null : scene.trim();
             return rows.stream()
+                    // 每日自检留下的 marker 不是「一次生成」，混进来会虚高零错率：
+                    // marker 恒为 0 错误，连续开一个月，零错率会被抬高一截。
                     .filter(row -> !SELF_CHECK_SCENE.equals(row.getScene()))
+                    // 评测流量默认排除：它走的是同一个接口，不排除就会把线上指标拉向评测环境水平
+                    .filter(row -> includeEval || !AiGenMetric.SOURCE_EVAL.equals(row.getSource()))
+                    .filter(row -> matchScene(row.getScene(), sceneFilter))
                     .toList();
         } catch (RuntimeException e) {
             log.warn("生成指标查询失败: {}", e.getMessage());
             return List.of();
         }
+    }
+
+    /**
+     * 场景匹配：支持前缀（{@code page_}）与精确值。
+     * <p>
+     * 前缀是主用法——页面场景有 {@code page_generate} / {@code page_modify} /
+     * {@code page_generate_from_plan} 三个，逐个列举会在新增场景时静默漏掉。
+     */
+    private static boolean matchScene(String actual, String filter) {
+        if (filter == null || filter.isBlank()) {
+            return true;
+        }
+        if (actual == null) {
+            return false;
+        }
+        if (filter.endsWith("*") || filter.endsWith("_")) {
+            return actual.startsWith(filter.endsWith("*")
+                    ? filter.substring(0, filter.length() - 1) : filter);
+        }
+        return actual.equals(filter);
+    }
+
+    /** 老数据没有 outcome 字段：按成功处理，否则历史样本会全部掉出统计 */
+    private static String outcomeOf(AiGenMetric row) {
+        String outcome = row.getOutcome();
+        return outcome == null || outcome.isBlank() ? AiGenMetric.OUTCOME_SUCCESS : outcome;
+    }
+
+    /**
+     * 采用率：唯一能回答「质量行不行」的信号。
+     * <p>
+     * 分母是**成功样本**：没拿到结果的生成谈不上"用不用"，
+     * 把它们算进分母会把采用率压低，而真正该看的是"失败率"那一项。
+     * <p>
+     * 拆成 asIs / edited 两个是为了指向不同改进：
+     * <ul>
+     *   <li>原样采用率低 → 质量本身不够好；</li>
+     *   <li>改后采用率高但原样低 → 基本对，但有系统性偏差（值得挖具体模式）。</li>
+     * </ul>
+     */
+    private static Map<String, Object> adoptionOf(List<AiGenMetric> rows, int success) {
+        int asIs = 0;
+        int edited = 0;
+        int discarded = 0;
+        int reported = 0;
+        for (AiGenMetric row : rows) {
+            String adoption = row.getAdoption();
+            if (adoption == null || adoption.isBlank()) {
+                continue;
+            }
+            reported++;
+            if (AiGenMetric.ADOPTION_AS_IS.equals(adoption)) {
+                asIs++;
+            } else if (AiGenMetric.ADOPTION_EDITED.equals(adoption)) {
+                edited++;
+            } else if (AiGenMetric.ADOPTION_DISCARDED.equals(adoption)) {
+                discarded++;
+            }
+        }
+        Map<String, Object> result = new LinkedHashMap<>();
+        // 上报数单列：0 表示"还没接埋点"，不是"没人用"。
+        // 不区分这两件事，会让页面在接入前一直显示 0% 采用率，看起来像质量灾难。
+        result.put("reported", reported);
+        result.put("asIsCount", asIs);
+        result.put("editedCount", edited);
+        result.put("discardedCount", discarded);
+        if (success == 0 || reported == 0) {
+            result.put("adoptedRate", null);
+            result.put("asIsRate", null);
+            return result;
+        }
+        result.put("adoptedRate", ratio(asIs + edited, success));
+        result.put("asIsRate", ratio(asIs, success));
+        return result;
+    }
+
+    /**
+     * 知识传导链：把「知识库变大了」和「质量变好了」接起来。
+     * <p>
+     * 做法是分组对比：有引用（{@code citationCount > 0}）的生成，零错率是否高于无引用的。
+     * 差值为正说明知识在起作用；接近 0 说明知识没被用上、或者用上了但没关系。
+     * <p>
+     * ⚠️ 这是**相关性不是因果**：需求难易度会同时影响"有没有检索到"和"质量"。
+     * 但它至少能把"知识库到底有没有被用"和"用了之后有没有差别"分开看，
+     * 比完全没有度量强得多。看结论时配合 {@code retrievalCoverage} 一起读。
+     */
+    private static Map<String, Object> knowledgeUplift(List<AiGenMetric> rows) {
+        int withCitation = 0;
+        int withCitationClean = 0;
+        int withoutCitation = 0;
+        int withoutCitationClean = 0;
+        int withExemplar = 0;
+        int withExemplarClean = 0;
+        int withoutExemplar = 0;
+        int withoutExemplarClean = 0;
+        for (AiGenMetric row : rows) {
+            if (!AiGenMetric.OUTCOME_SUCCESS.equals(outcomeOf(row))) {
+                continue;
+            }
+            boolean clean = row.getErrorCount() <= 0;
+            if (row.getCitationCount() > 0) {
+                withCitation++;
+                if (clean) {
+                    withCitationClean++;
+                }
+            } else {
+                withoutCitation++;
+                if (clean) {
+                    withoutCitationClean++;
+                }
+            }
+            if (row.getExemplarHitCount() > 0) {
+                withExemplar++;
+                if (clean) {
+                    withExemplarClean++;
+                }
+            } else {
+                withoutExemplar++;
+                if (clean) {
+                    withoutExemplarClean++;
+                }
+            }
+        }
+        int success = withCitation + withoutCitation;
+        Map<String, Object> result = new LinkedHashMap<>();
+        result.put("retrievalCoverage", success == 0 ? null : ratio(withCitation, success));
+        result.put("citationGroupSize", withCitation);
+        result.put("noCitationGroupSize", withoutCitation);
+        result.put("citationUplift", uplift(withCitation, withCitationClean,
+                withoutCitation, withoutCitationClean));
+        result.put("exemplarHitRate", success == 0 ? null : ratio(withExemplar, success));
+        result.put("exemplarGroupSize", withExemplar);
+        result.put("noExemplarGroupSize", withoutExemplar);
+        result.put("exemplarUplift", uplift(withExemplar, withExemplarClean,
+                withoutExemplar, withoutExemplarClean));
+        return result;
+    }
+
+    /** 两组零错率之差；任一组样本不足（<3）时给 null，避免两三条件冒出一个"提升 40pt" */
+    private static Double uplift(int hitTotal, int hitClean, int missTotal, int missClean) {
+        if (hitTotal < 3 || missTotal < 3) {
+            return null;
+        }
+        return round((double) hitClean / hitTotal - (double) missClean / missTotal);
     }
 
     private static int distinctFingerprints(List<AiGenMetric> rows) {
@@ -205,7 +448,7 @@ public class EvalGrowthServiceImpl implements EvalGrowthService {
     private static List<Map<String, Object>> topIssuePaths(List<AiGenMetric> rows, int limit) {
         Map<String, Integer> counter = new LinkedHashMap<>();
         for (AiGenMetric row : rows) {
-            if (row.getIssuePaths() == null) {
+            if (!AiGenMetric.OUTCOME_SUCCESS.equals(outcomeOf(row)) || row.getIssuePaths() == null) {
                 continue;
             }
             for (String item : row.getIssuePaths()) {

@@ -20,8 +20,18 @@ public interface GenVariantService {
 
     AiGenVariant detail(String id);
 
-    /** 人工裁决（覆盖自动结果） */
+    /** 人工裁决（覆盖自动结果；A/B 进行中会被拒，见 {@link #isAbRunning}） */
     AiGenVariant decide(String id, String action, String by);
+
+    /**
+     * 该变体是否正在 A/B（有 queued / running 的 ab 任务指向它）。
+     * <p>
+     * 前端据此把「采纳 / 淘汰」按钮置灰并显示「正在 A/B 中」：
+     * 候选臂期间变体状态本来就是 `adopted`（注入所需），不标出来人会误以为已经采纳，
+     * 而 A/B 跑完的自动裁决会覆盖人的决定。后端 {@code decide} 也已拒绝，
+     * 这里是让界面提前说清楚，而不是点了才报错。
+     */
+    boolean isAbRunning(String variantId);
 
     /** 当前已采纳、应注入 prompt 的变体内容（按版本升序，受上限约束） */
     List<String> adoptedContents();

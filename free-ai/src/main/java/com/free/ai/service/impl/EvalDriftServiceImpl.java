@@ -1,15 +1,17 @@
 package com.free.ai.service.impl;
 
 import com.fasterxml.jackson.databind.JsonNode;
-import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.free.ai.model.document.AiEvalRun;
 import com.free.ai.model.dto.EvalRunPublishDTO;
 import com.free.ai.repository.AiEvalRunRepository;
+import com.free.ai.service.EvalAlertService;
 import com.free.ai.service.EvalDriftService;
 import com.free.ai.support.AiJson;
+import com.free.ai.support.EvalCheckAttribution;
 import com.free.common.constant.ResultCode;
 import com.free.common.exception.BusinessException;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 import org.springframework.util.StringUtils;
@@ -68,6 +70,15 @@ public class EvalDriftServiceImpl implements EvalDriftService {
     private final AiEvalRunRepository runRepository;
 
     /**
+     * 告警服务用 {@link ObjectProvider} 延迟获取，而不是构造注入。
+     * <p>
+     * 原因：{@code EvalAlertServiceImpl} 依赖 {@code EvalDriftService}（要读 run 判健康），
+     * 直接互相注入会形成构造器循环依赖、应用起不来。
+     * 用 Provider 同时解决两件事：打破循环，以及"这个环境没装告警 Bean"时优雅跳过。
+     */
+    private final ObjectProvider<EvalAlertService> evalAlertServiceProvider;
+
+    /**
      * 磁盘回落目录；{@code null} 表示已关闭（推荐状态）。
      * <p>
      * 评测结果与结构基线都已落 Mongo，磁盘目录只是历史保底。`docs/eval` 目录本身已删除，
@@ -78,9 +89,11 @@ public class EvalDriftServiceImpl implements EvalDriftService {
 
     public EvalDriftServiceImpl(AiJson aiJson,
                                 AiEvalRunRepository runRepository,
+                                ObjectProvider<EvalAlertService> evalAlertServiceProvider,
                                 @Value("${ai.eval.live-root:}") String liveRoot) {
         this.aiJson = aiJson;
         this.runRepository = runRepository;
+        this.evalAlertServiceProvider = evalAlertServiceProvider;
         // 空字符串 = 关闭磁盘回落；只有显式配置目录时才启用
         this.liveRoot = StringUtils.hasText(liveRoot)
                 ? Paths.get(liveRoot).toAbsolutePath().normalize() : null;
@@ -283,6 +296,9 @@ public class EvalDriftServiceImpl implements EvalDriftService {
                 dto.getApply() == null ? "-" : dto.getApply().path("passed").asText("-"),
                 dto.getDrift() == null ? "-" : dto.getDrift().path("breaking").asText("-"));
         Map<String, Object> built = buildFromMongo(runId, true);
+        // 发布即告警：不接这一步，「评测失败/退化」只有主动打开看板的人才知道。
+        // 放这里而不是放脚本，是因为 curl 手工 publish 也应当触发告警。
+        notifyAlert(runId);
         if (built != null) {
             return built;
         }
@@ -294,6 +310,30 @@ public class EvalDriftServiceImpl implements EvalDriftService {
         return fallback;
     }
 
+    /**
+     * 发布后触发告警。
+     * <p>
+     * 告警是旁路：未配置 webhook、重复告警去重、发送失败，都只记日志，
+     * **绝不能让发布接口失败**——否则一次告警故障会连带把评测结果也弄丢。
+     */
+    private void notifyAlert(String runId) {
+        try {
+            EvalAlertService alertService = evalAlertServiceProvider.getIfAvailable();
+            if (alertService == null) {
+                return;
+            }
+            Map<String, Object> alert = alertService.notifyRun(runId);
+            Object sent = alert.get("sent");
+            if (Boolean.TRUE.equals(sent)) {
+                log.warn("评测质量告警已发送 runId={}", runId);
+            } else {
+                log.info("评测质量告警未发送 runId={}, reason={}", runId, alert.get("reason"));
+            }
+        } catch (RuntimeException e) {
+            log.warn("评测质量告警触发失败 runId={}: {}", runId, e.getMessage());
+        }
+    }
+
     private Map<String, Object> payload(EvalRunPublishDTO dto) {
         Map<String, Object> payload = new LinkedHashMap<>();
         putNode(payload, "schema", dto.getSchema());
@@ -303,11 +343,22 @@ public class EvalDriftServiceImpl implements EvalDriftService {
         if (dto.getCases() != null && !dto.getCases().isEmpty()) {
             payload.put("cases", dto.getCases());
         }
+        // 四个版本号进 payload：历史结论可复现的前提
+        putText(payload, "policyVersion", dto.getPolicyVersion());
+        putText(payload, "capabilityRuleVersion", dto.getCapabilityRuleVersion());
+        putText(payload, "caseSetVersion", dto.getCaseSetVersion());
+        putText(payload, "evaluatorVersion", dto.getEvaluatorVersion());
         return payload;
     }
 
     private void putNode(Map<String, Object> target, String key, JsonNode value) {
         if (value != null && !value.isNull()) {
+            target.put(key, value);
+        }
+    }
+
+    private void putText(Map<String, Object> target, String key, String value) {
+        if (StringUtils.hasText(value)) {
             target.put(key, value);
         }
     }
@@ -445,17 +496,17 @@ public class EvalDriftServiceImpl implements EvalDriftService {
         if (payload == null || !payload.isObject()) {
             return null;
         }
-        return buildRun(runId, "mongo",
-                payload.get("schema"), payload.get("apply"),
-                payload.get("gate"), payload.get("drift"), includeCases);
+        return buildRun(runId, "mongo", payload.get("schema"), payload.get("apply"),
+                payload.get("gate"), payload.get("drift"), payload, includeCases);
     }
 
     private Map<String, Object> buildFromDisk(Path dir, boolean includeCases) {
+        // 磁盘产物没有版本号（那是发布入库时才加的字段），meta 传 null
         return buildRun(dir.getFileName().toString(), "files",
                 read(dir.resolve("schema-results.json")),
                 read(dir.resolve("apply-summary.json")),
                 read(dir.resolve("gate-report.json")),
-                read(dir.resolve("drift-summary.json")), includeCases);
+                read(dir.resolve("drift-summary.json")), null, includeCases);
     }
 
     private Map<String, Object> buildRun(String runId,
@@ -464,6 +515,7 @@ public class EvalDriftServiceImpl implements EvalDriftService {
                                          JsonNode apply,
                                          JsonNode gate,
                                          JsonNode drift,
+                                         JsonNode meta,
                                          boolean includeCases) {
         JsonNode driftData = drift != null && drift.isObject() ? drift : null;
         if (driftData == null && schema == null && apply == null) {
@@ -498,6 +550,9 @@ public class EvalDriftServiceImpl implements EvalDriftService {
         run.put("schemaRate", schemaTotal == 0 ? 0 : round((double) schemaPassed / schemaTotal));
         run.put("applyPassed", applyPassed);
         run.put("applyTotal", applyTotal);
+        // applyAvailable 显式给出"烟测到底跑没跑"：applyTotal=0 时 applyRate 仍是 0（保留旧语义），
+        // 但前端必须靠这个布尔判断该显示「—」还是 0%，否则 0/0 会被读成"测了 11 条全失败"。
+        run.put("applyAvailable", applyTotal > 0);
         run.put("applyRate", applyTotal == 0 ? 0 : round((double) applyPassed / applyTotal));
         run.put("gatePassed", gate != null && gate.path("passed").asBoolean(false));
         run.put("stable", driftData == null ? 0 : driftData.path("stable").asInt(0));
@@ -513,10 +568,31 @@ public class EvalDriftServiceImpl implements EvalDriftService {
         run.put("totalCases", schemaTotal > 0 ? schemaTotal : driftCases);
         run.put("driftCases", driftCases);
         run.put("avgDriftScore", driftCases == 0 ? 0 : round(avgDrift / driftCases));
+        // 口径版本透传：没有它们，历史结论无法解释（"当时为什么判通过"）。
+        // 磁盘来源的老 run 没有这几项，给 null 而不是猜。
+        run.put("policyVersion", textOrNull(meta, "policyVersion"));
+        run.put("capabilityRuleVersion", textOrNull(meta, "capabilityRuleVersion"));
+        run.put("caseSetVersion", textOrNull(meta, "caseSetVersion"));
+        run.put("evaluatorVersion", textOrNull(meta, "evaluatorVersion"));
+        // 多轮稳定性：以前只写进了 schema 段却没人读，等于采集了但看不见。
+        // spread（极差）是最有信息量的一个数——它告诉人"单次结果能差多少"。
+        run.put("stability", schema == null ? null : schema.get("stability"));
+        run.put("rounds", schema == null ? null : schema.get("rounds"));
+        // 评测侧归因：把"哪几条没过"翻译成"该往哪个方向改"。
+        // 失败断言名本身就是语义编码（type: / ds: / child: / applySmoke …），不需要额外标注。
+        run.put("attribution", EvalCheckAttribution.aggregate(schema == null ? null : schema.get("cases")));
         if (includeCases && cases != null && cases.isArray()) {
             run.put("cases", toList(cases));
         }
         return run;
+    }
+
+    private static String textOrNull(JsonNode node, String field) {
+        if (node == null) {
+            return null;
+        }
+        JsonNode value = node.get(field);
+        return value == null || value.isNull() ? null : value.asText();
     }
 
     private JsonNode mongoCaseDetail(String runId, String caseId) {

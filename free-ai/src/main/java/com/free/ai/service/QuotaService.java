@@ -1,7 +1,7 @@
 package com.free.ai.service;
 
 /**
- * 日配额 + 单用户单流锁。
+ * 日配额 + 单用户并发流上限。
  */
 public interface QuotaService {
 

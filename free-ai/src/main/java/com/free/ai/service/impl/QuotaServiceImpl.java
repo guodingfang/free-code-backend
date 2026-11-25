@@ -18,24 +18,37 @@ import java.util.List;
 import java.util.UUID;
 
 /**
- * 日配额 + 单用户单流锁。
+ * 日配额 + 单用户并发流上限。
  * <p>
- * acquire 用一段 Lua 原子完成「查锁 → 查配额 → SET NX 锁 → INCR 请求数」，
- * 避免并发请求同时通过检查。token 数在流结束时再累加。
+ * 每个流在 {@code ai:lock:stream:{userId}} 这个 ZSET 里占一个 member（值为本次流的随机 token，
+ * score 为该流自己的过期时间戳）。acquire 用一段 Lua 原子完成「清理过期流 → 查并发数 → 查配额
+ * → 占位 → INCR 请求数」，避免并发请求同时通过检查；token 数在流结束时再累加。
+ * <p>
+ * 单用户并发数由 {@code ai.limits.max-streams-per-user} 控制（默认 3）。超限直接拒绝、不排队：
+ * 生成流可能持续数分钟，排队只会让用户干等，前端更适合立刻给出「任务已满」的提示。
  */
 @Slf4j
 @Service
 @RequiredArgsConstructor
 public class QuotaServiceImpl implements QuotaService {
 
+    /** KEYS: 1=并发流 ZSET 2=日请求计数 3=日 token 计数 */
     private static final DefaultRedisScript<Long> ACQUIRE_SCRIPT = new DefaultRedisScript<>("""
-            if redis.call('exists', KEYS[1]) == 1 then return -2 end
+            local kind = redis.call('type', KEYS[1])
+            local name = type(kind) == 'table' and kind['ok'] or tostring(kind)
+            if name ~= 'zset' and name ~= 'none' then
+              -- 旧版本这里存的是 String 锁，滚动升级时直接清掉，避免 WRONGTYPE
+              redis.call('del', KEYS[1])
+            end
+            redis.call('zremrangebyscore', KEYS[1], '-inf', ARGV[7])
+            local inflight = redis.call('zcard', KEYS[1])
             local req = tonumber(redis.call('get', KEYS[2]) or '0')
             local tok = tonumber(redis.call('get', KEYS[3]) or '0')
             if req >= tonumber(ARGV[2]) then return -1 end
             if tok >= tonumber(ARGV[3]) then return -1 end
-            local ok = redis.call('set', KEYS[1], ARGV[1], 'px', ARGV[4], 'nx')
-            if not ok then return -2 end
+            if inflight >= tonumber(ARGV[6]) then return -2 end
+            redis.call('zadd', KEYS[1], tonumber(ARGV[7]) + tonumber(ARGV[4]), ARGV[1])
+            redis.call('pexpire', KEYS[1], ARGV[4])
             redis.call('incr', KEYS[2])
             redis.call('expire', KEYS[2], ARGV[5])
             redis.call('expire', KEYS[3], ARGV[5])
@@ -43,12 +56,15 @@ public class QuotaServiceImpl implements QuotaService {
             """, Long.class);
 
     private static final DefaultRedisScript<Long> RELEASE_SCRIPT = new DefaultRedisScript<>("""
-            if redis.call('get', KEYS[1]) == ARGV[1] then return redis.call('del', KEYS[1]) else return 0 end
+            return redis.call('zrem', KEYS[1], ARGV[1])
             """, Long.class);
 
-    /** 只续期自己持有的锁：锁已过期或被别人拿走时不动，避免误伤新流 */
+    /** 只续期自己占的那个 member：已被清理或 token 不符时不动，避免误伤别的流 */
     private static final DefaultRedisScript<Long> RENEW_SCRIPT = new DefaultRedisScript<>("""
-            if redis.call('get', KEYS[1]) == ARGV[1] then return redis.call('pexpire', KEYS[1], ARGV[2]) else return 0 end
+            if not redis.call('zscore', KEYS[1], ARGV[1]) then return 0 end
+            redis.call('zadd', KEYS[1], tonumber(ARGV[2]) + tonumber(ARGV[3]), ARGV[1])
+            redis.call('pexpire', KEYS[1], ARGV[3])
+            return 1
             """, Long.class);
 
     private final StringRedisTemplate redis;
@@ -61,8 +77,9 @@ public class QuotaServiceImpl implements QuotaService {
         String tokenKey = "ai:quota:tok:" + userId + ":" + day;
         String token = UUID.randomUUID().toString();
 
-        long lockTtlMs = Math.max(1000L, properties.getLimits().getStreamLockTtl().toMillis());
+        long lockTtlMs = lockTtlMillis();
         long counterTtlSeconds = secondsUntilExpiry();
+        int maxStreams = maxStreamsPerUser();
 
         try {
             Long result = redis.execute(ACQUIRE_SCRIPT, List.of(lockKey, requestKey, tokenKey),
@@ -70,14 +87,17 @@ public class QuotaServiceImpl implements QuotaService {
                     String.valueOf(properties.getLimits().getDailyRequests()),
                     String.valueOf(properties.getLimits().getDailyTokens()),
                     String.valueOf(lockTtlMs),
-                    String.valueOf(counterTtlSeconds));
+                    String.valueOf(counterTtlSeconds),
+                    String.valueOf(maxStreams),
+                    String.valueOf(System.currentTimeMillis()));
             if (result == null) {
                 throw new IllegalStateException("Redis 配额脚本返回 null");
             }
             if (result == -2L) {
-                log.warn("AI 流锁仍被占用 userId={}, 剩余 TTL={}ms（若上一请求已结束，属异常残留，等待 TTL 自动释放）",
-                        userId, lockTtlMillis(lockKey));
-                throw new BusinessException(ResultCode.BUSINESS_ERROR, "上一条 AI 请求仍在生成，请稍后再试");
+                log.warn("AI 并发流已达上限 userId={}, inflight={}, limit={}（若上一请求已结束，属异常残留，等待 TTL 自动释放）",
+                        userId, inflight(lockKey), maxStreams);
+                throw new BusinessException(ResultCode.BUSINESS_ERROR,
+                        "同时进行的 AI 生成已达上限（" + maxStreams + " 个），请等待其中一个完成后再试");
             }
             if (result == -1L) {
                 throw new BusinessException(ResultCode.BUSINESS_ERROR, "今日 AI 额度已用完，请明天再试或联系管理员");
@@ -109,19 +129,20 @@ public class QuotaServiceImpl implements QuotaService {
     }
 
     /**
-     * 续期流锁。心跳线程周期性调用：锁 TTL 只需覆盖「两次心跳之间」，
-     * 进程挂掉 / 线程卡死后锁会在 TTL 内自然释放，不必等完整 TTL。
+     * 续期自己占的并发位。心跳线程周期性调用：TTL 只需覆盖「两次心跳之间」，
+     * 进程挂掉 / 线程卡死后该位会在 TTL 内被下一次 acquire 清理，不必等完整 TTL。
      */
     public void renew(QuotaTicket ticket) {
         if (ticket == null || !ticket.isLockHeld() || ticket.getToken() == null) {
             return;
         }
         try {
-            long lockTtlMs = Math.max(1000L, properties.getLimits().getStreamLockTtl().toMillis());
+            long lockTtlMs = lockTtlMillis();
             redis.execute(RENEW_SCRIPT, List.of(ticket.getLockKey()), ticket.getToken(),
+                    String.valueOf(System.currentTimeMillis()),
                     String.valueOf(lockTtlMs));
         } catch (Exception e) {
-            log.warn("续期 AI 流锁失败（等待 TTL 自动过期）: {}", e.getMessage());
+            log.warn("续期 AI 并发位失败（等待 TTL 自动过期）: {}", e.getMessage());
         }
     }
 
@@ -132,14 +153,23 @@ public class QuotaServiceImpl implements QuotaService {
         try {
             redis.execute(RELEASE_SCRIPT, List.of(ticket.getLockKey()), ticket.getToken());
         } catch (Exception e) {
-            log.warn("释放 AI 流锁失败（将等待 TTL 自动过期）: {}", e.getMessage());
+            log.warn("释放 AI 并发位失败（将等待 TTL 自动过期）: {}", e.getMessage());
         }
     }
 
-    private long lockTtlMillis(String lockKey) {
+    private long lockTtlMillis() {
+        return Math.max(1000L, properties.getLimits().getStreamLockTtl().toMillis());
+    }
+
+    private int maxStreamsPerUser() {
+        // 配置成 0 / 负数没有意义，兜底为 1，避免把用户彻底锁死
+        return Math.max(1, properties.getLimits().getMaxStreamsPerUser());
+    }
+
+    private long inflight(String lockKey) {
         try {
-            Long ttl = redis.getExpire(lockKey, java.util.concurrent.TimeUnit.MILLISECONDS);
-            return ttl == null ? -1L : ttl;
+            Long size = redis.opsForZSet().zCard(lockKey);
+            return size == null ? -1L : size;
         } catch (Exception e) {
             return -1L;
         }

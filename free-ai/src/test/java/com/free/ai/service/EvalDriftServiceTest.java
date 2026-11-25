@@ -9,10 +9,10 @@ import com.free.ai.support.AiJson;
 import com.free.common.exception.BusinessException;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.springframework.beans.factory.ObjectProvider;
 
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.time.LocalDateTime;
 import java.util.Comparator;
 import java.util.HashMap;
 import java.util.List;
@@ -48,7 +48,11 @@ class EvalDriftServiceTest {
                 .sorted(Comparator.comparing(AiEvalRun::getGeneratedAt,
                         Comparator.nullsLast(Comparator.reverseOrder())))
                 .toList());
-        return new EvalDriftServiceImpl(aiJson, repository, temp.toString());
+        // 告警服务用 ObjectProvider 延迟取：这里给个"没有告警 Bean"的 provider，
+        // 验证发布路径在告警缺席时也不会失败（这是它真实的部署形态之一）
+        ObjectProvider<EvalAlertService> alertProvider = mock(ObjectProvider.class);
+        when(alertProvider.getIfAvailable()).thenReturn(null);
+        return new EvalDriftServiceImpl(aiJson, repository, alertProvider, temp.toString());
     }
 
     @Test

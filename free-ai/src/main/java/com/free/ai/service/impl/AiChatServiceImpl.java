@@ -1,8 +1,5 @@
 package com.free.ai.service.impl;
-import com.free.ai.service.support.StructuredWarnings;
 import com.free.ai.service.support.AiStreamPayloadBuilder;
-import com.free.ai.service.support.AiStreamHeartbeat;
-import com.free.ai.service.support.AiStreamLifecycle;
 import com.free.ai.service.support.AiStreamSnapshot;
 import com.free.ai.service.support.AiUsageCalculator;
 import com.free.ai.service.support.ChatContextPreparer;
@@ -18,7 +15,6 @@ import com.free.ai.service.PageRepairService;
 import com.free.ai.service.PageParseRepairService;
 
 import com.fasterxml.jackson.databind.JsonNode;
-import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.free.ai.client.chat.ChatChunk;
 import com.free.ai.client.chat.ChatProvider;
 import com.free.ai.client.chat.ChatRequest;
@@ -50,6 +46,8 @@ import com.free.ai.validation.ValidationIssue;
 import com.free.ai.validation.ValidationResult;
 import com.free.common.constant.ResultCode;
 import com.free.common.exception.BusinessException;
+import com.free.common.security.EvalContext;
+import com.free.common.security.TraceContext;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.bson.types.ObjectId;
@@ -69,7 +67,6 @@ import java.util.Arrays;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.Set;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.ScheduledFuture;
 import java.util.concurrent.Semaphore;
@@ -197,6 +194,8 @@ public class AiChatServiceImpl implements AiChatService {
         List<String> enrichWarnings = new ArrayList<>();
         JsonNode platformResources = null;
         JsonNode referencePages = null;
+        int citationCount = 0;
+        int exemplarHitCount = 0;
         try {
             ticket = quotaService.acquire(userId);
             if (conversationRef == null) {
@@ -226,6 +225,12 @@ public class AiChatServiceImpl implements AiChatService {
                 if (referencePages != null && !referencePages.isEmpty()) {
                     dto.getContext().getExtra().put("referencePages", referencePages);
                 }
+                // 知识传导链的两个分组依据，必须在生成**开始前**定下来：
+                // 收尾时 context 已经改过（还注入了变体、语义补全），再数就数不准。
+                exemplarHitCount = referencePages != null && referencePages.isArray()
+                        ? referencePages.size() : 0;
+                JsonNode citations = dto.getContext().getExtra().get("citations");
+                citationCount = citations != null && citations.isArray() ? citations.size() : 0;
                 // 已采纳的自动演进变体：无变体时原样返回，不改变既有行为
                 dto.setMessage(variantInjector.apply(dto.getMessage()));
             }
@@ -280,6 +285,12 @@ public class AiChatServiceImpl implements AiChatService {
         state.options = options;
         state.requestedModel = requestedModel;
         state.promptVersion = promptVersion;
+        // 在请求线程捕获评测标记：收尾线程读不到 ThreadLocal
+        state.evalRunId = EvalContext.getRunId();
+        state.metricSource = EvalContext.isEval()
+                ? AiGenMetric.SOURCE_EVAL : AiGenMetric.SOURCE_USER;
+        // 上游追踪 id 同理，必须在此刻取；它决定采用率能否精确挂回这次生成
+        state.traceId = TraceContext.getTraceId();
         state.contextBytes = contextInfo.contextBytes();
         state.inputSchemaBytes = contextInfo.schemaBytes();
         state.writer = writer;
@@ -288,6 +299,8 @@ public class AiChatServiceImpl implements AiChatService {
         state.enrichWarnings = enrichWarnings;
         state.platformResources = platformResources;
         state.referencePages = referencePages;
+        state.citationCount = citationCount;
+        state.exemplarHitCount = exemplarHitCount;
         state.componentCatalog = dto.getContext() == null ? null : dto.getContext().getComponentCatalog();
         state.requestMessages = messages;
         AiProperties.Stream streamOptions = properties.getStream();
@@ -385,6 +398,10 @@ public class AiChatServiceImpl implements AiChatService {
             doFinalizeSuccess(state);
         } catch (RuntimeException e) {
             log.error("AI 流收尾失败 conversationId={}, scene={}", state.conversationId, state.sceneCode, e);
+            // 收尾自身抛异常也必须留一条观测：否则这类失败既不进样本也不进告警，彻底隐形
+            recordGrowthMetric(state, null, AiGenMetric.OUTCOME_ERROR,
+                    "收尾异常: " + e.getMessage(),
+                    System.currentTimeMillis() - state.startedAt, currentTokens(state), false);
             state.writer.complete();
         } finally {
             // 无论收尾是否抛异常都必须释放流锁与并发信号量：
@@ -409,6 +426,9 @@ public class AiChatServiceImpl implements AiChatService {
             state.writer.complete();
             release(state, usage.totalTokens());
             disposeUpstream(state);
+            // 失败也要进统计：否则「样本数」只数成功，成功率无从计算
+            recordGrowthMetric(state, null, AiGenMetric.OUTCOME_TIMEOUT, "1200: " + message,
+                    System.currentTimeMillis() - state.startedAt, usage.totalTokens(), true);
             log.warn("AI 流总超时 conversationId={}, scene={}, partialChars={}, tokens={}",
                     state.conversationId, state.sceneCode, content.length(), usage.totalTokens());
             return;
@@ -425,6 +445,8 @@ public class AiChatServiceImpl implements AiChatService {
             sendError(state, 1200, message, true, false);
             state.writer.complete();
             release(state, usage.totalTokens());
+            recordGrowthMetric(state, null, AiGenMetric.OUTCOME_EMPTY, "1200: " + message,
+                    System.currentTimeMillis() - state.startedAt, usage.totalTokens(), truncated);
             log.warn("AI 流无内容 conversationId={}, scene={}, finishReason={}",
                     state.conversationId, state.sceneCode, state.finishReason);
             return;
@@ -503,7 +525,8 @@ public class AiChatServiceImpl implements AiChatService {
         state.writer.complete();
         release(state, usage.totalTokens());
 
-        recordGrowthMetric(state, parsed, durationMs, usage.totalTokens(), truncated);
+        recordGrowthMetric(state, parsed, AiGenMetric.OUTCOME_SUCCESS, null,
+                durationMs, usage.totalTokens(), truncated);
         recordExemplar(state, parsed);
 
         if (sent) {
@@ -695,6 +718,9 @@ public class AiChatServiceImpl implements AiChatService {
         sendError(state, mapped.code(), mapped.message(), mapped.retryable(), partial);
         state.writer.complete();
         release(state, usage.totalTokens());
+        recordGrowthMetric(state, null, AiGenMetric.OUTCOME_ERROR,
+                mapped.code() + ": " + mapped.message(),
+                System.currentTimeMillis() - state.startedAt, usage.totalTokens(), false);
 
         log.warn("AI 流失败 conversationId={}, scene={}, code={}, error={}: {}",
                 state.conversationId, state.sceneCode, mapped.code(),
@@ -718,10 +744,18 @@ public class AiChatServiceImpl implements AiChatService {
                     "length".equals(state.finishReason), usage);
             state.writer.complete();
 
+            // 客户端断开也要记：否则"用户等不及关掉了"这类失败完全不可见，
+            // 而它恰恰是超时之外最常见的失败形态。
+            recordGrowthMetric(state, null, AiGenMetric.OUTCOME_CANCELLED, "客户端断开或流被中断",
+                    System.currentTimeMillis() - state.startedAt, usage.totalTokens(), false);
+
             log.info("AI 流被中断 conversationId={}, scene={}, partialChars={}, tokens={}",
                     state.conversationId, state.sceneCode, content.length(), usage.totalTokens());
         } catch (RuntimeException e) {
             log.error("AI 流中断收尾异常 conversationId={}, scene={}", state.conversationId, state.sceneCode, e);
+            recordGrowthMetric(state, null, AiGenMetric.OUTCOME_CANCELLED,
+                    "收尾异常: " + e.getMessage(),
+                    System.currentTimeMillis() - state.startedAt, currentTokens(state), false);
             state.writer.complete();
         } finally {
             release(state, currentTokens(state));
@@ -840,13 +874,38 @@ public class AiChatServiceImpl implements AiChatService {
      * <p>
      * 指纹 = 模型 + prompt 版本 + 场景。它把「指标变化」归因到具体变量；
      * 没有它，换模型与改 prompt 会落在同一条曲线上，趋势等于噪声。
+     * <p>
+     * <b>成功与失败都要记</b>（{@code outcome} 区分）。早期只在成功收尾写一条，
+     * 于是「样本数」其实是「成功数」，超时和空响应根本不进分母——
+     * 那会让零错率在"十次错三次"的时候依然显示 100%。
+     *
+     * @param outcome      {@link AiGenMetric#OUTCOME_SUCCESS} 等常量；
+     *                     失败时 {@code parsed} 为 null，只记状态与耗时
+     * @param errorMessage 失败原因摘要（成功传 null）；用于"失败 30%"的下钻与归因
      */
-    private void recordGrowthMetric(StreamState state, ParsedResult parsed,
-                                    long durationMs, int totalTokens, boolean truncated) {
+    private void recordGrowthMetric(StreamState state, ParsedResult parsed, String outcome,
+                                    String errorMessage, long durationMs, int totalTokens,
+                                    boolean truncated) {
+        // 一次生成只记一条：收尾可能从成功路径抛异常后被失败路径再兜一次，
+        // 不加这道闸门就会双计，样本数与成功率同时失真。
+        if (!state.metricRecorded.compareAndSet(false, true)) {
+            return;
+        }
         try {
             AiGenMetric metric = new AiGenMetric();
             metric.setScene(state.sceneCode);
             metric.setUserId(state.userId);
+            metric.setOutcome(outcome);
+            metric.setErrorMessage(truncateMessage(errorMessage));
+            metric.setSource(state.metricSource);
+            // 会话/消息 id 是把「用户最后怎么用它」回写到这次生成上的唯一钥匙
+            metric.setConversationId(state.conversationId);
+            metric.setAssistantMessageId(state.assistantMessageId);
+            // 上游追踪 id：Agent 传自己的 runId 过来，前端凭它精确上报采用率
+            metric.setTraceId(state.traceId);
+            // 知识传导链：没有这两个数，"知识库提升了质量"永远只是信仰
+            metric.setCitationCount(state.citationCount);
+            metric.setExemplarHitCount(state.exemplarHitCount);
             metric.setRepairRounds(state.repairRounds);
             metric.setParseRepaired(state.parseRepairRounds > 0);
             metric.setTruncated(truncated);
@@ -854,14 +913,18 @@ public class AiChatServiceImpl implements AiChatService {
             metric.setTotalTokens(totalTokens);
             metric.setModel(state.requestedModel);
 
-            ValidationResult validation = parsed.getValidation();
-            if (validation != null) {
-                metric.setErrorCount(validation.getErrors() == null ? 0 : validation.getErrors().size());
-                metric.setWarningCount(validation.getWarnings() == null ? 0 : validation.getWarnings().size());
-                metric.setErrorCodes(codes(validation.getErrors()));
-                metric.setWarningCodes(codes(validation.getWarnings()));
-                metric.setIssuePaths(issuePaths(validation.getErrors(), validation.getWarnings()));
+            if (parsed != null) {
+                ValidationResult validation = parsed.getValidation();
+                if (validation != null) {
+                    metric.setErrorCount(validation.getErrors() == null ? 0 : validation.getErrors().size());
+                    metric.setWarningCount(validation.getWarnings() == null ? 0 : validation.getWarnings().size());
+                    metric.setErrorCodes(codes(validation.getErrors()));
+                    metric.setWarningCodes(codes(validation.getWarnings()));
+                    metric.setIssuePaths(issuePaths(validation.getErrors(), validation.getWarnings()));
+                }
             }
+            // 失败样本没有校验结果：errorCount 留 0 但 outcome != success，
+            // 聚合时按 outcome 过滤，不会把「没校验」当成「零错误」。
 
             // promptVersion 在 StreamState 里已有（场景 handler 提供），不必再查注册表
             metric.setPromptVersion(state.promptVersion);
@@ -871,8 +934,22 @@ public class AiChatServiceImpl implements AiChatService {
             evalGrowthService.record(metric);
         } catch (RuntimeException e) {
             // 埋点是旁路，任何异常都不能影响已经发送成功的结果
-            log.warn("生成指标记录失败 scene={}: {}", state.sceneCode, e.getMessage());
+            log.warn("生成指标记录失败 scene={}, outcome={}: {}", state.sceneCode, outcome, e.getMessage());
         }
+    }
+
+    /**
+     * 失败原因只留前 200 字。
+     * <p>
+     * 上游异常消息偶尔会带上整段响应体，原样落库会把一条几百字节的观测撑成几 KB，
+     * 而聚合只用到前半句（错误码 + 摘要）。
+     */
+    private static String truncateMessage(String message) {
+        if (message == null) {
+            return null;
+        }
+        String trimmed = message.trim();
+        return trimmed.length() <= 200 ? trimmed : trimmed.substring(0, 200) + "…";
     }
 
     /**
@@ -1094,6 +1171,25 @@ public class AiChatServiceImpl implements AiChatService {
         private AiProperties.SceneOptions options;
         private String requestedModel;
         private String promptVersion;
+        /**
+         * 观测来源（{@code user} / {@code eval}）与评测 runId。
+         * <p>
+         * **必须在请求线程就捕获**：生成跑在 {@code Schedulers.boundedElastic()} 上，
+         * 收尾（finalize）已经在另一个线程，那时读 {@code EvalContext} 的 ThreadLocal 只会拿到 null。
+         * 这也是为什么它俩和别的状态字段一样，显式存进 StreamState 而不是现场再读。
+         */
+        private String metricSource = com.free.ai.model.document.AiGenMetric.SOURCE_USER;
+        private String evalRunId;
+        /** 上游（Agent）追踪 id，同样必须在请求线程捕获，收尾线程读不到 ThreadLocal */
+        private String traceId;
+        /**
+         * 本轮注入的知识引用数 / 范例命中数。
+         * <p>
+         * 记录时点必须在**生成开始前**：这两个值决定了"这条样本属于哪个对照组的"，
+         * 收尾时再算已经拿不到当时的 context 了。
+         */
+        private int citationCount;
+        private int exemplarHitCount;
         private int contextBytes;
         private int inputSchemaBytes;
         private SseEventWriter writer;
@@ -1108,6 +1204,8 @@ public class AiChatServiceImpl implements AiChatService {
 
         private final AtomicBoolean finalized = new AtomicBoolean(false);
         private final AtomicBoolean released = new AtomicBoolean(false);
+        /** 观测点只落一条的闸门，见 recordGrowthMetric */
+        private final AtomicBoolean metricRecorded = new AtomicBoolean(false);
         private final StringBuilder content = new StringBuilder();
         private final StringBuilder reasoning = new StringBuilder();
         private volatile String finishReason;

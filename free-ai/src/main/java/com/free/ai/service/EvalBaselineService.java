@@ -27,15 +27,17 @@ public interface EvalBaselineService {
     }
 
     /**
-     * 保存一次 run 的结构快照，并校验「这次跑的是不是全集」。
+     * 保存一次 run 的结构快照。
      * <p>
-     * 为什么要在服务端拦：基线是**整集**的结构参照。用 {@code --only=P2-G09} 只跑一条就把它
-     * 覆盖成 1 条，后面跑全量时其余 10 条在基线里找不到对照，漂移会**静默跳过** ——
-     * 这种坏数据不会报错，只会让结论变得没意义。拦在服务端，任何调用方（脚本 / curl /
-     * 以后的前端）都绕不过去。
+     * <b>子集运行会自动合并</b>：{@code expectedCaseCount} 小于生效用例集条数时，
+     * 本次产出的那几条按 caseId 覆盖到上一份基线上，其余用例的参照原样保留。
+     * 这样用 {@code --only=P2-G09} 调试不会再把 11 条基线打成 1 条。
+     * <p>
+     * 早期做法是「子集直接拒绝保存」。拒绝能防住误用，但没解决"调试跑本身合法"这件事，
+     * 而且已经被污染的历史数据仍然留在库里 —— 合并才是正解。
      *
-     * @param expectedCaseCount 本次运行的**用例数**（不是成功数）。null 表示不校验
-     * @param allowPartial      显式允许保存子集基线（调试用）
+     * @param expectedCaseCount 本次运行的**用例数**（不是成功数）。null 表示不判断，按全量处理
+     * @param allowPartial      已废弃：合并策略下不再需要"允许子集"这个开关，保留参数仅为兼容既有调用方
      */
     Map<String, Object> save(String runId, String caseSetVersion, String generatedAt,
                              JsonNode schemas, Integer expectedCaseCount, boolean allowPartial,

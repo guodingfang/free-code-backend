@@ -2,6 +2,7 @@ package com.free.ai.service.impl;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.free.ai.model.document.AiEvalBaseline;
 import com.free.ai.repository.AiEvalBaselineRepository;
 import com.free.ai.service.EvalBaselineService;
@@ -43,54 +44,100 @@ public class EvalBaselineServiceImpl implements EvalBaselineService {
         if (schemas == null || !schemas.isObject() || schemas.isEmpty()) {
             throw new IllegalArgumentException("schemas 必须是非空对象");
         }
-        assertCoversWholeCaseSet(caseSetVersion, expectedCaseCount, allowPartial);
+        Integer wholeCaseCount = activeCaseCount(caseSetVersion);
+        boolean wholeRun = isWholeRun(expectedCaseCount, wholeCaseCount);
+
         AiEvalBaseline baseline = repository.findByRunId(runId).orElseGet(AiEvalBaseline::new);
         boolean created = baseline.getId() == null;
+
+        // 子集运行：**合并**而不是替换。
+        // 早期是「拒绝保存」（assertCoversWholeCaseSet），但拒绝只防住了误用，
+        // 没解决"用 --only 调试后基线就坏了"这件事 —— 调试跑本身是合法需求。
+        // 合并之后：跑一条就只更新那一条，其余用例的比对基准原样保留。
+        JsonNode effective = schemas;
+        String mergedFrom = null;
+        if (!wholeRun) {
+            AiEvalBaseline previous = latestOtherThan(runId);
+            if (previous != null) {
+                mergedFrom = previous.getRunId();
+                effective = merge(previous.getSchemasJson(), schemas);
+            }
+        }
+
         baseline.setRunId(runId);
         baseline.setCaseSetVersion(caseSetVersion);
         baseline.setGeneratedAt(generatedAt);
-        baseline.setSchemasJson(write(schemas));
-        baseline.setCaseCount(schemas.size());
+        baseline.setSchemasJson(write(effective));
+        baseline.setCaseCount(effective.size());
+        baseline.setMergedFromRunId(mergedFrom);
         baseline.setSavedBy(username);
         if (created) {
             baseline.setCreatedAt(LocalDateTime.now());
         }
         repository.save(baseline);
-        log.info("结构基线已保存 runId={} cases={} version={} by={}",
-                runId, schemas.size(), caseSetVersion, username);
+        log.info("结构基线已保存 runId={} cases={} version={} by={} whole={} mergedFrom={}",
+                runId, effective.size(), caseSetVersion, username, wholeRun, mergedFrom);
 
         Map<String, Object> result = new LinkedHashMap<>();
         result.put("runId", runId);
-        result.put("caseCount", schemas.size());
+        result.put("caseCount", effective.size());
+        // thisRunCaseCount 与 caseCount 分开：前者是"本次跑了几条"，
+        // 后者是"这份基线覆盖几条"。子集跑时两者不同，页面要能看出差别。
+        result.put("thisRunCaseCount", schemas.size());
+        result.put("wholeRun", wholeRun);
+        result.put("wholeCaseCount", wholeCaseCount);
+        result.put("mergedFromRunId", mergedFrom);
         result.put("created", created);
         return result;
     }
 
     /**
-     * 拒绝「子集运行」覆盖整体基线。
+     * 本次运行是否覆盖整集。
      * <p>
      * 判据是**本次运行的用例数**（{@code expectedCaseCount}）与生效用例集条数的比较，
      * 而不是「成功产出几条 schema」—— 全量跑时某条用例模型报错、拿不到结构，
-     * 那仍然是全量运行，应当允许保存（其余用例照样可作参照）。
+     * 那仍然是全量运行，应当允许覆盖（其余用例照样可作参照）。
      * <p>
-     * {@code expectedCaseCount} 为 null 时不校验（兼容老调用方）。
+     * {@code expectedCaseCount} 为 null、或库里读不到总条数时，按全量处理：
+     * 信息不足时**不猜子集**，否则会把一次正常全量跑误判成合并。
      */
-    private void assertCoversWholeCaseSet(String caseSetVersion, Integer expectedCaseCount,
-                                          boolean allowPartial) {
-        if (expectedCaseCount == null || allowPartial) {
-            return;
+    private boolean isWholeRun(Integer expectedCaseCount, Integer wholeCaseCount) {
+        if (expectedCaseCount == null || wholeCaseCount == null || wholeCaseCount <= 0) {
+            return true;
         }
-        Integer total = activeCaseCount(caseSetVersion);
-        if (total == null || total <= 0) {
-            // 没有生效用例集时无从比较，放行（否则空库里连基线都建不了）
-            return;
+        return expectedCaseCount >= wholeCaseCount;
+    }
+
+    /** 上一个基线（按 createdAt 倒序，排除当前 runId） */
+    private AiEvalBaseline latestOtherThan(String excludeRunId) {
+        try {
+            for (AiEvalBaseline item : repository.findAll(Sort.by(Sort.Direction.DESC, "createdAt"))) {
+                if (!excludeRunId.equals(item.getRunId())) {
+                    return item;
+                }
+            }
+            return null;
+        } catch (RuntimeException e) {
+            log.warn("读取上一份基线失败，本次按不合并处理: {}", e.getMessage());
+            return null;
         }
-        if (expectedCaseCount < total) {
-            throw new IllegalArgumentException(
-                    "本次只跑了 " + expectedCaseCount + " / " + total + " 条用例，不能覆盖整集基线"
-                            + "（会导致其余 " + (total - expectedCaseCount) + " 条用例的漂移比对静默跳过）。"
-                            + "跑全量，或显式传 allowPartial=true 保存子集基线");
+    }
+
+    /**
+     * 按 caseId 合并：{@code previous} 为底，{@code incoming} 覆盖同名键。
+     * <p>
+     * 解析失败时退回 {@code incoming}：宁可少几条历史，也不能因为一份坏基线整次保存失败。
+     */
+    private JsonNode merge(String previousJson, JsonNode incoming) {
+        ObjectNode merged;
+        JsonNode previous = parse(previousJson);
+        if (previous != null && previous.isObject()) {
+            merged = previous.deepCopy();
+        } else {
+            merged = objectMapper.createObjectNode();
         }
+        incoming.fields().forEachRemaining(entry -> merged.set(entry.getKey(), entry.getValue()));
+        return merged;
     }
 
     /** 生效用例集的条数；查不到返回 null */
