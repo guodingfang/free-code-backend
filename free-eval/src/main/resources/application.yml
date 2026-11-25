@@ -1,0 +1,59 @@
+server:
+  port: ${SERVER_PORT:8087}
+
+# 运维只暴露只读健康端点；不要 include env/heapdump/configprops 等可泄露配置的端点
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info
+  endpoint:
+    health:
+      show-details: never
+      probes:
+        enabled: true
+
+spring:
+  main:
+    web-application-type: servlet
+  # 服务名与 Nacos 地址在 bootstrap.yml（Nacos Config 只在 bootstrap 阶段读取）
+  data:
+    mongodb:
+      # ⚠️ 独立库 free_eval：评测数据不属于 free-ai 的生成域
+      #    （B 方案）。ai_gen_metrics / ai_gen_variants 是生成域数据，留在 free_ai，
+      #    评测只通过 HTTP 调生成，不直接读那两个集合。
+      uri: mongodb://${MONGO_HOST:127.0.0.1}:${MONGO_PORT:27017}/free_eval
+      # 索引由 MongoEvalIndexConfig 显式建立（auto-index-creation 在生产不建议开）
+      auto-index-creation: false
+
+eval:
+  # 调用 free-ai 生成接口（lb:// 走 Nacos + LoadBalancer；也可用 http:// 直连调试）
+  ai:
+    service-id: ${EVAL_AI_SERVICE_ID:free-ai}
+    # 生成是长请求：SSE 要等到 done 事件，单条最长 300s（P2-G11 page_modify 实测约 182s）
+    generate-timeout: ${EVAL_AI_GENERATE_TIMEOUT:300s}
+    connect-timeout: ${EVAL_AI_CONNECT_TIMEOUT:5s}
+    # 评测流量的身份：必须带真实 JWT（free-ai 走网关鉴权），由 runner 启动时登录换取
+    username: ${EVAL_AI_USERNAME:${FREE_AGENT_TEST_USER:admin}}
+    password: ${EVAL_AI_PASSWORD:${FREE_AGENT_TEST_PASSWORD:}}
+  # 执行器：同一时刻只允许一个 run（一次全量约 20 万 token，并发没有意义且会拖垮上游）
+  runner:
+    enabled: ${EVAL_RUNNER_ENABLED:true}
+    # 单条用例最长耗时上限，超过记为 failed（不是超时重试）
+    case-timeout: ${EVAL_RUNNER_CASE_TIMEOUT:300s}
+  # 浏览器渲染烟测（真渲染才算"可用"，见 docs 里 applySmoke 的教训）
+  render:
+    enabled: ${EVAL_RENDER_ENABLED:false}
+    chrome-path: ${EVAL_RENDER_CHROME:C:\Program Files\Google\Chrome\Application\chrome.exe}
+    editor-url: ${EVAL_RENDER_EDITOR:http://192.168.9.123:9538}
+    debug-port: ${EVAL_RENDER_PORT:19222}
+    nav-timeout: ${EVAL_RENDER_NAV_TIMEOUT:60s}
+    settle-millis: ${EVAL_RENDER_SETTLE:9000}
+  # 定时巡检：取代原来「Windows 计划任务每分钟跑 PowerShell」那套
+  schedule:
+    daily-summary-enabled: ${EVAL_DAILY_SUMMARY:false}
+    daily-summary-cron: ${EVAL_DAILY_SUMMARY_CRON:0 10 2 * * *}
+
+logging:
+  level:
+    com.free.eval: ${EVAL_LOG_LEVEL:INFO}

@@ -25,6 +25,7 @@
         <module>free-page</module>
         <module>free-knowledge</module>
         <module>free-ai</module>
+        <module>free-eval</module>
     </modules>
 
     <properties>
