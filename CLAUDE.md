@@ -132,7 +132,27 @@ Ollama 11434（P1 本地 embedding，仅 compose 内部网络；IDE 联调由 ov
 同时它们的效果已直接写进 `V1__init_page.sql`（三个函数唯一索引）与 `V1__init_system.sql`
 （`sys_menu.type` 为 VARCHAR 枚举 + catalog 种子），全新数据卷不依赖 V10/V11 也能建出最终结构。
 V12 的全新数据卷效果由 `V8` 建表语句包含。已有数据卷仍按需手工执行 V10/V11/V12。
-该顺序已用空数据卷 MySQL 容器实测（V10→V11→V12→V1→…→V9 无报错，重复执行幂等）。
+该顺序已用**空数据卷** MySQL 8.0 容器实测：`sql/` 挂到 `docker-entrypoint-initdb.d` 后
+27 个脚本全部执行、零 ERROR（2026-11-25）。⚠️ 早期这句写的是「V10→V11→V12→V1→…→V9 无报错」，
+那只是手工挑了几步，真实全量执行会在 `V13__metric_link_auto.sql` 就中止 —— 详见下条。
+
+⚠️ **排名在前（`V1*` 之前）的脚本必须自带库上下文与表/列存在性守卫**，
+因为 docker-entrypoint 执行时既没有默认库、目标表也还没建出来，
+而 `mysql` 批处理**遇错即停**，一个 1146/1046 就会让整个初始化中断。已修的具体几处：
+`V13__metric_link_auto`（只查列不查表）、`V13__page_acl` / `V15` / `V17`（无 `USE`）、
+`V14__button_permissions` / `V16`（无 `USE` + 目标表在 `V1__init_system`）、
+`V22__tabs_child_types`（`child_types` 列由 `V6` 才 ADD）、
+`V24`（`pg_component.icon` 由 `V7` 才 ADD，只判表会 1054）。
+守卫写法照 `V12`：`SET @x := (SELECT COUNT(*) FROM information_schema…)` + `PREPARE … IF(…,'DO 0')`。
+
+⚠️ **含中文的脚本第一句必须是 `SET NAMES utf8mb4;`**：容器内 mysql 客户端
+`character_set_client` 默认是 **latin1**（服务端是 utf8mb4），而 entrypoint 不带
+`--default-character-set`，于是脚本里的 UTF-8 中文字节被当 latin1 再转 utf8mb4 →
+**双重编码乱码**（`é¡µé¢çŽ¯å¢ƒ…`）。库里表/字段注释一开始就是乱码，根因正是这条：
+真正建表的是 `V4`(pg_page_env) / `V14__metric_suggestion` / `V12`(source_ref) / `V7`(icon)
+这些当时没有 `SET NAMES` 的脚本，而 `V8` 里的 `CREATE TABLE IF NOT EXISTS` 被空操作跳过。
+手工执行时也应带 `mysql --default-character-set=utf8mb4`。
+测试实体中文可参考 `V16` 的写法：用 `CONVERT(0xE696B0… USING utf8mb4)` 直接给字节，完全不依赖字符集。
 
 **重要**：compose 里 free-system / free-page / free-knowledge / free-ai 只用 `expose` 而**不是** `ports` ——
 它们只能被网关经 compose 内部网络访问。这不是疏漏，见下方「安全边界」。

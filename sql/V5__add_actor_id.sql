@@ -16,6 +16,9 @@
 
 -- ---------- free_page ----------
 
+-- 容器内 mysql 客户端默认 character_set_client=latin1，不加这行中文注释会被双重编码成乱码
+SET NAMES utf8mb4;
+
 ALTER TABLE `free_page`.`pg_page`
     ADD COLUMN `author_id` BIGINT DEFAULT NULL COMMENT '创建者用户 ID，逻辑引用 free_system.sys_user.id' AFTER `author`,
     ADD KEY `idx_pg_page_author_id` (`author_id`);

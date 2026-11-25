@@ -5,6 +5,9 @@
 --    已有数据卷手工执行：
 --      docker exec -i free-mysql mysql -uroot -proot < sql/V12__document_source.sql
 
+-- 容器内 mysql 客户端默认 character_set_client=latin1，不加这行中文注释会被双重编码成乱码
+SET NAMES utf8mb4;
+
 CREATE DATABASE IF NOT EXISTS `free_knowledge`
     DEFAULT CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
 

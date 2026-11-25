@@ -33,6 +33,9 @@
 --   component_schemas.schema.config 批量补齐，前端无需改动。
 -- =====================================================
 
+-- 容器内 mysql 客户端默认 character_set_client=latin1，不加这行中文注释会被双重编码成乱码
+SET NAMES utf8mb4;
+
 ALTER TABLE `free_page`.`pg_component`
     ADD COLUMN `type` VARCHAR(20) NOT NULL DEFAULT 'system'
         COMMENT '组件类别：system 系统基础 / composite 组合自定义 / business 业务组件' AFTER `code`,

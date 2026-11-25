@@ -27,6 +27,9 @@
 -- 执行（推荐 cmd / bash 重定向，传原始字节）：
 --   cmd /c "docker exec -i free-mysql mysql -uroot -proot < sql\V23__ai_eval_permissions.sql"
 
+-- 容器内 mysql 客户端默认 character_set_client=latin1，不加这行中文注释会被双重编码成乱码
+SET NAMES utf8mb4;
+
 USE `free_system`;
 
 SET @db := COALESCE(DATABASE(), 'free_system');

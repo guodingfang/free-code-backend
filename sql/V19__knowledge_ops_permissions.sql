@@ -22,6 +22,9 @@
 --   cmd /c "docker exec -i free-mysql mysql -uroot -proot < sql\V19__knowledge_ops_permissions.sql"
 --   注意 zsh 会对 `?` 做通配，参数里带 query 的旧写法不适用于本文件。
 
+-- 容器内 mysql 客户端默认 character_set_client=latin1，不加这行中文注释会被双重编码成乱码
+SET NAMES utf8mb4;
+
 USE `free_system`;
 
 SET @db := COALESCE(DATABASE(), 'free_system');

@@ -11,6 +11,9 @@
 -- =====================================================
 
 -- docker-entrypoint-initdb.d 逐个执行脚本时不带默认库，必须显式指定
+-- 容器内 mysql 客户端默认 character_set_client=latin1，不加这行中文注释会被双重编码成乱码
+SET NAMES utf8mb4;
+
 USE `free_page`;
 
 CREATE TABLE IF NOT EXISTS `pg_page_env` (

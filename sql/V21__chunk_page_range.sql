@@ -2,6 +2,9 @@
 -- 幂等：列 / 索引已存在时跳过。
 -- 已有数据卷执行：docker exec -i free-mysql mysql -uroot -proot < sql/V21__chunk_page_range.sql
 
+-- 容器内 mysql 客户端默认 character_set_client=latin1，不加这行中文注释会被双重编码成乱码
+SET NAMES utf8mb4;
+
 SET @rq_chunk_exists := (
     SELECT COUNT(*) FROM information_schema.tables
     WHERE table_schema = 'free_knowledge' AND table_name = 'rq_chunk'

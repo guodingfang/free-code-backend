@@ -44,10 +44,15 @@ PREPARE stmt FROM @sql; EXECUTE stmt; DEALLOCATE PREPARE stmt;
 
 -- -----------------------------------------------------
 -- 2. free_page.pg_component.icon —— 字段注释乱码
+--    ⚠️ 表在 V1 就有，但 `icon` 列是 V7 才 ADD COLUMN，而 V7 排在本脚本之后。
+--    只判表存在会在全新数据卷上报 ERROR 1054 Unknown column 'icon'（实测复现），
+--    所以这里还要判列存在。
 -- -----------------------------------------------------
 SET @tbl_exists := (SELECT COUNT(*) FROM information_schema.tables
     WHERE table_schema = 'free_page' AND table_name = 'pg_component');
-SET @sql := IF(@tbl_exists > 0,
+SET @col_exists := (SELECT COUNT(*) FROM information_schema.columns
+    WHERE table_schema = 'free_page' AND table_name = 'pg_component' AND column_name = 'icon');
+SET @sql := IF(@tbl_exists > 0 AND @col_exists > 0,
     'ALTER TABLE `free_page`.`pg_component`
         MODIFY COLUMN `icon` VARCHAR(255) DEFAULT NULL
             COMMENT ''组件图标：图标名或 URL，供编辑器组件面板展示''',
@@ -178,12 +183,18 @@ SET @sql := IF(@tbl_exists > 0,
 PREPARE stmt FROM @sql; EXECUTE stmt; DEALLOCATE PREPARE stmt;
 
 -- -----------------------------------------------------
--- 9. free_knowledge.rq_document.source_ref / source_version —— 字段注释乱码
+-- 9. free_knowledge.rq_document.source_ref / source_version / source_type
+--    source_ref / source_version 是乱码；source_type 是**旧版本文案**：
+--    现有库停在「manual / api / upload」，V8 加入 Confluence 后已变成
+--    「manual / api / upload / confluence」但没同步到已有数据卷。
+--    （全新数据卷与已有数据卷逐条比对时发现，属于注释漂移而非乱码。）
 -- -----------------------------------------------------
 SET @tbl_exists := (SELECT COUNT(*) FROM information_schema.tables
     WHERE table_schema = 'free_knowledge' AND table_name = 'rq_document');
 SET @sql := IF(@tbl_exists > 0,
     'ALTER TABLE `free_knowledge`.`rq_document`
+        MODIFY COLUMN `source_type` VARCHAR(20) NOT NULL DEFAULT ''manual''
+            COMMENT ''manual 粘贴导入 / api 接口写入 / upload 文件上传 / confluence 页面同步'',
         MODIFY COLUMN `source_ref` VARCHAR(255) DEFAULT NULL
             COMMENT ''来源定位：upload=原始文件名 / confluence=pageId'',
         MODIFY COLUMN `source_version` VARCHAR(64) DEFAULT NULL
