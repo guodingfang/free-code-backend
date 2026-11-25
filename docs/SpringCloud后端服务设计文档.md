@@ -548,7 +548,7 @@
 | `page:meta:{pageId}` | String(JSON) | PageMeta | 10min | 可选 |
 | `ai:quota:req:{userId}:{yyyyMMdd}` | String(整数) | 当日请求数 | 次日 +2h | 每次流开始 `INCR`，Lua 原子检查 |
 | `ai:quota:tok:{userId}:{yyyyMMdd}` | String(整数) | 当日 token 数（含 reasoning） | 次日 +2h | 流结束时 `INCRBY`，优先用上游 usage |
-| `ai:lock:stream:{userId}` | String(UUID) | 流锁 token | 120s（心跳续期） | 单用户单并发流；compare-and-delete 释放，避免过期后误删新锁 |
+| `ai:lock:stream:{userId}` | ZSet(token → 过期时间戳) | 并发生成位 | 120s（心跳续期，按 member 过期） | 单用户最多 3 条并发（`ai.limits.max-streams-per-user`）；`ZREM` 只删自己的 token |
 | `sys:settings` | String(JSON) | SystemSettings | 修改删 | 单行设置缓存 |
 
 ---
@@ -783,7 +783,7 @@ erDiagram
 | `POST /api/ai/conversations/rename` | `{id,title}`，标题最长 100 字 |
 | `POST /api/ai/conversations/delete` | `{id}`，软删会话 |
 
-SSE 事件：`meta` →（`reasoning` / `delta`）* → `ping`（每 15s）→ `done` 或 `error`。流开始前的校验/归属/配额/未配置错误返回普通 JSON `R`；发出 `meta` 后的上游错误与**总超时**用 SSE `error`（超时 `retryable=true`），不再发 `done`。`done.result` 为 `{type:"full", schema, explanation, warnings, parseOk, validated:false}`：页面场景 `schema` 是 PageSchema，结构化场景是场景对象（`mock_generate` 可为数组）。**后端不校验业务结构，前端应用前必须校验**。细节见 `docs/AI大模型服务设计文档.md`。
+SSE 事件：`meta` →（`reasoning` / `delta`）* → `ping`（每 15s）→ `done` 或 `error`。流开始前的校验/归属/配额/未配置错误返回普通 JSON `R`；发出 `meta` 后的上游错误与**总超时**用 SSE `error`（超时 `retryable=true`），不再发 `done`。`done.result` 为 `{type:"full", schema, explanation, warnings, parseOk, validated:false}`：页面场景 `schema` 是 PageSchema，结构化场景是场景对象（`mock_generate` 可为数组）。**后端不校验业务结构，前端应用前必须校验**。细节见 `docs/AI与知识域设计文档.md`。
 
 ### 4.9 统一响应/业务码
 
@@ -792,7 +792,8 @@ SSE 事件：`meta` →（`reasoning` / `delta`）* → `ping`（每 15s）→ `
 | 0    | 成功                  |
 | 1001 | 参数校验失败              |
 | 1002 | 未认证 / token 无效或过期   |
-| 1003 | 无权限                 |
+| 1003 | 权限缓存未同步（`sys:perm` 未命中，重登自愈） |
+| 1004 | 无该功能权限 / 资源 ACL 拒绝（重登无用）    |
 | 1100 | 资源不存在               |
 | 1101 | 资源已存在（如用户名重复）       |
 | 1102 | 存在关联引用（如删除被用户引用的角色） |
@@ -1008,7 +1009,7 @@ docker compose up -d --build
 - **可观测**：日志走 filebeat → ELK/Loki（JSON 格式）；可选接入 Spring Boot Actuator + Micrometer → Prometheus + Grafana。
 - **扩缩容**：free-page（编辑器/渲染器核心）无状态，可多副本；free-system 同理。有状态组件仅 DB/缓存。后续规模增长再演进到 K8s。free-ai 也可多副本，但配额/流锁在 Redis，跨副本有效；其上游模型网关需自行承担并发与配额。
 - **SSE 链路**：free-ai 的 `/api/ai/chat/stream` 是长连接（默认 180s，最长 300s）。前置 Nginx / SLB 必须关闭响应缓冲并放大读超时（`proxy_buffering off`、`proxy_read_timeout 300s`、`X-Accel-Buffering: no`），否则前端会收到一次性整包而不是逐 token。网关侧只有 `/api/ai/**` 路由把 `response-timeout` 放宽到 240s，业务服务请求超时 60s；不要把全局超时改短。
-- **密钥与数据合规**：`AI_API_KEY` 只通过环境变量/Nacos 注入，不写入镜像、仓库与日志；页面内容会发送到内网 LLM 网关，需确认数据合规要求（详见 `docs/AI大模型服务设计文档.md`）。
+- **密钥与数据合规**：`AI_API_KEY` 只通过环境变量/Nacos 注入，不写入镜像、仓库与日志；页面内容会发送到内网 LLM 网关，需确认数据合规要求（详见 `docs/AI与知识域设计文档.md`）。
 
 ---
 
@@ -1023,7 +1024,7 @@ docker compose up -d --build
 | **M5 打磨**                | 审计切面全量、权限点收口、接口文档 Knife4j、种子数据幂等                            | 全接口对齐 mock、可演示            | ✅ |
 | **M6 部署**                | Docker Compose 生产部署 + 可观测 + 日志配置                     | 生产可用                      | ✅ |
 | **M7 令牌续期（F-3）** | access token 缩短至 15min + refresh token（旋转/宽限/复用检测）+ 用户级登出广播 + 网关白名单两处 | 过期不再掉线、登出跨端生效；见 `docs/F3刷新令牌实施方案.md` | 🚧 前端与 mock 已落地，待后端实现 |
-| **M8 AI 服务（free-ai）** | 页面生成/修改 + 10 个结构化场景（SSE）+ 会话持久化（Mongo）+ 日配额/单用户单流锁 + 网关路由 | 直连与网关均能流式生成 PageSchema / 场景 JSON；断连/配额/截断/超时行为符合文档 | ✅ 见 `docs/AI大模型服务设计文档.md` |
+| **M8 AI 服务（free-ai）** | 页面生成/修改 + 10 个结构化场景（SSE）+ 会话持久化（Mongo）+ 日配额/单用户 3 并发生成 + 网关路由 | 直连与网关均能流式生成 PageSchema / 场景 JSON；断连/配额/截断/超时行为符合文档 | ✅ 见 `docs/AI与知识域设计文档.md` |
 
 ---
 
@@ -1042,3 +1043,175 @@ docker compose up -d --build
 
 > 落地原则：**接口路径、方法、请求/响应 JSON 结构与 mock 逐一对齐**，前端 `src/api/*` 函数体无需改签名即可切换真实后端（与 CLAUDE.md 约定一致）。
 
+---
+
+## 附录 B：功能模块与接口总览
+
+> 2026-11-10 由原 `功能模块与接口总览.md` 并入本文。依据各服务 `*/controller/*Controller.java` 的
+> `@RequestMapping` / `@Get/PostMapping`（2026-11-09 核对）；前端页面映射未逐页核对前端源码，
+> 若与前端实际路由不一致以接口为准。字段契约看 `前端对接文档.md` 与 `openapi/free-code-api.json`；
+> 跨服务边界见 `../CLAUDE.md`。新增模块时同步更新本附录的两张映射表。
+
+### 1. 服务与模块
+
+30 个业务模块，分属 5 个服务。
+
+| 服务 | 端口 | 模块数 | 职责 |
+| --- | --- | --- | --- |
+| free-gateway | 8080 | — | 统一入口：有序路由、JWT 鉴权、身份头注入、CORS |
+| free-system | 8081 | 8 | 系统域：认证 / 用户 / 角色 / 菜单 / 日志 / 设置 / 看板 |
+| free-page | 8082 | 9 | 页面域：页面全生命周期与编辑器资源 |
+| free-knowledge | 8084 | 10 | 知识域：文档来源、检索、指标、关联、索引、向量化 |
+| free-ai | 8083 | 3 | AI：对话流、会话历史、先规划后生成 |
+
+### 2. free-system（系统域，8081）
+
+| 模块 | 前缀 | 接口 | 说明 |
+| --- | --- | --- | --- |
+| 认证管理 | `/api/auth` | `POST login`、`POST refresh`、`POST logout`、`GET user`、`POST ticket`、`POST exchange` | 签发 / 验签配套；refresh 原子旋转 + 复用检测；ticket 为跨应用一次性票据（60s，GETDEL） |
+| 用户管理 | `/api/users` | `POST list`、`POST create`、`GET detail`、`POST update`、`POST delete`、`POST reset-password` | 删除 / 停用 / 改角色会提升会话 epoch，旧 refresh token 永久失效 |
+| 角色管理 | `/api/roles` | `POST list`、`POST create`、`GET detail`、`POST update`、`POST delete` | 角色-菜单 / 权限点关联，权限快照缓存 `sys:perm:{userId}` |
+| 菜单管理 | `/api/menus` | `POST list`、`POST create`、`GET detail`、`POST update`、`POST delete` | `type` 为 `catalog` / `menu` / `button`，接口兼容旧值 `1` / `2` |
+| 操作日志 | `/api/logs` | `POST list` | `@AuditLog` 落 `sys_log`，只覆盖本服务写操作 |
+| 系统设置 | `/api/system` | `GET`（读取）、`POST`（更新） | 单例全局配置，`POST` 是更新不是新建 |
+| 看板统计 | `/api/dashboard` | `GET stats`、`GET trend`、`POST visit` | 首页统计、访问趋势、访问上报 |
+| 内部-用户 | `/internal/users` | `POST names` | 服务间批量查用户名；`X-Internal-Token` 保护，不经网关 |
+
+### 3. free-page（页面域，8082）
+
+| 模块 | 前缀 | 接口 | 说明 |
+| --- | --- | --- | --- |
+| 页面管理 | `/api/pages` | `POST list`、`POST create`、`GET detail`、`GET bootstrap`、`GET published`、`POST update`、`POST delete`、`POST publish`、`POST offline`、`POST deploy`、`POST restore`、`POST rollback`、`POST copy`、`POST template`、`POST module`、`POST versions` | 版本线 + 环境指针（`pg_page_env`）；Schema JSON 在 Mongo |
+| 模板管理 | `/api/templates` | `POST list`、`POST create`、`GET detail`、`POST update`、`POST delete`、`POST create-page` | 从模板创建页面 |
+| 模块管理 | `/api/modules` | `POST list`、`POST create`、`GET detail`、`POST update`、`POST delete` | 组织页面与资源 |
+| 组件资产管理 | `/api/components` | `GET catalog`、`POST list`、`POST import`、`POST create`、`GET detail`、`POST update`、`POST delete` | 列表支持 `includeContent` / `includeSchema`；`catalog` 供编辑器面板与 AI |
+| 数据源管理 | `/api/dataSources` | `POST list`、`POST create`、`GET detail`、`POST update`、`POST delete` | `contract` 只在详情返回 |
+| 变量管理 | `/api/variables` | `POST list`、`POST create`、`GET detail`、`POST update`、`POST delete` | 全局变量，含环境值 |
+| 字典管理 | `/api/dicts` | `POST list`、`POST create`、`GET detail`、`POST update`、`POST delete` | 列表支持 `dictType`（`code` 为别名） |
+| 样式集管理 | `/api/styleSets` | `POST list`、`POST create`、`POST detail`、`POST update`、`POST delete` | 设计 Token；详情走 POST |
+| Demo | `/api/demo` | 演示数据 | 网关白名单，匿名可访问 |
+
+**页面状态机**：`draft` → `publish`（建版本 + 部署到环境）→ `offline`（摘环境指针）；
+`deploy` 只改指针不建版本；`rollback` 回退到指定版本；`published?env=dev|test|pre|prod` 读取对应环境内容。
+
+### 4. free-knowledge（知识域，8084）
+
+| 模块 | 前缀 | 接口 | 说明 |
+| --- | --- | --- | --- |
+| 知识文档 | `/api/knowledge/documents` | `POST list`、`POST upload`（multipart）、`POST import`、`POST confluence/import`、`POST confluence/sync`、`GET confluence/status`、`GET detail`、`GET content`、`POST chunks`、`POST versions`、`POST update`、`POST delete`、`POST reindex` | 解析器 SPI；`content` 返回指定版本的规范 Markdown 全文 |
+| 需求文档 | `/api/knowledge/requirements` | `POST list` | 等价 `docType=requirement` 的文档列表 |
+| 知识检索 | `/api/knowledge/search` | `POST search` | `keyword`（ngram FULLTEXT）与 `hybrid`（关键词 + 向量 RRF）；向量不可用自动降级 |
+| 知识指标 | `/api/knowledge/metrics` | `POST list`、`POST create`、`POST update`、`GET detail`、`POST delete`、`POST suggestions/list|create|batch-create|ignore|delete|batch-delete|rebuild` | 指标定义；待建候选从文档自动抽取，支持批量创建与移除 |
+| 知识关联 | `/api/knowledge/links` | `POST data-source`、`POST page`、`POST metric`、`POST metric/batch`、`POST list`、`POST delete` | `body.action = bind / unbind / list`，缺省 bind；`metric/batch` 批量绑定文档与指标 |
+| 页面知识索引 | `/api/knowledge/page-index` | `POST list`、`GET detail`、`POST rebuild` | 从 PageSchema 派生摘要，发布回调已接线 |
+| 组件能力 | `/api/knowledge/components` | `POST list`、`GET detail`、`POST sync` | 从 free-page 同步已发布组件并派生契约 |
+| 知识向量 | `/api/knowledge/embedding` | `GET status`、`POST probe`、`POST rebuild` | embedding + Qdrant 派生索引；未启用时检索退回 keyword |
+| 知识任务 | `/api/knowledge/jobs` | `POST list`、`GET detail` | 导入 / 重建 / 向量化 / 索引任务记录 |
+| 内部接口 | `/internal/knowledge` | `POST pages/index`、`POST retrieve` | `X-Internal-Token` 保护；供 free-page 发布回调与 free-ai 取引用 |
+
+**文档来源**：手动 Markdown / 文件上传（MD、TXT、PDF、DOCX）/ Confluence 单页与空间同步，
+全部先转规范 Markdown，再走同一套切块、hash、Mongo、向量化链路。
+
+### 5. free-ai（AI 服务，8083）
+
+| 模块 | 前缀 | 接口 | 说明 |
+| --- | --- | --- | --- |
+| AI 助手 | `/api/ai` | `GET config`、`POST chat/stream`（SSE） | 场景清单 / 模型 / 流式节奏参数；生成与结构化输出 |
+| AI 会话 | `/api/ai/conversations` | `POST list`、`GET detail`、`POST rename`、`POST delete` | Mongo `ai_conversations` / `ai_messages`，按 userId 隔离 |
+| AI 页面规划 | `/api/ai/page` | `POST plan`、`POST plan/confirm`、`POST plan/reject`、`POST generate`（SSE） | Plan 草稿（TTL 7 天）→ 确认 → 生成整页 → 校验 + 自动修复 |
+
+**15 个已注册场景**
+
+| 分组 | 场景 code | 用途 |
+| --- | --- | --- |
+| 页面 | `page_generate` | 按需求生成整页 PageSchema（要求 `context.pageSchema` 之一） |
+| 页面 | `page_modify` | 在现有 PageSchema 上修改 |
+| 规划 | `page_plan` | 产出 `{summary,sections,risks,openQuestions,citations,confidence}`；支持再规划 |
+| 规划 | `page_generate_from_plan` | 按已确认 Plan 生成整页 |
+| 规划 | `page_repair` | 校验失败后的自动修复，仅后端调用 |
+| 结构化 | `api_generate` | 接口定义 |
+| 结构化 | `structure_generate` | 数据结构 |
+| 结构化 | `mock_generate` | Mock 数据（可能是数组） |
+| 结构化 | `contract_generate` | 数据源契约 |
+| 结构化 | `copy_generate` | 页面文案 |
+| 结构化 | `action_generate` | 交互动作 |
+| 结构化 | `variable_generate` | 变量定义 |
+| 结构化 | `dict_generate` | 字典项 |
+| 结构化 | `page_diagnose` | 页面诊断 |
+| 结构化 | `style_generate` | 样式 |
+
+### 6. free-gateway（网关，8080）
+
+| 能力 | 说明 |
+| --- | --- |
+| 路由 | `/api/auth|users|roles|menus|logs|system|dashboard` → free-system；`/api/pages|templates|modules|dataSources|variables|components|dicts|styleSets|demo` → free-page；`/api/knowledge` → free-knowledge；`/api/ai` → free-ai |
+| 鉴权 | 白名单放行 + `Authorization: Bearer` 验签 + Redis jti 黑名单；剥离入站伪造头后注入 `X-User-Id` / `X-Username` / `X-Token-Jti` |
+| 白名单 | 登录 / 刷新 / 登出 / 票据兑换 / demo / `GET /api/pages/published`（精确匹配） |
+| 其它 | CORS（`CORS_ALLOWED_ORIGINS`）、`/health`、AI 路由响应超时放宽到 240s |
+
+### 7. 前端页面 → 后端模块映射
+
+> 管理端（admin）与编辑器（editor）分属两个前端应用；下表按功能页组织。
+
+#### 7.1 管理端
+
+| 前端页面 / 功能 | 调用模块 |
+| --- | --- |
+| 登录页 | `/api/auth/login`、`/api/auth/refresh`、`/api/auth/logout`、`/api/auth/exchange`（跨应用票据） |
+| 首页 / 工作台 | `/api/dashboard/stats`、`/api/dashboard/trend`、`/api/dashboard/visit`、`/api/logs/list` |
+| 页面管理（列表 / 新建 / 编辑 / 发布 / 下线 / 回滚 / 复制） | `/api/pages/*`，环境版本读 `/api/pages/list` 的 `envs` |
+| 页面预览（多环境） | `GET /api/pages/published?env=dev|test|pre|prod` |
+| 模板管理 | `/api/templates/*`、`/api/templates/create-page` |
+| 模块管理 | `/api/modules/*` |
+| 组件管理（列表 / 新建 / 编辑 / 批量导入 / 详情） | `/api/components/list|catalog|import|create|update|detail|delete` |
+| 数据源管理 | `/api/dataSources/*`（契约在详情返回） |
+| 变量管理 | `/api/variables/*` |
+| 字典管理 | `/api/dicts/*` |
+| 样式集管理 | `/api/styleSets/*` |
+| 用户管理 | `/api/users/*`、`/api/users/reset-password` |
+| 角色管理 | `/api/roles/*` |
+| 菜单管理 | `/api/menus/*` |
+| 操作日志 | `/api/logs/list` |
+| 系统设置 | `GET /api/system`、`POST /api/system` |
+| 知识库 · 文档 | `/api/knowledge/documents/*`（含 upload、confluence/import|sync|status） |
+| 知识库 · 需求 | `/api/knowledge/requirements/list` |
+| 知识库 · 检索 | `/api/knowledge/search`（`mode=keyword|hybrid`） |
+| 知识库 · 指标 | `/api/knowledge/metrics/*`、`/api/knowledge/metrics/suggestions/*`、`/api/knowledge/links/data-source` |
+| 知识库 · 关联 | `/api/knowledge/links/*`、`/api/knowledge/links/list` |
+| 知识库 · 任务 | `/api/knowledge/jobs/list`、`/api/knowledge/jobs/detail` |
+| 知识库 · 页面索引 | `/api/knowledge/page-index/*` |
+| 组件能力 / 目录 | `/api/knowledge/components/*` |
+| 向量运维（可选） | `/api/knowledge/embedding/status|probe|rebuild` |
+| AI 会话历史 | `/api/ai/conversations/*` |
+
+#### 7.2 编辑器
+
+| 编辑器能力 | 调用模块 |
+| --- | --- |
+| 打开编辑器（一次拿齐页面 + 组件 + 数据源 + 字典 + 变量 + 样式集 + 系统设置） | `GET /api/pages/bootstrap` |
+| 加载 / 保存页面 | `GET /api/pages/detail?id=`、`POST /api/pages/update` |
+| 组件面板 | `bootstrap.components` 或 `GET /api/components/catalog` |
+| 发布 / 部署 / 下线 | `POST /api/pages/publish|deploy|offline`（带 `env`） |
+| 版本管理与回滚 | `POST /api/pages/versions`、`POST /api/pages/rollback` |
+| AI 助手（流式） | `GET /api/ai/config`、`POST /api/ai/chat/stream` |
+| AI 先规划后生成 | `POST /api/ai/page/plan` → `plan/confirm`（或 `plan/reject`）→ `page/generate` |
+| 补充信息后重新规划 | `POST /api/ai/page/plan` 带 `planId` + `answers` / `feedback` |
+| 运行态页面渲染 | `GET /api/pages/published?env=` |
+
+#### 7.3 管理端 ↔ 编辑器 ↔ 知识域的协作链路
+
+```
+需求文档（知识库上传 / Confluence 同步）
+        │ 切块 + 向量化
+        ▼
+知识检索（keyword / hybrid）─── 指标、页面、数据源关联
+        │
+        ▼
+free-ai：page/plan（带 citations）→ 人工确认 / 补充信息 → page/generate
+        │ 结构 + 引用校验，失败自动 page_repair
+        ▼
+编辑器：应用 / 微调 PageSchema → 保存 → 发布到 dev/test/pre/prod
+        │
+        ▼
+free-page 发布回调 → free-knowledge page-index/rebuild（fail-open）
+```

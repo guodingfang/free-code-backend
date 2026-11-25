@@ -40,11 +40,19 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 # 全量构建（repackage 未被 skip，会打出可运行 fat jar 到各模块 target/）
 mvn clean package
 
-# 跳过测试构建（推荐，本仓暂无测试）
+# 跳过测试构建（推荐：全量 652 个测试约 1 分钟）
 mvn clean package -DskipTests
 
 # 单模块构建
 mvn -pl free-page -am clean package
+
+# ⚠️ Windows 上重新打包**必须先在跑着的服务之外做**：jar 被 java 进程占用时
+#    spring-boot repackage 会失败，并把 target 里的 jar 打回「无主清单」的薄 jar，
+#    下次 `java -jar` 直接报「jar 中没有主清单属性」。正确顺序：停服务 → package → 起服务。
+$c = Get-NetTCPConnection -State Listen -LocalPort 8083 -ErrorAction SilentlyContinue
+if ($c) { Stop-Process -Id $c.OwningProcess -Force; Start-Sleep 3 }
+mvn -o -B -pl free-ai -am -DskipTests package
+.\scripts\run-free-ai.ps1 -Background    # 从 .env 加载 AI_API_KEY / KNOWLEDGE_INTERNAL_TOKEN 后启动
 
 # 本地运行单个服务（注意端口：gateway=8080 / system=8081 / page=8082 / ai=8083 / knowledge=8084）
 mvn -pl free-system spring-boot:run
@@ -52,7 +60,7 @@ mvn -pl free-system spring-boot:run
 # free-ai 的上游密钥：优先级 AI_API_KEY 环境变量 > 配置里的开发默认值（见「AI（free-ai）要点」）
 AI_API_KEY=... mvn -pl free-ai spring-boot:run
 
-# 测试（free-ai 167 / free-knowledge 339 / free-page 12 / free-system 17；均为单元测试，不依赖外部服务）
+# 测试（共 652 个：free-ai 277 / free-knowledge 339 / free-system 19 / free-page 12 / free-common 5；均为单元测试，不依赖外部服务）
 mvn test
 mvn -pl free-ai test                   # 只跑 AI 模块（含 -am 可连带编译 common）
 mvn test -Dtest=ClassName            # 单个测试类
@@ -330,17 +338,23 @@ free-knowledge 用 `page/`、`embedding/`、`qdrant/`；free-page 用 `knowledge
   `max_tokens` **包含 reasoning token**，太小会得到空 content + `finish_reason=length`；
   页面场景要回吐整份 PageSchema，默认 `max-tokens: 131072`（结构化场景 8192/12288）。
 - 自成长看板（P1）：`GET /api/ai/eval/growth/{summary,trend}` 只读，数据来自 Mongo
-  `ai_gen_metrics`——**每次生成**完成时由 `AiChatServiceImpl.recordGrowthMetric` 落一条轻量记录
-  （场景 / 错误数 / 警告码 / 自修轮数 / 耗时 / 指纹，不存 schema 与 prompt 原文）。
-  与 `drift/*` 的分工：drift 是「跑评测」的宏观基线（一年几十条），growth 是「每次生成」的微观观测
-  （一天几十条）。指标口径：`errorFreeRate`（零校验错误比例）、`avgWarnings`、`propTypeRate`
-  （出现 `PROP_TYPE` 的比例，当前最大劣化来源）、`avgRepairRounds`。
-  ⚠️ **`fingerprint`（= 模型 + promptVersion + 场景）变化时前端必须断开折线**，
-  否则换模型 / 改 prompt 会被画成同一条曲线，趋势是假的。
+  `ai_gen_metrics`——**每次生成**由 `AiChatServiceImpl.recordGrowthMetric` 落一条轻量记录。
+  ⚠️ **失败也落库**（`outcome = success / timeout / empty / error / cancelled`，
+  失败带 `errorMessage`）：早期只在成功收尾写埋点，于是 `sampleCount` 其实是「成功数」，
+  一天 10 次请求 3 次超时库里只有 7 条、零错率仍显示 100%——那不是误差，是反向信号。
+  现在的口径：`sampleCount` = **尝试数**，另给 `successCount / failureCount / successRate /
+  outcomes{}`；`errorFreeRate / firstPassRate / propTypeRate / avgWarnings / avgRepairRounds`
+  的**分母统一是成功样本**（全失败时给 `null`，避免画出「零错率 0%」的假崩塌）。
+  ⚠️ **评测流量必须隔离**：评测脚本走的是同一个 `/api/ai/chat/stream`，请求头带
+  `X-Eval-Run-Id` → `EvalContext` → 埋点 `source = eval`，聚合默认排除（`includeEval=true` 才含）。
+  不隔离的话跑三轮全量评测就把线上指标淹了。**不能把标记塞进 `context`**——它会被序列化进 prompt，
+  改变生成行为，评测就不再测线上这条链路。`EvalContext` 在请求线程捕获进 `StreamState`
+  （生成跑在 `Schedulers.boundedElastic()`，收尾线程读不到 ThreadLocal）。
+  `summary/trend` 支持 `scene`（前缀如 `page_`）：10 个结构化场景不做业务校验、errorCount 恒 0，
+  混进来会把零错率抬向 100%。
+  ⚠️ **`fingerprint`（= 模型 + promptVersion + 场景 + 契约哈希）变化时前端必须断开折线**。
   ⚠️ 无数据时字段为 `null` 而非 0（`code` 仍为 0），前端据 `sampleCount === 0` 显示空态。
-  组件知识指标（平均置信度 / useWhen 覆盖率）不在这个接口里，由前端另调
-  `GET /api/knowledge/components/knowledge/stats` 合并——避免为一个展示指标引入跨服务 token 依赖。
-  前端契约见 `docs/前端对接-AI自成长看板.md`。
+  设计与取舍、现状诊断、落地记录、运维交接全部见 `docs/生成质量-总体设计.md`。
 - 参考页面选样（`PageReferenceServiceImpl`）：**必须走 `rq_page_index` 的 `ft_page_summary`
   ngram 全文索引**，不能用 `LIKE`（整句中文 `LIKE` 恒 0 命中，旧实现因此退回「最近 N 个」=
   每轮都给模型看无关页面）。⚠️ **零命中返回空、不回退**；另有 `knowledge.reference.min-ratio`
@@ -349,7 +363,7 @@ free-knowledge 用 `page/`、`embedding/`、`qdrant/`；free-page 用 `knowledge
   **sync → ingest → reconcile**（先 reconcile 再 sync 会被派生覆盖）。只改「无 enum 且声明
   string」的派错类型；**带 enum 的类型可信，模型写错靠提示词纠正，不得改契约**。偏差判定须同
   `ComponentPropsChecker.matchesType` 口径（`number` 接受 `integer`）。详见
-  `docs/前端对接-组件知识自愈.md`。
+  `docs/生成质量-总体设计.md` §12。
 - 评测（P2 生成质量看板）：执行器在 `scripts/eval/`，**不再放 docs**（docs 只放文档）。
   `scripts/eval/run-p2-generation-eval.mjs` 一条命令走完：取库里的用例集 → 生成 → 与库里
   的结构基线比对漂移 → `POST /api/ai/eval/drift/publish` 落库 → 存本次为新基线。
@@ -363,10 +377,112 @@ free-knowledge 用 `page/`、`embedding/`、`qdrant/`；free-page 用 `knowledge
   改题流程 = 改 `scripts/eval/p2-generation-golden-set.json`（导入种子）→
   `node scripts/eval/import-cases.mjs --bump` 导入库并生效 → 跑评测出成绩。
   该 JSON 只在导入时被读一次，删了会导致新环境无法冷启动，因此保留。
-  漂移判定口径（阈值 0.35、breaking 豁免名单）在 `scripts/eval/drift-lib.mjs` 的常量里，
-  不单独占配置文件。
-  ⚠️ **单次通过率不能用来判断改进**：实测同一份代码 3 轮跑出 4/11、9/11、7/11（波动 5 条）。
-  判据用 `node scripts/eval/repeat-eval.mjs --times=3` 的「多轮告警码累计」与 flip 标记。
+  漂移判定口径**已迁到判据（库）**：`ai_eval_policy.driftThreshold` /
+  `allowedBreaking` / `defaultMaxWarnings`，脚本优先级 = 命令行 > 判据 > `drift-lib.mjs` 兜底常量。
+  改口径只改数据、不发版；页面可见豁免名单，它才会被清理（写死在代码里的名单没人知道存在）。
+  算法本身（`features` / `computeDrift`）仍在 `drift-lib.mjs`——它需要单测与 review。
+- 基线保存是**按 caseId 合并**，不是整体替换：`expectedCaseCount` 小于生效用例集条数时，
+  本次产出的那几条覆盖到上一份基线上，其余原样保留（响应带 `wholeRun` / `mergedFromRunId`）。
+  早期是「子集直接拒绝保存」，但调试跑本身合法，且已被污染的历史数据不会因此恢复。
+- `drift/publish` 必须同时发 `apply` 与 `gate` 两段。不发的话：① 看板「应用通过率」恒为「—」，
+  即使烟测跑过也没有数；② `gatePassed` 恒 false → 告警的 `unhealthy` 条件永远成立 →
+  配了 webhook 就每次都告警，告警因"永远不健康"被忽略，等于没有告警。
+- **质量闭环（P2/P3）**：`/api/ai/quality/*` 是"质量本身与改进动作"，与 `/api/ai/eval/*`
+  （跑完存下来的结果）分开。四块：
+  1. **采用率**（`POST /api/ai/quality/adoption`）：`asIs` / `edited` / `discarded`。
+     这是唯一能回答"质量行不行"的信号——结构合法只说明能编译，只有人真的用了才说明有用。
+     匹配不到观测点返回 `updated=false` 而不是报错（埋点不能打扰保存流程）。
+  2. **失败归因 6 桶**：`GenMetricAttribution`（线上，按 outcome + 错误码）与
+     `EvalCheckAttribution`（离线，按失败断言名前缀）**桶名一致**，才能同一张图看。
+     归因是**互斥**的：一条样本只进一个桶，否则各桶之和大于失败数，占比永远错。
+     优先级：资源类 > 契约类 > 结构（资源没同步时模型怎么写都不对，归错会让人白改契约）。
+  3. **能力规则 L3**（`ai_eval_capability_rules`）：用例从 `requiredApis/requiredFields/...`
+     改成 `capabilities: [filter,kpi,trend,...]`。规则里只出现**平台组件类型与结构关系**——
+     资源名随时会变，判据依赖它就会比资源先过期。动词在 `CapabilityRuleEngine`（12 个），
+     **未知动词一律判失败**（宽容会让拼错静默变成"永远通过"）。
+     `hasType`（有没有，按类型数）与 `minTypeCount`（有几个，按元素数）语义不同，别混。
+  4. **运行任务**（`ai_eval_run_tasks`）：页面点「跑评测」只排队，runner 拉取执行
+     （`powershell -File scripts\run-eval-runner.ps1`，内部调
+     `node scripts/eval/run-p2-generation-eval.mjs --claim`）。三条硬约束：
+     **互斥**（同时只允许一个 queued/running，一次全量约 20 万 token）、
+     **幂等**（同参数 10 分钟内复用）、**租约**（running 任务 `leaseUntil` 过期可被接管，
+     否则 runner 崩一次任务永久卡住）。终态必须上报，否则会被重跑一遍。
+     新权限 `ai:eval:run`（能跑不能改判据），SQL 见 `sql/V23__ai_eval_permissions.sql`。
+     ⚠️ **runner 不是前端服务**：前端 `pnpm dev:web` 只渲染页面，不执行评测。
+     runner 是后端仓库里的一个 Node 进程（需 Node 18+ 与到网关的网络；`struct` 模式**不需要 Chrome**，
+     只有 `full` 才需要 Chrome + 编辑器 9538）。它靠拉模式工作，应用侧只依赖 Mongo，
+     所以可以部署在任意一台能连网关的机器上。入口 `scripts/run-eval-runner.ps1`
+     （`-Once` 适合计划任务，日志在 `logs/eval-runner.*.log`）。
+     ⚠️ **日志绝不能直接用 `1>>` 重定向**：PS 5.1 的 `>>` 写 UTF-16LE，与 node 的 UTF-8
+     字节混在同一文件会变成 `[ e v a l ]  r u n I d` 那种交错乱码。脚本用 `cmd /c ... 1>>` 纯字节追加。
+  5. **变体 A/B 走同一个任务队列**（`mode=ab`）：必须带 `variantId`，用例数 ≥5
+     （少于 5 条两臂差异是模型随机性，实地验证过）。runner 流程：
+     `变体置 testing（不注入）→ 跑基线臂 → 置 adopted（注入）→ 跑候选臂
+      → 无条件恢复 testing → 调 ab-result 按阈值自动裁决`。
+     ⚠️ **恢复 testing 必须无条件执行**（catch + finally）：`adopted` 会立即注入所有生产生成，
+     一旦流程中断而变体停在 adopted，一条没验证过的要求会永久生效且无人知晓。
+     ⚠️ 因此**不要**把 `process.exit()` 写在恢复动作之前——它会跳过 `finally`。
+     指标口径是**累计 errors/warnings**（与 `ab-variant.mjs` 的 `runArm` 一致），
+     不是能力断言通过率；生成走 runner 自己的 `generate()`，带 `X-Eval-Run-Id` 所以不污染线上指标。
+  6. **进度必须逐条上报**，不能只在每轮结束报：11 条全量要跑 10+ 分钟，
+     只在轮末报意味着这段时间 `progress` 恒为 0，用户看到的就是「点了没反应、卡在开始」。
+     每条用例**开始前**报 `currentCase`（`P2-G11` / `基线:P2-G05`），**结束后**报 `done`；
+     report 的响应里带 `status`，顺带当取消检查点（一条用例一次往返，不多花请求）。
+     上报同时续租约——不上报的话 2 分钟后 `runnerOnline` 变 false，任务会被下一个 runner 接管重跑。
+  7. ⚠️ **`String.valueOf((Object) null)` 返回字符串 `"null"`**，不是 null。
+     `AiEvalRunTaskController.claim` 早期这么写，`StringUtils.hasText("null")` 为真 →
+     后端把它归一化成 `struct` → **ab 任务永远领不到**。这个坑之前被"默认值刚好是 struct"掩盖，
+     加 ab 模式才暴露。控制器里一律用 `text()`（把 `null` 与字面量 `"null"` 都归一成 null）。
+  8. **变体 metric 必须在 controller 层解析成对象再返回**：库里
+     `baselineMetricJson` / `candidateMetricJson` / `deltaJson` 是 JSON 字符串
+     （Mongo 映射约束），但直接返回字符串会让前端拿到转义文本、
+     `detail.baselineMetric.errorCount` 是 undefined。`AiEvalVariantController.toRow`
+     用 `aiJson.tryRead` 转成 `JsonNode`，解析失败**返回原字符串而不是 null**
+     （null 会让界面空白，连"有没有数据"都看不出）。
+     四个接口字段集**刻意不同**：`/list` 不含 metric（列表只需状态），
+     `/detail`、`/decide`、`/propose` 含（写操作回传完整对象省一次往返），
+     三处形状一致，前端应共用同一个解析函数。
+  9. ⚠️ **租约必须大于单条用例的最长耗时**（`LEASE_MINUTES=8`）。
+     runner 只在**用例边界**上报（不是真心跳），`P2-G11`（page_modify）单条约 182 秒、
+     生成超时上限 300 秒。早期设 2 分钟，G11 跑到一半租约就过期 →
+     下一个 runner 接管 → 同一条用例被两个进程各跑一遍。改小这个值前先看这条。
+  10. **runner 轮询周期 1 分钟**（计划任务 `free-code-eval-runner`）。
+     它是拉模式，任务创建后要等下一轮才被领取，最多约 1 分钟空窗。
+     这段空窗里 `queued + runnerOnline=false` 与「runner 挂了」字段上无法区分，
+     所以由后端给 `hint`（按等待时长三档：<90s 正常排队 / 90–180s 稍等 /
+     >180s 判定 runner 没在运行）。前端直接显示 hint，不要自己编文案。
+  11. ⚠️ **JWT 15 分钟过期，而一次全量/AB 要跑 20+ 分钟** —— runner 必须有 token 自愈。
+     实测踩到：16:58 启动的任务跑到 17:13 token 失效，之后所有上报全 `1002`，
+     表现是**进度条卡住**、**租约无法续期**（被接管重跑）、**终态上报失败**（永远 running）、
+     更糟的是**恢复变体为 testing 失败**（一条未验证的要求永久停在 adopted）。
+     实现：`authToken()` / `refreshAuthToken()` 缓存 + 失效重登重试（`reportTask`、
+     `gatewayCall` 都走它）。只在启动时登录一次是不够的。
+     ⚠️ 局部变量命名要避开 `token`（runAbTask 的参数），否则 TDZ
+     `ReferenceError: Cannot access 'token' before initialization`。
+  12. **A/B 与人工裁决的冲突处理：不拒绝人工，而是让自动裁决不覆盖人工**。
+     最初在 `decide` 里拒绝「A/B 进行中」的裁决，结果**把 runner 自己卡死** ——
+     A/B 流程本来就要 `test`（基线臂）→ `adopt`（候选臂）→ `test`（回退），
+     三个动作都是 runner 发的。正确做法：
+     - runner 候选臂结束后**先查变体状态**，已不是 adopted 就说明有人动过，
+       跳过回退与自动裁决，按现状收尾（人的决定优先）；
+     - `recordAbResult` 里若 `decidedBy != auto` 且裁决时间在近期，也跳过自动裁决。
+     - 页面用 `abRunning` 字段置灰按钮（提示性，不是安全边界）。
+- **建议队列与效果回写**（`ai_quality_suggestions`）：按 `dedupKey`（类型+目标）去重，
+  已裁决的不再重复打扰。**每条必须带 `targetDimension`**，采纳后记 `effectDueAt`（7 天），
+  由 `QualityEffectWritebackTask` 每日 03:20 回填 `effectValue` / `verdict`
+  （阈值 2pt：零阈值会把日间波动记成"有效"，效果回写变成自我表扬的机器）。
+  没有回写，"采纳"只是状态变更，下次看到同样失败无法判断上次改动有没有用——闭环闭不上。
+- **多轮评测**：`run-p2-generation-eval.mjs --repeat=N` 会跑 N 轮并给
+  `stability{min,max,spread,median}`。单次通过率不可用于判断改进（实测 3 轮 4/11、9/11、7/11），
+  页面必须显示"波动 ±N"。
+- **采用率的追踪链**（跨服务，三处改动缺一不可）：编辑器里只有 Agent 的 `runId`，
+  没有 free-ai 的 `assistantMessageId`。
+  `free-agent` 调 free-ai 时带 `X-Trace-Id: <runId>`
+  （`free-code-python` 的 `clients/java.py` 用 `contextvars` 提供 `trace_scope()`，
+  按 asyncio task 隔离 —— **不要改成给每个方法加 `trace_id` 参数**，
+  那会打破所有测试替身的鸭子类型签名）→ free-ai 的 `TraceContext` → `ai_gen_metrics.traceId`
+  → 前端 `POST /api/ai/quality/adoption {runId, action}` 精确命中。
+  传了高优先级的定位字段就**不许降级**（降级会把采用挂到另一次生成上，数据看着是对的）。
   ⚠️ **应用烟测是独立一阶段**：`apply-smoke.mjs --schemas=<dir>` 用无头 Chrome 把每个 schema
   放进编辑器真渲染（建临时页→写 schema→换 editor ticket→抓 console/异常→截图→删页），
   再由 `run-p2-generation-eval.mjs --apply-report=<file>` 接进 `mustApply`。
@@ -686,7 +802,9 @@ AI：`ai:quota:req:{userId}:{yyyyMMdd}`、`ai:quota:tok:{userId}:{yyyyMMdd}`、
   - free-knowledge 文档：`knowledge:doc:upload|update|delete|acl`（`DocumentController` / `DocumentAclController`）；
   - free-knowledge 任务中心：`knowledge:task:view`（list/detail/stats）、`knowledge:task:manage`
     （enqueue/retry/cancel/cleanup，cleanup 物理删行）；
-  - free-knowledge 运维动作：`knowledge:ops:manage`（`embedding/rebuild`、`page-index/rebuild`、`components/sync`）。
+  - free-knowledge 运维动作：`knowledge:ops:manage`（`embedding/rebuild`、`page-index/rebuild`、`components/sync`）；
+  - free-ai 生成质量：`ai:eval:run`（发起/取消/领取/上报评测任务）、`ai:eval:manage`
+    （能力规则、质量判据、建议裁决、变体裁决）。见 `sql/V23__ai_eval_permissions.sql`。
   新增权限点必须在 `sql/` 里补 `sys_menu`（`type='button'`）种子，参考 `V14__button_permissions.sql` /
   `V19__knowledge_ops_permissions.sql`；已有数据卷需手工执行。
   ⚠️ 写这种种子脚本有两个坑（V19 已处理，照抄即可）：
@@ -737,16 +855,31 @@ AI：`ai:quota:req:{userId}:{yyyyMMdd}`、`ai:quota:tok:{userId}:{yyyyMMdd}`、
 
 ## 设计文档
 
-`docs/` 只保留 5 份现行文档 + `nacos/`、`openapi/` 两个工具目录（代码与文档冲突时以**代码**为准，
-改动方向以文档为参考）：
+`docs/` 保留 15 份现行文档 + `nacos/`、`openapi/` 两个工具目录（代码与文档冲突时以**代码**为准，
+改动方向以文档为参考）。按主题分三组：
+
+**后端设计与导读**
 
 - `SpringCloud后端服务设计文档.md` —— 架构、表/集合、API 契约（§4）、认证（§5）、部署（§6）、附录 B 接口总览。
 - `AI与知识域设计文档.md` —— 一部分 free-ai（架构/SSE/场景/prompt/Mongo/Redis/配额）；
   二部分知识上传与 Confluence（解析器 SPI、来源追踪）；三部分语义注入与指标关联。SSE 协议引用「§3.4」。
-- `前端对接文档.md` —— 给前端：AI 接入（SSE 解析/类型/校验/会话/重试/常见坑）、页面多环境部署、
-  知识上传与 Confluence、待建指标、P2-0 生成绑定与诊断。
+- `核心代码导读-AI与知识库.md` —— 按调用链读代码：SSE 收尾、校验与修复、场景注册、知识检索与注入。
 - `并发安全与分布式锁设计文档.md` —— 并发问题分类与「何时该/不该用分布式锁」，动手改并发前必读。
 - `资料库P2-P3路线图.md` —— 当前基线与缺口、P2 待办与排期、P3 提案、里程碑验收。
 
-完整文档索引与维护约定见 `docs/README.md`。**不再新增阶段性文档**：结论并入上述 5 份后即删除，
-历史版本查 `git log -- docs/`。
+**前端契约**
+
+- `前端对接文档.md` —— AI 接入（SSE 解析/类型/校验/会话/重试/常见坑）、页面多环境部署、
+  知识上传与 Confluence、P2-0 生成绑定与诊断。
+- `Agent前端对接-完整版.md` —— Agent 服务完整契约（会话整理 §8.7、run 生命周期、审批、参考图）。
+- `前端对接-图片识别.md` / `前端对接-知识库语雀导入.md` —— 两个外部能力的专项契约，可整份交出。
+- `前端对接-P2权限改动清单.md` / `前端对接-P2生成修复清单.md` / `前端待办-知识库三页改造.md` —— 待办清单。
+
+**生成质量与自成长**
+
+- `生成质量-总体设计.md` —— **唯一权威**：指标取舍、4 页签、判据四层、eval 归宿、闭环与效果回写、
+  多轮评测、变体 A/B、落地记录、部署运维、踩坑清单。
+- `前端改造清单-生成质量.md` —— 可直接交给前端执行的施工单。
+
+完整文档索引与维护约定见 `docs/README.md`。**不再新增阶段性文档**：结论并入上述文档后即删除，
+**同一主题只留一份权威文档**，历史版本查 `git log -- docs/`。

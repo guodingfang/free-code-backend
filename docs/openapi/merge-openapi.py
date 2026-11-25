@@ -56,7 +56,7 @@ def merge(specs: list[dict]) -> dict:
                 "**鉴权**：除标注为公开的接口外，均需在请求头携带 `Authorization: Bearer <accessToken>`。\n"
                 "accessToken 有效期较短（见登录接口返回的 `expiresIn`），过期后用 refreshToken 换取新的。\n\n"
                 "**SSE**：`POST /api/ai/chat/stream` 成功时返回 `text/event-stream`，"
-                "事件协议见 `docs/AI大模型服务设计文档.md`；流开始前的错误仍是普通 JSON `R`。"
+                "事件协议见 `docs/AI与知识域设计文档.md`；流开始前的错误仍是普通 JSON `R`。"
             ),
         },
         "servers": [

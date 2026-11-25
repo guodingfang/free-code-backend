@@ -48,6 +48,12 @@ ai:
       enabled: ${AI_EVAL_DAILY_ENABLED:true}
       cron: ${AI_EVAL_DAILY_CRON:0 10 2 * * *}
       alert-error-free-rate: 0.6
+  quality:
+    # 建议效果回写：采纳 7 天后回填目标维度实际值，判断"到底有没有用"。
+    # 没有这一步，"采纳"只是状态变更，闭环闭不上。只读 Mongo，不调模型。
+    effect:
+      enabled: ${AI_QUALITY_EFFECT_ENABLED:true}
+      cron: ${AI_QUALITY_EFFECT_CRON:0 20 3 * * *}
   provider:
     # 仅用于 /api/ai/config 展示；协议固定为标准 `/chat/completions` 对话接口
     name: ${AI_PROVIDER_NAME:chat-completions}

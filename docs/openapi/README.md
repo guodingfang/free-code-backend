@@ -16,7 +16,7 @@
 | `merge-openapi.py` | 合并逻辑，被 `export.sh` 调用 |
 | `README.md` | 本文 |
 
-> AI 接口的流式协议、`fetch` 解析示例、TypeScript 类型与常见坑，见 `docs/AI前端对接文档.md`。
+> AI 接口的流式协议、`fetch` 解析示例、TypeScript 类型与常见坑，见 `docs/前端对接文档.md`。
 
 ## 快速开始
 
@@ -69,7 +69,7 @@ return body.data;
 > **唯一例外：`POST /api/ai/chat/stream`。** 成功时返回 `Content-Type: text/event-stream`，不是 JSON 信封；
 > 流开始前的校验/配额/未配置错误仍是上面的 JSON `R`。前端要用 `fetch` + `ReadableStream`（`EventSource`
 > 不能 POST、不能带 `Authorization`），并按响应 `Content-Type` 分流。事件协议见
-> `docs/AI大模型服务设计文档.md` §3.4。
+> `docs/AI与知识域设计文档.md` §3.4。
 
 错误码表：
 
@@ -78,7 +78,8 @@ return body.data;
 | `0` | 成功 | — |
 | `1001` | 参数校验失败 | 把 `message` 显示在表单上 |
 | `1002` | 未认证 / token 无效或过期 | **触发刷新 token；失败则跳登录页** |
-| `1003` | 无权限 | 提示无权限，不要跳登录 |
+| `1003` | 权限缓存未同步（会话问题，重登可自愈） | 提示「权限未同步，请重新登录」并给一键重登，**不要跳登录页** |
+| `1004` | 确实没有该功能权限 / 资源 ACL 拒绝 | 提示「联系管理员分配」，**不要引导重登**（重登无用） |
 | `1100` | 资源不存在 | 提示并返回列表 |
 | `1101` | 资源已存在 | 提示重名等 |
 | `1102` | 存在关联引用 | 提示先解除关联 |
