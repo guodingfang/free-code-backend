@@ -119,6 +119,7 @@ public class EvalPolicyServiceImpl implements EvalPolicyService {
                 dataComponents.isEmpty() ? BOOTSTRAP_DATA_COMPONENTS : dataComponents);
         policy.setMinUsableRate(number(body.get("minUsableRate")));
         policy.setAllowedUnusableCases(stringList(body.get("allowedUnusableCases")));
+        policy.setApiUrlPrefixes(stringList(body.get("apiUrlPrefixes")));
         // 漂移阈值 / 豁免名单 / 默认告警上限：传了就覆盖，没传保留原值（null 表示用兜底）
         Double driftThreshold = number(body.get("driftThreshold"));
         policy.setDriftThreshold(driftThreshold == null ? null : clampThreshold(driftThreshold));
@@ -176,6 +177,7 @@ public class EvalPolicyServiceImpl implements EvalPolicyService {
         view.put("dataComponentTypes", BOOTSTRAP_DATA_COMPONENTS);
         view.put("minUsableRate", null);
         view.put("allowedUnusableCases", List.of());
+        view.put("apiUrlPrefixes", List.of());
         // 兜底也要把这三项给出来，否则脚本读不到就得各写一份常量，等于又散回代码里
         view.put("driftThreshold", BOOTSTRAP_DRIFT_THRESHOLD);
         view.put("allowedBreaking", BOOTSTRAP_ALLOWED_BREAKING);
@@ -194,6 +196,7 @@ public class EvalPolicyServiceImpl implements EvalPolicyService {
         view.put("dataComponentTypes", policy.getDataComponentTypes());
         view.put("minUsableRate", policy.getMinUsableRate());
         view.put("allowedUnusableCases", policy.getAllowedUnusableCases());
+        view.put("apiUrlPrefixes", policy.getApiUrlPrefixes());
         view.put("driftThreshold", policy.getDriftThreshold() == null
                 ? BOOTSTRAP_DRIFT_THRESHOLD : policy.getDriftThreshold());
         view.put("allowedBreaking", policy.getAllowedBreaking() == null

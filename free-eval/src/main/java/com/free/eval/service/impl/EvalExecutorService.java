@@ -1,0 +1,333 @@
+package com.free.eval.service.impl;
+
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.node.ArrayNode;
+import com.fasterxml.jackson.databind.node.JsonNodeFactory;
+import com.fasterxml.jackson.databind.node.ObjectNode;
+import com.free.eval.model.document.AiEvalRun;
+import com.free.eval.model.document.AiEvalRunTask;
+import com.free.eval.repository.AiEvalRunRepository;
+import com.free.eval.service.EvalAiClient;
+import com.free.eval.service.EvalCaseService;
+import com.free.eval.service.EvalPolicyService;
+import com.free.eval.service.EvalRunTaskService;
+import com.free.eval.support.EvalJudge;
+import com.free.eval.support.EvalJson;
+import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.scheduling.annotation.Scheduled;
+import org.springframework.stereotype.Service;
+
+import java.net.InetAddress;
+import java.time.LocalDateTime;
+import java.time.format.DateTimeFormatter;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.UUID;
+import java.util.concurrent.atomic.AtomicBoolean;
+
+/**
+ * 评测执行器：把「点一下按钮」变成「真的跑一遍并落库」。
+ * <p>
+ * 取代原来的外部 runner（PowerShell + Windows 计划任务 + Node 脚本）：
+ * 那套东西的存在只是因为判定与执行写在 JS 里，所以需要一个能在装了 Node 的机器上
+ * 定时拉任务的进程。判定搬进 Java 之后，执行器与 API 在同一个进程里就够了 ——
+ * 少一个部署物、少一处 token 过期、少一套租约协调。
+ * <p>
+ * 仍然保留租约与拉模式：不是为了跨机器，而是为了**进程重启后不会重复跑**
+ * （租约过期的 running 任务可被接管），以及"同一时刻只跑一个"这条成本约束。
+ */
+@Slf4j
+@Service
+public class EvalExecutorService {
+
+    private static final DateTimeFormatter RUN_ID_FORMAT = DateTimeFormatter.ofPattern("yyyy-MM-dd-HHmmss");
+
+    private final EvalRunTaskService taskService;
+    private final EvalCaseService caseService;
+    private final EvalPolicyService policyService;
+    private final EvalAiClient aiClient;
+    private final AiEvalRunRepository runRepository;
+    private final EvalJson evalJson;
+    private final boolean enabled;
+    private final String runnerId;
+
+    /** 防止本实例上一轮还没跑完就又被调度进来（@Scheduled 默认单线程，这是双保险） */
+    private final AtomicBoolean busy = new AtomicBoolean(false);
+
+    public EvalExecutorService(
+            EvalRunTaskService taskService,
+            EvalCaseService caseService,
+            EvalPolicyService policyService,
+            EvalAiClient aiClient,
+            AiEvalRunRepository runRepository,
+            EvalJson evalJson,
+            @Value("${eval.runner.enabled:true}") boolean enabled) {
+        this.taskService = taskService;
+        this.caseService = caseService;
+        this.policyService = policyService;
+        this.aiClient = aiClient;
+        this.runRepository = runRepository;
+        this.evalJson = evalJson;
+        this.enabled = enabled;
+        this.runnerId = "free-eval@" + hostname() + "-" + UUID.randomUUID().toString().substring(0, 8);
+    }
+
+    /**
+     * 每 20 秒看一次有没有待跑任务。
+     * <p>
+     * 比原来"每分钟一次"快，因为不再需要跨进程调度：任务是本进程自己排的，
+     * 让用户等 1 分钟才开始跑没有道理。
+     * 空闲时这次调用只是一次索引查询，成本可以忽略。
+     */
+    @Scheduled(fixedDelayString = "${eval.runner.poll-interval-ms:20000}",
+            initialDelayString = "${eval.runner.initial-delay-ms:15000}")
+    public void poll() {
+        if (!enabled || !busy.compareAndSet(false, true)) {
+            return;
+        }
+        try {
+            Map<String, Object> claimed = taskService.claim(runnerId, null);
+            if (claimed == null) {
+                return;
+            }
+            // ⚠️ claim() 的返回是 {task: view(task)}，**不是**平铺的任务字段。
+            // 早期这里直接取 claimed.get("taskId")，永远拿到 null：
+            // 任务已被 claim 置成 running（stage=generate），执行器却以为"没领到"直接返回，
+            // 表现就是「状态 running、进度永远 0、也没有任何异常日志」——
+            // 这种"既没报错也没进展"的卡死最难查，所以这里显式解包并校验。
+            Object taskNode = claimed.get("task");
+            if (!(taskNode instanceof Map<?, ?> taskMap)) {
+                return;
+            }
+            execute((Map<String, Object>) taskMap);
+        } catch (RuntimeException e) {
+            log.warn("评测执行器本轮异常: {}", e.getMessage(), e);
+        } finally {
+            busy.set(false);
+        }
+    }
+
+    /** 跑完一个任务：逐条生成 → 判定 → 汇总 → 落库 → 报终态 */
+    @SuppressWarnings("unchecked")
+    private void execute(Map<String, Object> claimed) {
+        String taskId = String.valueOf(claimed.get("taskId"));
+        String mode = String.valueOf(claimed.getOrDefault("mode", AiEvalRunTask.MODE_STRUCT));
+        // mode=ab 走另一条路径（两臂对比），这里只处理单臂
+        if (AiEvalRunTask.MODE_AB.equals(mode)) {
+            log.info("任务 {} 是 A/B 模式，当前执行器只处理单臂，先跳过", taskId);
+            taskService.report(taskId, runnerId, Map.of("status", "failed",
+                    "error", "A/B 模式尚未迁入 free-eval 执行器"));
+            return;
+        }
+
+        String runId = LocalDateTime.now().format(RUN_ID_FORMAT);
+        List<Map<String, Object>> samples = resolveSamples(claimed);
+        Map<String, Object> policy = policyService.activePolicy();
+        JsonNode policyNode = evalJson.valueToTree(policy);
+        List<String> urlPrefixes = urlPrefixes(policy);
+
+        taskService.report(taskId, runnerId, Map.of("status", "running", "runId", runId,
+                "total", samples.size(), "done", 0, "stage", "开始"));
+
+        List<Map<String, Object>> caseResults = new ArrayList<>();
+        int done = 0;
+        for (Map<String, Object> sample : samples) {
+            String caseId = String.valueOf(sample.get("id"));
+            // 逐条上报：11 条要跑十几分钟，只在轮末报进度等于"界面卡住不动"
+            taskService.report(taskId, runnerId, Map.of("currentCase", caseId,
+                    "done", done, "total", samples.size(), "stage", "生成中"));
+
+            Map<String, Object> runResult;
+            try {
+                runResult = aiClient.generate(buildRequest(sample), runId);
+            } catch (RuntimeException e) {
+                runResult = new LinkedHashMap<>();
+                runResult.put("done", null);
+                runResult.put("error", Map.of("code", -1, "message", String.valueOf(e.getMessage())));
+                runResult.put("totalMs", 0);
+            }
+            @SuppressWarnings("unchecked")
+            JsonNode expect = evalJson.valueToTree(sample.getOrDefault("expect", Map.of()));
+            List<EvalJudge.Issue> issues = EvalJudge.judge(
+                    new EvalJudge.Input(runResult, expect, policyNode, urlPrefixes));
+
+            caseResults.add(toCaseResult(caseId, sample, runResult, issues, policyNode));
+            done++;
+            taskService.report(taskId, runnerId, Map.of("done", done, "total", samples.size(),
+                    "stage", "已完成 " + caseId));
+        }
+
+        ObjectNode payload = buildPayload(runId, caseResults);
+        persistRun(runId, payload);
+        taskService.report(taskId, runnerId, Map.of("status", "succeeded", "runId", runId,
+                "done", done, "total", samples.size(), "stage", "完成"));
+        log.info("评测完成 runId={} 用例 {} 条，结果已落库", runId, caseResults.size());
+    }
+
+    private List<Map<String, Object>> resolveSamples(Map<String, Object> claimed) {
+        Map<String, Object> active = caseService.activeSetView();
+        Object raw = active == null ? null : active.get("samples");
+        List<Map<String, Object>> all = new ArrayList<>();
+        if (raw instanceof JsonNode node && node.isArray()) {
+            for (JsonNode item : node) {
+                all.add(evalJson.mapper().convertValue(item, Map.class));
+            }
+        }
+        Object caseIds = claimed.get("caseIds");
+        if (!(caseIds instanceof List<?> ids) || ids.isEmpty()) {
+            return all;
+        }
+        List<Map<String, Object>> picked = new ArrayList<>();
+        for (Object id : ids) {
+            String target = String.valueOf(id);
+            all.stream().filter(s -> target.equals(String.valueOf(s.get("id")))).findFirst()
+                    .ifPresent(picked::add);
+        }
+        return picked.isEmpty() ? all : picked;
+    }
+
+    /** 按历史脚本的请求形状构造：scene + message + context{pageSchema, moduleId, locale} */
+    private Map<String, Object> buildRequest(Map<String, Object> sample) {
+        Map<String, Object> context = new LinkedHashMap<>();
+        context.put("pageSchema", emptyPageSchema());
+        Object moduleId = sample.get("moduleId");
+        if (moduleId != null) {
+            context.put("moduleId", String.valueOf(moduleId));
+        }
+        context.put("locale", "zh-CN");
+
+        Map<String, Object> body = new LinkedHashMap<>();
+        Object scene = sample.get("scene");
+        body.put("scene", scene == null ? "page_generate" : String.valueOf(scene));
+        body.put("message", String.valueOf(sample.getOrDefault("prompt", "")));
+        body.put("context", context);
+        return body;
+    }
+
+    /**
+     * 空页面骨架。
+     * <p>
+     * 必须给全字段：free-ai 的页面场景要求 {@code context.pageSchema} 存在，
+     * 缺字段会在服务端就被判成参数错误（1001），而那种失败看起来像"生成质量差"。
+     */
+    private Map<String, Object> emptyPageSchema() {
+        Map<String, Object> schema = new LinkedHashMap<>();
+        schema.put("pageId", "");
+        schema.put("pageName", "");
+        schema.put("config", Map.of());
+        schema.put("events", List.of());
+        schema.put("apis", Map.of());
+        schema.put("variables", List.of());
+        schema.put("elements", List.of());
+        schema.put("elementsMap", Map.of());
+        schema.put("dicts", Map.of());
+        schema.put("version", 1);
+        return schema;
+    }
+
+    private Map<String, Object> toCaseResult(String caseId, Map<String, Object> sample,
+                                             Map<String, Object> runResult,
+                                             List<EvalJudge.Issue> issues, JsonNode policy) {
+        List<String> failed = new ArrayList<>();
+        List<String> failedHard = new ArrayList<>();
+        List<String> observations = new ArrayList<>();
+        for (EvalJudge.Issue issue : issues) {
+            if (issue.ok()) {
+                continue;
+            }
+            if ("soft".equals(issue.severity())) {
+                observations.add(issue.name());
+            } else {
+                failedHard.add(issue.name());
+            }
+            failed.add(issue.name());
+        }
+
+        Map<String, Object> row = new LinkedHashMap<>();
+        row.put("id", caseId);
+        row.put("name", sample.get("name"));
+        // 结构合法 = 只看向运行时那几项，与历史 schemaValid 的口径一致
+        row.put("schemaValid", failedHard.stream().noneMatch(EvalJudge::isSchemaCheck));
+        row.put("passed", failedHard.isEmpty());
+        row.put("usable", failedHard.isEmpty());
+        row.put("failed", failed);
+        row.put("observations", observations);
+        row.put("latencyMs", runResult.get("totalMs"));
+        row.put("failedHardChecks", failedHard);
+        row.put("checks", issues.stream().map(i -> {
+            Map<String, Object> check = new LinkedHashMap<>();
+            check.put("name", i.name());
+            check.put("ok", i.ok());
+            check.put("detail", i.detail());
+            check.put("severity", i.severity());
+            return check;
+        }).toList());
+        @SuppressWarnings("unchecked")
+        JsonNode done = (JsonNode) runResult.get("done");
+        if (done != null) {
+            row.put("validation", evalJson.mapper().convertValue(
+                    done.path("result").path("validation"), Map.class));
+        }
+        return row;
+    }
+
+    /** 汇总成与历史 publish 同构的 payload，看板与回归都按这个结构读 */
+    private ObjectNode buildPayload(String runId, List<Map<String, Object>> caseResults) {
+        int total = caseResults.size();
+        int passed = (int) caseResults.stream().filter(c -> Boolean.TRUE.equals(c.get("schemaValid"))).count();
+        int usable = (int) caseResults.stream().filter(c -> Boolean.TRUE.equals(c.get("usable"))).count();
+        int observationGaps = caseResults.stream()
+                .mapToInt(c -> ((List<?>) c.getOrDefault("observations", List.of())).size()).sum();
+
+        ObjectNode root = JsonNodeFactory.instance.objectNode();
+        root.put("runId", runId);
+        ObjectNode schema = root.putObject("schema");
+        schema.put("total", total);
+        schema.put("passed", passed);
+        schema.put("failed", total - passed);
+        schema.put("usable", usable);
+        schema.put("usableRate", total == 0 ? 0d : Math.round(usable * 1000d / total) / 1000d);
+        schema.put("metricVersion", 2);
+        schema.put("observationGaps", observationGaps);
+        schema.put("generatedAt", LocalDateTime.now().toString());
+        ArrayNode cases = schema.putArray("cases");
+        for (Map<String, Object> item : caseResults) {
+            cases.add(evalJson.valueToTree(item));
+        }
+        return root;
+    }
+
+    private void persistRun(String runId, ObjectNode payload) {
+        AiEvalRun run = runRepository.findByRunId(runId).orElseGet(AiEvalRun::new);
+        run.setRunId(runId);
+        run.setGeneratedAt(LocalDateTime.now());
+        run.setPublishedBy("free-eval-executor");
+        run.setPublishedAt(LocalDateTime.now());
+        run.setPayloadJson(payload.toString());
+        runRepository.save(run);
+    }
+
+    private List<String> urlPrefixes(Map<String, Object> policy) {
+        Object raw = policy == null ? null : policy.get("apiUrlPrefixes");
+        List<String> result = new ArrayList<>();
+        if (raw instanceof List<?> list) {
+            for (Object item : list) {
+                if (item != null && !String.valueOf(item).isBlank()) {
+                    result.add(String.valueOf(item));
+                }
+            }
+        }
+        return result;
+    }
+
+    private static String hostname() {
+        try {
+            return InetAddress.getLocalHost().getHostName();
+        } catch (Exception e) {
+            return "unknown";
+        }
+    }
+}

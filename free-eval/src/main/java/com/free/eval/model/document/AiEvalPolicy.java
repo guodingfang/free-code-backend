@@ -59,6 +59,18 @@ public class AiEvalPolicy {
     private List<String> allowedUnusableCases;
 
     /**
+     * 允许的接口路径前缀，用于「有没有编造接口」这条断言。
+     * <p>
+     * 早期这段判断把 {@code /api/newEnergyShaanxi/} 硬编码在 Node 脚本里 ——
+     * 换个业务模块就得改代码、还得记得改。放进判据之后，它跟着业务域走，
+     * 换模块只改数据。
+     * <p>
+     * 为空时该断言判**通过**：拿不到前缀清单不等于页面有错，
+     * 否则换个模块没配前缀就整批评测全红，人就会开始忽略红色。
+     */
+    private List<String> apiUrlPrefixes;
+
+    /**
      * 漂移判定阈值（0~1）：结构变化比例超过它即判「不稳定」。
      * <p>
      * 原来写死在 {@code scripts/eval/drift-lib.mjs} 的 {@code DEFAULT_DRIFT_THRESHOLD}。
