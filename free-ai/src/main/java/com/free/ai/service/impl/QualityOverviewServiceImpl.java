@@ -1,12 +1,10 @@
 package com.free.ai.service.impl;
 
+import com.fasterxml.jackson.databind.JsonNode;
+import com.free.ai.client.eval.EvalRemoteClient;
 import com.free.ai.model.document.AiQualitySuggestion;
 import com.free.ai.repository.AiQualitySuggestionRepository;
-import com.free.ai.service.EvalAlertService;
-import com.free.ai.service.EvalCaseService;
-import com.free.ai.service.EvalDriftService;
 import com.free.ai.service.EvalGrowthService;
-import com.free.ai.service.EvalRunTaskService;
 import com.free.ai.service.QualityOverviewService;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -21,10 +19,15 @@ import java.util.Map;
  * 质量总览实现。
  * <p>
  * 设计上把「结论」放在最前面：先给一句"能不能下结论"，再给三个数字。
- * 现在的页面反过来——先摆 5 张卡，用户得自己判断这些数靠不靠谱。
  * <p>
  * 每一项都用 try-catch 单独兜底：总览是聚合视图，任何一个数据源出错
  * 都不该让整屏变白，而是那一格显示"取不到"。
+ * <p>
+ * ⚠️ 评测侧的三个数据块（最近一次评测 / 用例数 / 任务进度）**全部来自 free-eval 的
+ * HTTP 只读接口**，不读库。原因见 {@link EvalRemoteClient} 的注释：
+ * free-ai 里曾留着一份读 `free_ai` 库的实现，而数据已迁到 `free_eval`，
+ * 那份代码读出来永远是空 —— 「代码在、数据不在」会让界面显示 0 条用例，
+ * 看起来像题库被清空了。
  */
 @Slf4j
 @Service
@@ -37,11 +40,17 @@ public class QualityOverviewServiceImpl implements QualityOverviewService {
     /** 结构合法率门槛：低于它总分直接标红 */
     private static final double MIN_STRUCTURE_RATE = 0.95;
 
+    /**
+     * 可用率门槛：低于它总分直接标红。
+     * <p>
+     * 0.8 是**观察到波动后定的**：同一配置多轮评测的可用率在 0.63~1.0 之间摆动
+     * （实测 4/11、9/11、7/11、11/11），卡在 0.9 会天天报警。
+     * 定在 0.8 意味着「有 2 条以上不可用」才值得看一眼，而不是轻微的模型随机性。
+     */
+    private static final double MIN_USABLE_RATE = 0.8;
+
     private final EvalGrowthService evalGrowthService;
-    private final EvalDriftService evalDriftService;
-    private final EvalCaseService evalCaseService;
-    private final EvalAlertService evalAlertService;
-    private final EvalRunTaskService evalRunTaskService;
+    private final EvalRemoteClient evalRemoteClient;
     private final AiQualitySuggestionRepository suggestionRepository;
 
     @Override
@@ -87,46 +96,70 @@ public class QualityOverviewServiceImpl implements QualityOverviewService {
         }
     }
 
+    /**
+     * 评测段：来自 free-eval 的**可用率回归**。
+     * <p>
+     * 口径与旧的「结构漂移」不同，这里刻意用新名字（`usableRate` / `regressed`），
+     * 不再暴露 `schemaRate` / `breaking` 这类漂移时代的字段：
+     * 它们衡量的是「结构快照变没变」，而接口/字段的增减不该决定页面能不能用。
+     * 保留旧字段名会让人以为还是同一套结论。
+     */
     private Map<String, Object> evalOf() {
         Map<String, Object> view = new LinkedHashMap<>();
-        try {
-            Map<String, Object> latest = evalDriftService.latest();
-            if (latest == null) {
-                view.put("hasRun", false);
-                view.put("hint", evalDriftService.status().get("hint"));
-            } else {
-                view.put("hasRun", true);
-                view.put("runId", latest.get("runId"));
-                view.put("generatedAt", latest.get("generatedAt"));
-                view.put("schemaRate", latest.get("schemaRate"));
-                view.put("applyRate", latest.get("applyRate"));
-                // 判断"烟测到底跑没跑"必须用这个布尔：applyTotal=0 时 applyRate 仍是 0，
-                // 直接拿 0 去渲染会被读成"测了 11 条全失败"。
-                view.put("applyAvailable", latest.get("applyAvailable"));
-                view.put("applyTotal", latest.get("applyTotal"));
-                view.put("gatePassed", latest.get("gatePassed"));
-                view.put("totalCases", latest.get("totalCases"));
-                view.put("driftCases", latest.get("driftCases"));
-                view.put("breaking", latest.get("breaking"));
-                view.put("knownBreaking", latest.get("knownBreaking"));
-                view.put("driftMissing", latest.get("driftMissing"));
-                // 覆盖度：本次跑了几条 / 题库几条。没有它，"11/11" 和 "1/11" 看起来一样
-                Integer caseCount = activeCaseCount();
-                view.put("caseSetSize", caseCount);
-                int total = latest.get("totalCases") instanceof Number n ? n.intValue() : 0;
-                view.put("coverage", caseCount == null || caseCount <= 0
-                        ? null : Math.round(total * 10000f / caseCount) / 10000d);
-            }
-        } catch (RuntimeException e) {
-            log.warn("总览读取评测结果失败: {}", e.getMessage());
+        JsonNode body = evalRemoteClient.regressionLatest();
+        if (body == null) {
+            // 评测服务不可达 ≠ 没有评测。两者要分开：前者是「取不到」，后者是「还没跑过」
             view.put("unavailable", true);
+            view.put("reason", "评测服务不可达");
+            return view;
         }
-        try {
-            view.put("alert", evalAlertService.config());
-        } catch (RuntimeException e) {
-            view.put("alert", Map.of("enabled", false, "configured", false));
+        JsonNode data = body.path("data");
+        JsonNode latest = data.path("latest");
+        boolean hasRun = !latest.isMissingNode() && !latest.isNull() && latest.hasNonNull("runId");
+        view.put("hasRun", hasRun);
+        if (!hasRun) {
+            view.put("caseSetSize", evalRemoteClient.activeCaseCount());
+            return view;
         }
+
+        view.put("runId", latest.path("runId").asText(null));
+        view.put("generatedAt", latest.path("generatedAt").asText(null));
+        view.put("totalCases", latest.path("totalCases").asInt(0));
+        view.put("usable", latest.path("usable").isNull() ? null : latest.path("usable").asInt());
+        // usableRate 为 null 表示这次 run 是旧口径（没有 usable 字段），
+        // 不能当成 0 —— 0 会被画成"可用率暴跌"
+        view.put("usableRate", latest.path("usableRate").isNull() ? null : latest.path("usableRate").asDouble());
+        view.put("schemaValid", latest.path("schemaValid").asInt(0));
+        view.put("metricVersion", latest.path("metricVersion").asInt(1));
+        view.put("renderInconclusive", latest.path("renderInconclusive").asInt(0));
+        // 退步用例是最该被看见的一条：上次可用、这次不可用
+        view.put("regressed", textList(data.path("regressed")));
+        view.put("fixed", textList(data.path("fixed")));
+        view.put("delta", data.path("delta").isNull() ? null : data.path("delta").asDouble());
+        // 口径变了比率不可比，前端要断线而不是画成下跌
+        view.put("crossMetricVersion", data.path("crossMetricVersion").asBoolean(false));
+        view.put("note", data.path("note").asText(null));
+
+        // 覆盖度：本次跑了几条 / 题库几条。没有它，"11/11" 和 "1/11" 看起来一样
+        Integer caseCount = evalRemoteClient.activeCaseCount();
+        view.put("caseSetSize", caseCount);
+        int total = latest.path("totalCases").asInt(0);
+        view.put("coverage", caseCount == null || caseCount <= 0
+                ? null : Math.round(total * 10000f / caseCount) / 10000d);
         return view;
+    }
+
+    private static List<String> textList(JsonNode node) {
+        List<String> values = new ArrayList<>();
+        if (node != null && node.isArray()) {
+            for (JsonNode item : node) {
+                String text = item.asText(null);
+                if (text != null && !text.isBlank()) {
+                    values.add(text);
+                }
+            }
+        }
+        return values;
     }
 
     private Map<String, Object> pendingOf() {
@@ -138,7 +171,7 @@ public class QualityOverviewServiceImpl implements QualityOverviewService {
             view.put("suggestions", null);
         }
         try {
-            List<Map<String, Object>> tasks = evalRunTaskService.recent(3);
+            List<Map<String, Object>> tasks = evalRemoteClient.recentTasks(3);
             view.put("recentTasks", tasks);
             // 有排队/运行中的任务时，页面要能显示进度而不是让人反复点
             Map<String, Object> activeTask = null;
@@ -175,6 +208,9 @@ public class QualityOverviewServiceImpl implements QualityOverviewService {
      * <p>
      * 三档而不是"打分"：分数会被游戏化，而"能不能下结论/有没有不达标"是事实判断。
      * 判定顺序也刻意从"数据够不够"开始——样本不足时任何红绿都是在骗人。
+     * <p>
+     * 评测侧的判据换成了**可用率回归**：看「有没有退步用例」，而不是「结构快照变没变」。
+     * 接口/字段的增减不算退化 —— 那是实现选择，用户感知不到。
      */
     private Map<String, Object> healthOf(Map<String, Object> growth, Map<String, Object> evaluation) {
         List<Map<String, Object>> issues = new ArrayList<>();
@@ -194,26 +230,32 @@ public class QualityOverviewServiceImpl implements QualityOverviewService {
                             + Math.round(MIN_STRUCTURE_RATE * 1000) / 10d + "%"));
         }
 
-        if (Boolean.TRUE.equals(evaluation.get("hasRun"))) {
-            if (Boolean.FALSE.equals(evaluation.get("gatePassed"))) {
-                issues.add(issue("gate", "bad", "最近一次评测未通过发布门槛"));
+        if (Boolean.TRUE.equals(evaluation.get("unavailable"))) {
+            issues.add(issue("eval", "warn", "评测服务不可达，离线结论缺失"));
+        } else if (Boolean.TRUE.equals(evaluation.get("hasRun"))) {
+            // 退步用例是最该被看见的：上次可用、这次不可用
+            Object regressed = evaluation.get("regressed");
+            if (regressed instanceof List<?> list && !list.isEmpty()) {
+                issues.add(issue("regressed", "bad",
+                        "最近一次评测有 " + list.size() + " 条用例退步：" + joinIds(list)));
+            }
+            Double usableRate = decimal(evaluation.get("usableRate"));
+            if (usableRate != null && usableRate < MIN_USABLE_RATE) {
+                issues.add(issue("usable", "bad",
+                        "可用率 " + Math.round(usableRate * 1000) / 10d + "% 低于门槛 "
+                                + Math.round(MIN_USABLE_RATE * 1000) / 10d + "%"));
             }
             Object coverage = evaluation.get("coverage");
             if (coverage instanceof Number n && n.doubleValue() < 1d) {
                 issues.add(issue("coverage", "warn",
                         "最近一次评测只覆盖 " + Math.round(n.doubleValue() * 100) + "% 的用例"));
             }
-        } else if (!Boolean.TRUE.equals(evaluation.get("unavailable"))) {
+            if (Boolean.TRUE.equals(evaluation.get("crossMetricVersion"))) {
+                // 口径变了比率不可比：不报警，但必须说清楚，否则会被读成"暴跌"
+                issues.add(issue("metric", "warn", "相邻两次评测口径不同，比率不可直接比较"));
+            }
+        } else {
             issues.add(issue("eval", "warn", "还没有任何评测，离线结论缺失"));
-        }
-
-        @SuppressWarnings("unchecked")
-        Map<String, Object> alert = evaluation.get("alert") instanceof Map<?, ?> map
-                ? (Map<String, Object>) map : Map.of();
-        if (!Boolean.TRUE.equals(alert.get("enabled"))) {
-            issues.add(issue("alert", "warn", "评测告警未启用，退化不会主动通知"));
-        } else if (!Boolean.TRUE.equals(alert.get("configured"))) {
-            issues.add(issue("alert", "warn", "评测告警已启用但未配置通知通道"));
         }
 
         boolean anyBad = issues.stream().anyMatch(item -> "bad".equals(item.get("level")));
@@ -229,19 +271,22 @@ public class QualityOverviewServiceImpl implements QualityOverviewService {
         return health;
     }
 
-    // ------------------------------------------------------------------ 工具
-
-    private Integer activeCaseCount() {
-        try {
-            Map<String, Object> active = evalCaseService.activeSetView();
-            if (active != null && active.get("samples") instanceof com.fasterxml.jackson.databind.JsonNode n) {
-                return n.size();
+    private static String joinIds(List<?> ids) {
+        int limit = Math.min(ids.size(), 5);
+        StringBuilder builder = new StringBuilder();
+        for (int i = 0; i < limit; i++) {
+            if (i > 0) {
+                builder.append('、');
             }
-        } catch (RuntimeException e) {
-            log.debug("读取用例集条数失败: {}", e.getMessage());
+            builder.append(ids.get(i));
         }
-        return null;
+        if (ids.size() > limit) {
+            builder.append(" 等");
+        }
+        return builder.toString();
     }
+
+    // ------------------------------------------------------------------ 工具
 
     private static Map<String, Object> issue(String key, String level, String message) {
         Map<String, Object> item = new LinkedHashMap<>();

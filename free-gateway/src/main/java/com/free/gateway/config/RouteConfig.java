@@ -163,8 +163,10 @@ public class RouteConfig {
                 //        · /api/ai/eval/variant/**  管 ai_gen_variants（会被注入生成 prompt）
                 //      这两块留在 free-ai，因为它们的表由生成链路写入；搬进 free-eval
                 //      会造成跨库读，破坏「各服务不共享表」的边界。
-                //      同理，已废弃的 drift / baseline / alert 也留在 free-ai（前端尚未切到
-                //      regression），由下面两条例外覆盖。
+                //
+                //      旧的 drift / baseline / alert 三组已删除（2026-11-26）：
+                //      它们比的是「结构快照变没变」，把"换了个等价接口"也算成破坏性变更，
+                //      与「页面是否可用」的质量方向冲突。替代品是 /api/ai/eval/regression/*。
                 .route("evalGrowth", r -> r
                         .path("/api/ai/eval/growth/**")
                         .filters(f -> f.stripPrefix(0))
@@ -173,14 +175,6 @@ public class RouteConfig {
 
                 .route("evalVariant", r -> r
                         .path("/api/ai/eval/variant/**")
-                        .filters(f -> f.stripPrefix(0))
-                        .metadata(Map.of("response-timeout", 60_000))
-                        .uri("lb://free-ai"))
-
-                // 已废弃端点（漂移/基线/告警）：保留在 free-ai 以便前端平滑切换，
-                // 切到 /api/ai/eval/regression/* 之后这三条与本段可一起删除。
-                .route("evalLegacy", r -> r
-                        .path("/api/ai/eval/drift/**", "/api/ai/eval/baseline/**", "/api/ai/eval/alert/**")
                         .filters(f -> f.stripPrefix(0))
                         .metadata(Map.of("response-timeout", 60_000))
                         .uri("lb://free-ai"))
