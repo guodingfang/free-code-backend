@@ -7,6 +7,8 @@ import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.boot.ApplicationRunner;
 import org.springframework.boot.ApplicationArguments;
+import org.springframework.core.Ordered;
+import org.springframework.core.annotation.Order;
 import org.springframework.core.io.ClassPathResource;
 import org.springframework.stereotype.Component;
 
@@ -25,6 +27,8 @@ import java.io.InputStream;
 @Slf4j
 @Component
 @RequiredArgsConstructor
+// 必须晚于 MongoEvalIndexConfig：先有唯一索引，播种的插入才受约束保护
+@Order(Ordered.LOWEST_PRECEDENCE - 10)
 public class EvalCaseSeeder implements ApplicationRunner {
 
     private static final String SEED_PATH = "eval/golden-set.json";

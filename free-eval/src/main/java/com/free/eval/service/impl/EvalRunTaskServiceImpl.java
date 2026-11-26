@@ -6,6 +6,7 @@ import com.free.eval.model.document.AiEvalRunTask;
 import com.free.eval.repository.AiEvalRunTaskRepository;
 import com.free.eval.service.EvalCaseService;
 import com.free.eval.service.EvalRunTaskService;
+import com.free.eval.support.EvalStage;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.bson.types.ObjectId;
@@ -136,7 +137,7 @@ public class EvalRunTaskServiceImpl implements EvalRunTaskService {
         task.setRepeat(repeat);
         task.setTotal(total);
         task.setDone(0);
-        task.setStage(STATUS_QUEUED);
+        task.setStage(EvalStage.QUEUED);
         task.setCreatedBy(username);
         task.setCreatedAt(now);
         repository.save(task);
@@ -177,7 +178,10 @@ public class EvalRunTaskServiceImpl implements EvalRunTaskService {
             throw new IllegalStateException("任务已结束（" + task.getStatus() + "），无法取消");
         }
         task.setStatus(STATUS_CANCELLED);
-        task.setStage(STATUS_CANCELLED);
+        task.setStage(EvalStage.CANCELLED);
+        // 取消也要给展示文案：否则前端显示「阶段：已取消」却没有一句人话，
+        // 而其它终态都有（"完成"）。同一个字段不能只在一半路径上填。
+        task.setStageText("已取消");
         task.setFinishedAt(LocalDateTime.now());
         task.setLeaseOwner(null);
         task.setLeaseUntil(null);
@@ -238,7 +242,18 @@ public class EvalRunTaskServiceImpl implements EvalRunTaskService {
         }
         String stage = text(body.get("stage"));
         if (StringUtils.hasText(stage)) {
+            // 上报方现在应给**枚举码**（见 EvalStage）。旧 runner 给的是英文 code，兼容。
+            // 认不出来的值不吞掉：留着并在日志里点名，否则又是一个"写错了却静默生效"。
+            if (!EvalStage.isKnown(stage)) {
+                log.warn("任务 {} 上报了未知 stage={}，已按原值保存；"
+                        + "合法值见 EvalStage（若这是中文文案，应改放到 stageText 字段）",
+                        taskId, stage);
+            }
             task.setStage(stage);
+        }
+        // 展示文案单独一列：中文可以带动态内容（"已完成 P2-G09"），不参与任何逻辑判断
+        if (body.containsKey("stageText")) {
+            task.setStageText(text(body.get("stageText")));
         }
         // 当前跑到哪条用例：页面上"正在生成 P2-G11"比一个不动的百分比有用得多
         if (body.containsKey("currentCase")) {
@@ -302,6 +317,19 @@ public class EvalRunTaskServiceImpl implements EvalRunTaskService {
             case STATUS_QUEUED -> task.setStatus(STATUS_QUEUED);
             default -> throw new IllegalArgumentException("未知状态: " + status);
         }
+        // 终态补 stage 兜底：上报方可能只给 status 不给 stage，
+        // 否则一个已失败的任务会一直显示「生成中」——那比不显示更误导。
+        if (STATUS_SUCCEEDED.equals(status) || STATUS_FAILED.equals(status)) {
+            task.setStage(EvalStage.DONE);
+            if (!StringUtils.hasText(task.getStageText())) {
+                task.setStageText(STATUS_FAILED.equals(status) ? "失败" : "完成");
+            }
+        } else if (STATUS_CANCELLED.equals(status)) {
+            task.setStage(EvalStage.CANCELLED);
+            if (!StringUtils.hasText(task.getStageText())) {
+                task.setStageText("已取消");
+            }
+        }
     }
 
     private Map<String, Object> lease(AiEvalRunTask task, String runnerId, LocalDateTime now) {
@@ -313,7 +341,7 @@ public class EvalRunTaskServiceImpl implements EvalRunTaskService {
             task.setStartedAt(now);
         }
         if (!StringUtils.hasText(task.getStage()) || STATUS_QUEUED.equals(task.getStage())) {
-            task.setStage("generate");
+            task.setStage(EvalStage.GENERATE);
         }
         repository.save(task);
         Map<String, Object> result = new LinkedHashMap<>();
@@ -382,7 +410,13 @@ public class EvalRunTaskServiceImpl implements EvalRunTaskService {
         result.put("repeat", task.getRepeat());
         result.put("total", task.getTotal());
         result.put("done", task.getDone());
-        result.put("stage", task.getStage());
+        // stage 归一化后再返回：老数据里可能有漂移时代的死值（drift/apply/publish），
+        // 前端不该为它们写映射。归一化只在**读出时**做，库里原值不动物（保留可追溯性）。
+        String rawStage = task.getStage();
+        String stage = EvalStage.normalize(rawStage);
+        result.put("stage", stage == null ? rawStage : stage);
+        // 展示文案：有就用库里的，没有就让前端按 stage 自己映射（老数据没有这一列）
+        result.put("stageText", task.getStageText());
         result.put("currentCase", task.getCurrentCase());
         result.put("progress", task.getTotal() <= 0 ? 0
                 : Math.min(100, Math.round(task.getDone() * 100f / task.getTotal())));

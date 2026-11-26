@@ -138,6 +138,24 @@ public class EvalRemoteClient {
         return list.isArray() ? list : null;
     }
 
+    /**
+     * 生效判据（`/api/ai/eval/policy/active`）。
+     * <p>
+     * 为什么总览要读它：可用率门槛 `minUsableRate` 存在判据里（改口径改数据、不发版），
+     * 如果代码里再写死一个数值，就会出现「库里 0.9、代码 0.8」这种两套标准 ——
+     * 而且改库里的值对判定完全没有影响，那等于这个字段是摆设。
+     *
+     * @return 判据的 data 节点；取不到返回 null（调用方用兜底常量）
+     */
+    public JsonNode activePolicy() {
+        JsonNode body = get("/api/ai/eval/policy/active");
+        if (body == null) {
+            return null;
+        }
+        JsonNode data = body.path("data");
+        return data.isObject() ? data : null;
+    }
+
     private JsonNode get(String path) {
         try {
             String raw = restTemplate.getForObject("http://free-eval" + path, String.class);

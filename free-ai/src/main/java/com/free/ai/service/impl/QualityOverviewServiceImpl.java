@@ -38,17 +38,27 @@ public class QualityOverviewServiceImpl implements QualityOverviewService {
     /** 样本量门槛：低于它趋势没有统计意义，页面要明确写"仅供参考" */
     private static final int MIN_SAMPLES = 30;
 
-    /** 结构合法率门槛：低于它总分直接标红 */
+    /**
+     * 结构合法率门槛：低于它总分直接标红。
+     * <p>
+     * ⚠️ 这条**暂时只能留在代码里**：`ai_eval_policy` 没有结构合法率门槛字段，
+     * 只有可用率门槛 `minUsableRate`。要不要也把它迁进库，是一个独立决定
+     * （需要先确认这个 0.95 是谁定的、依据是什么）。
+     */
     private static final double MIN_STRUCTURE_RATE = 0.95;
 
     /**
-     * 可用率门槛：低于它总分直接标红。
+     * 可用率门槛的**兜底值**：仅在判据（库）读不到时使用。
      * <p>
-     * 0.8 是**观察到波动后定的**：同一配置多轮评测的可用率在 0.63~1.0 之间摆动
-     * （实测 4/11、9/11、7/11、11/11），卡在 0.9 会天天报警。
-     * 定在 0.8 意味着「有 2 条以上不可用」才值得看一眼，而不是轻微的模型随机性。
+     * 为什么要兜底而不是直接报错：总览是首屏聚合视图，评测服务短暂不可用时
+     * 应该继续显示线上指标，而不是整块变成错误。
+     * <p>
+     * ⚠️ **真实来源是 `ai_eval_policy.minUsableRate`**（见 {@link #usableThreshold()}）。
+     * 这里原先写死 0.8，而库里配的是 0.9 —— 两个数值不一致，
+     * 等于"页面说健康、策略说要报警"，而且改库里的值对判定毫无影响。
+     * 已改为优先读库；这个常量只在读不到时兜底。
      */
-    private static final double MIN_USABLE_RATE = 0.8;
+    private static final double FALLBACK_MIN_USABLE_RATE = 0.8;
 
     private final EvalGrowthService evalGrowthService;
     private final EvalRemoteClient evalRemoteClient;
@@ -249,10 +259,12 @@ public class QualityOverviewServiceImpl implements QualityOverviewService {
                         "最近一次评测有 " + list.size() + " 条用例退步：" + joinIds(list)));
             }
             Double usableRate = decimal(evaluation.get("usableRate"));
-            if (usableRate != null && usableRate < MIN_USABLE_RATE) {
+            // 门槛从判据（库）读，读不到才用兜底常量 —— 见 FALLBACK_MIN_USABLE_RATE 的说明
+            double threshold = usableThreshold();
+            if (usableRate != null && usableRate < threshold) {
                 issues.add(issue("usable", "bad",
                         "可用率 " + Math.round(usableRate * 1000) / 10d + "% 低于门槛 "
-                                + Math.round(MIN_USABLE_RATE * 1000) / 10d + "%"));
+                                + Math.round(threshold * 1000) / 10d + "%"));
             }
             Object coverage = evaluation.get("coverage");
             if (coverage instanceof Number n && n.doubleValue() < 1d) {
@@ -296,6 +308,34 @@ public class QualityOverviewServiceImpl implements QualityOverviewService {
     }
 
     // ------------------------------------------------------------------ 工具
+
+    /**
+     * 可用率门槛：优先读判据（`ai_eval_policy.minUsableRate`），读不到才兜底。
+     * <p>
+     * 每次都远程读一次是有意的：总览每屏只调 1 次、端点很轻，
+     * 而缓存会让"改了判据但页面还是旧门槛"变得难以察觉 ——
+     * 这正是这个字段原先失效的原因（写死在代码里，改库无感）。
+     * 真要省这次调用，应该先把门槛挪到 free-ai 自己的配置里，
+     * 而不是在这里加一层缓存掩盖问题。
+     */
+    private double usableThreshold() {
+        try {
+            JsonNode policy = evalRemoteClient.activePolicy();
+            if (policy != null && policy.hasNonNull("minUsableRate")) {
+                double value = policy.path("minUsableRate").asDouble(FALLBACK_MIN_USABLE_RATE);
+                // 兜一层范围校验：判据被人写成 9 或 90（百分数写法）时，
+                // 直接用会让所有评测都"不达标"，这比门槛略偏更糟。
+                if (value > 0 && value <= 1) {
+                    return value;
+                }
+                log.warn("判据里的 minUsableRate={} 不在 (0,1] 区间，改用兜底值 {}", value,
+                        FALLBACK_MIN_USABLE_RATE);
+            }
+        } catch (RuntimeException e) {
+            log.debug("读取判据门槛失败，使用兜底值: {}", e.getMessage());
+        }
+        return FALLBACK_MIN_USABLE_RATE;
+    }
 
     private static Map<String, Object> issue(String key, String level, String message) {
         Map<String, Object> item = new LinkedHashMap<>();

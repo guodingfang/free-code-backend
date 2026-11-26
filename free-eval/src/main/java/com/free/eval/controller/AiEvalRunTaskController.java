@@ -1,6 +1,7 @@
 package com.free.eval.controller;
 
 import com.free.eval.service.EvalRunTaskService;
+import com.free.eval.support.EvalStage;
 import com.free.common.core.R;
 import com.free.common.security.RequirePerm;
 import com.free.common.security.UserContext;
@@ -63,6 +64,16 @@ public class AiEvalRunTaskController {
     public R<?> estimate(@RequestParam(required = false) List<String> caseIds,
                          @RequestParam(defaultValue = "1") int repeat) {
         return R.ok(evalRunTaskService.estimate(caseIds == null ? List.of() : caseIds, repeat));
+    }
+
+    @Operation(summary = "阶段码清单",
+            description = "stage 是稳定枚举（不是自由文本）。前端用它决定图标/文案，"
+                    + "中文展示文案走任务里的 stageText；老数据可能缺 stageText，此时按本清单自行映射")
+    @GetMapping("/stages")
+    public R<?> stages() {
+        // 显式暴露清单，而不是让前端去猜：早期 stage 混了中英文自由文本，
+        // 「drift / apply / publish」这类漂移时代的死值也在里面，前端无法可靠映射。
+        return R.ok(EvalStage.all());
     }
 
     @Operation(summary = "任务详情", description = "页面轮询用；progress 是 0–100 整数")

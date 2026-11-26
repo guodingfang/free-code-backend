@@ -13,6 +13,7 @@ import com.free.eval.service.EvalVariantClient;
 import com.free.eval.service.EvalCaseService;
 import com.free.eval.service.EvalPolicyService;
 import com.free.eval.service.EvalRunTaskService;
+import com.free.eval.support.EvalStage;
 import com.free.eval.support.EvalJudge;
 import com.free.eval.support.EvalJson;
 import lombok.extern.slf4j.Slf4j;
@@ -159,7 +160,7 @@ public class EvalExecutorService {
         List<String> urlPrefixes = urlPrefixes(policy);
 
         taskService.report(taskId, runnerId, Map.of("status", "running", "runId", runId,
-                "total", samples.size(), "done", 0, "stage", "开始"));
+                "total", samples.size(), "done", 0, "stage", EvalStage.GENERATE, "stageText", "开始"));
 
         List<Map<String, Object>> caseResults = new ArrayList<>();
         int done = 0;
@@ -167,7 +168,7 @@ public class EvalExecutorService {
             String caseId = String.valueOf(sample.get("id"));
             // 逐条上报：11 条要跑十几分钟，只在轮末报进度等于"界面卡住不动"
             taskService.report(taskId, runnerId, Map.of("currentCase", caseId,
-                    "done", done, "total", samples.size(), "stage", "生成中"));
+                    "done", done, "total", samples.size(), "stage", EvalStage.GENERATE, "stageText", "生成中"));
 
             Map<String, Object> runResult;
             try {
@@ -187,19 +188,23 @@ public class EvalExecutorService {
             // 这是原来那个"假 full"补上的地方 —— 旧脚本收了 -Mode full 只是声明能力，
             // 从来没真的调过烟测，所以"能渲染"这条一直是人工两步跑出来的。
             if (renderEnabled) {
+                // 显式报 render 阶段：渲染要等 9 秒 settle，期间如果不报，
+                // 前端会一直显示「生成中」而进度条不动 —— 看起来像卡死。
+                taskService.report(taskId, runnerId, Map.of("done", done, "total", samples.size(),
+                        "stage", EvalStage.RENDER, "stageText", "渲染 " + caseId));
                 issues.addAll(renderIssues(caseId, runResult, policyNode));
             }
 
             caseResults.add(toCaseResult(caseId, sample, runResult, issues, policyNode));
             done++;
             taskService.report(taskId, runnerId, Map.of("done", done, "total", samples.size(),
-                    "stage", "已完成 " + caseId));
+                    "stage", EvalStage.GENERATE, "stageText", "已完成 " + caseId));
         }
 
         ObjectNode payload = buildPayload(runId, caseResults);
         persistRun(runId, payload);
         taskService.report(taskId, runnerId, Map.of("status", "succeeded", "runId", runId,
-                "done", done, "total", samples.size(), "stage", "完成"));
+                "done", done, "total", samples.size(), "stage", EvalStage.DONE, "stageText", "完成"));
         log.info("评测完成 runId={} 用例 {} 条，结果已落库", runId, caseResults.size());
     }
 
@@ -229,15 +234,16 @@ public class EvalExecutorService {
         }
 
         taskService.report(taskId, runnerId, Map.of("status", "running", "runId", runId,
-                "total", samples.size() * 2, "done", 0, "stage", "A/B 开始"));
+                "total", samples.size() * 2, "done", 0, "stage", EvalStage.AB_BASELINE, "stageText", "A/B 开始"));
         Map<String, Object> baseline = null;
         Map<String, Object> candidate = null;
         try {
-            taskService.report(taskId, runnerId, Map.of("stage", "臂A（基线，不注入）", "done", 0));
+            taskService.report(taskId, runnerId, Map.of("stage", EvalStage.AB_BASELINE, "stageText", "臂A（基线，不注入）", "done", 0));
             variantClient.decide(variantId, "test", runId);
             baseline = runArm(samples, runId);
 
-            taskService.report(taskId, runnerId, Map.of("stage", "臂B（候选，注入）",
+            taskService.report(taskId, runnerId, Map.of("stage", EvalStage.AB_CANDIDATE,
+                    "stageText", "臂B（候选，注入）",
                     "done", samples.size()));
             variantClient.decide(variantId, "adopt", runId);
             candidate = runArm(samples, runId);
@@ -264,7 +270,7 @@ public class EvalExecutorService {
             Map<String, Object> decided = variantClient.abResult(body, runId);
             taskService.report(taskId, runnerId, Map.of("status", "succeeded", "runId", runId,
                     "done", samples.size() * 2, "total", samples.size() * 2,
-                    "stage", "裁决：" + decided.getOrDefault("decision", "未知")));
+                    "stage", EvalStage.AB_DECIDE, "stageText", "裁决：" + decided.getOrDefault("decision", "未知")));
         } catch (RuntimeException e) {
             taskService.report(taskId, runnerId, Map.of("status", "failed",
                     "error", "A/B 裁决失败：" + e.getMessage()));

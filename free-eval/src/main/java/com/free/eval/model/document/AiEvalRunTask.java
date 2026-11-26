@@ -73,8 +73,22 @@ public class AiEvalRunTask {
     /** 已完成条数 */
     private int done;
 
-    /** 当前阶段：queued / generate / drift / apply / publish / done */
+    /**
+     * 当前阶段码（机器可读），取值见 {@link com.free.eval.support.EvalStage}。
+     * <p>
+     * ⚠️ 这里刻意**只放枚举码**，不放中文：早期这个字段被写成自由文本
+     * （{@code "生成中"} / {@code "已完成 P2-G09"}），且与旧 runner 的英文值混在一起，
+     * 前端拿枚举映射时除三个英文值外全落空。展示文案改由 {@link #stageText} 承担。
+     */
     private String stage;
+
+    /**
+     * 阶段的中文文案（给人看，可含动态内容如用例 id、裁决结果）。
+     * <p>
+     * 与 {@link #stage} 的分工：{@code stage} 决定逻辑与图标，本字段只用于展示。
+     * 可为 null（老数据没有），前端此时按 {@code stage} 自己映射中文。
+     */
+    private String stageText;
 
     /**
      * 当前正在跑哪条用例（如 {@code P2-G11}）。
