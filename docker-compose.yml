@@ -392,6 +392,49 @@ services:
       retries: 5
       start_period: 30s
 
+  free-eval:
+    build:
+      context: .
+      dockerfile: Dockerfile
+      args:
+        MODULE: free-eval
+    container_name: free-eval
+    restart: unless-stopped
+    # 仅暴露给 compose 内部网络，不发布到宿主机（同 free-ai / free-page）
+    expose:
+      - 8080
+    environment:
+      SPRING_APPLICATION_NAME: free-eval
+      SPRING_PROFILES_ACTIVE: docker
+      SERVER_PORT: 8080
+      NACOS_ADDR: nacos:8848
+      NACOS_NAMESPACE: ${NACOS_NAMESPACE:-1406c240-110c-4b5a-834b-91e9d1f18450}
+      MONGO_HOST: mongodb
+      MONGO_PORT: 27017
+      REDIS_HOST: redis
+      REDIS_PORT: 6379
+      EVAL_AI_SERVICE_ID: free-ai
+      EVAL_AI_USERNAME: ${EVAL_AI_USERNAME:-admin}
+      EVAL_AI_PASSWORD: ${EVAL_AI_PASSWORD:-}
+      EVAL_RUNNER_ENABLED: ${EVAL_RUNNER_ENABLED:-true}
+      # 容器里通常没有 Chrome、也没有编辑器地址；需要渲染的部署应单独跑一台带 Chrome 的实例
+      EVAL_RENDER_ENABLED: ${EVAL_RENDER_ENABLED:-false}
+      EVAL_RENDER_EDITOR: ${EVAL_RENDER_EDITOR:-}
+    depends_on:
+      mysql:
+        condition: service_healthy
+      mongodb:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      nacos:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://localhost:8080/health"]
+      interval: 15s
+      timeout: 5s
+      retries: 10
+      start_period: 60s
   free-gateway:
     build:
       context: .

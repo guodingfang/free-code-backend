@@ -384,23 +384,53 @@ free-knowledge 用 `page/`、`embedding/`、`qdrant/`；free-page 用 `knowledge
   string」的派错类型；**带 enum 的类型可信，模型写错靠提示词纠正，不得改契约**。偏差判定须同
   `ComponentPropsChecker.matchesType` 口径（`number` 接受 `integer`）。详见
   `docs/生成质量-总体设计.md` §12。
-- 评测（P2 生成质量看板）：执行器在 `scripts/eval/`，**不再放 docs**（docs 只放文档）。
-  `scripts/eval/run-p2-generation-eval.mjs` 一条命令走完：取库里的用例集 → 生成 → 与库里
-  的结构基线比对漂移 → `POST /api/ai/eval/drift/publish` 落库 → 存本次为新基线。
-  用例集 `ai_eval_case_sets`、结果 `ai_eval_runs`、结构基线 `ai_eval_baselines` 都在 Mongo，
-  **部署机不挂任何磁盘目录也能看到数据**；响应带 `source: mongo|files`。
-  读写接口：`GET /api/ai/eval/drift/{status,latest,runs,trend,detail}`、
-  `GET /api/ai/eval/cases/{active,list,detail}`、`GET /api/ai/eval/baseline/{latest,list,detail}`；
-  用例单条增删：`POST /api/ai/eval/cases/{save,delete}`（需 `ai:eval:manage`，
-  id 与 prompt 必填，拒绝删空用例集）。
-  ⚠️ **用例只从库里读，没有文件回落**：文件与库各存一份时「这次测了哪一版用例」说不清。
-  改题流程 = 改 `scripts/eval/p2-generation-golden-set.json`（导入种子）→
-  `node scripts/eval/import-cases.mjs --bump` 导入库并生效 → 跑评测出成绩。
-  该 JSON 只在导入时被读一次，删了会导致新环境无法冷启动，因此保留。
-  漂移判定口径**已迁到判据（库）**：`ai_eval_policy.driftThreshold` /
-  `allowedBreaking` / `defaultMaxWarnings`，脚本优先级 = 命令行 > 判据 > `drift-lib.mjs` 兜底常量。
-  改口径只改数据、不发版；页面可见豁免名单，它才会被清理（写死在代码里的名单没人知道存在）。
-  算法本身（`features` / `computeDrift`）仍在 `drift-lib.mjs`——它需要单测与 review。
+- 评测（生成质量）**已整体迁入独立服务 `free-eval`（8087）**：不再有 Node 脚本 / PowerShell runner /
+  Windows 计划任务。旧的 `scripts/eval/*.mjs`、`scripts/run-eval-runner.ps1`、计划任务
+  `free-code-eval-runner` 已全部删除（2026-11-26），**不要再按那套方式加功能**。
+  边界：**free-eval 拥有**用例集 / 判据 / 能力规则 / 运行任务 / 可用率回归 / 执行器 / 渲染烟测，
+  数据在**独立库 `free_eval`**（7 个集合 `ai_eval_*`）；**free-ai 保留**生成域数据
+  （`ai_gen_metrics` 成长看板、`ai_gen_variants` 变体注入）与**已废弃**的
+  `drift / baseline / alert` 三组端点（前端切到 `regression` 后可整块删除）。
+  网关路由（都在 `/api/ai/**` 之前）：`/api/ai/eval/growth|variant/**` 与
+  `/api/ai/eval/{drift,baseline,alert}/**` → free-ai；其余 `/api/ai/eval/**` → **free-eval**。
+  路径与迁移前逐字一致，**前端零改动**。
+  判定的唯一实现：`SchemaFacts`（抽事实）+ `CapabilityRuleEngine`（20 个动词）+
+  `ExpectAssertions`（把历史用例的 `expect` 翻译成动词）。
+  ⚠️ **不要在 Java 里再写一份判定、也不要在脚本里重算**：迁移前 `evaluate()` 与 Java 动词各有一套，
+  已出现过"判据说要查、实际没查"的漂移。迁移时做过交叉验证（同一批 11 份真实 schema，
+  165 个事实字段 + 163 个检查项 **零差异**），结论记在此备查（验证脚本已随 JS 删除）。
+  ⚠️ 有几处刻意沿用**历史口径**：`minDataCards/maxDataCards` 只数 `DataCard`、`minTableColumns`
+  只数 `TablePro`、`minSelectOptions` 只认 `Select + apiId/dictType`（不认静态 `dataList`）、
+  `var:*` 只认 `variables` 里声明的（不认 `{{ vars.x }}` 插值）。事实层同时保留宽松口径
+  （`columnCount` / `selectWithOptionsLoose` / `variableCodes`）—— 要放宽需单独提交，别混在重构里改。
+  ⚠️ `usableChecks`（哪些检查项算"页面可用"）与 `apiUrlPrefixes` 都在判据（库）里，改口径改数据、
+  不发版。`apiUrlPrefixes` 为空时该断言判**通过**（拿不到前缀不等于页面有错）。
+- 执行器内建在 free-eval（`EvalExecutorService`，`@Scheduled` 每 20 秒轮询）：
+  `claim → 逐条生成 → EvalJudge 判定 → 汇总 → 写 ai_eval_runs → 上报进度`。
+  保留租约与拉模式是为了**进程重启后不重复跑**与"同一时刻只跑一个"（一次全量约 20 万 token）。
+  · **领取顺序有讲究**：先 `claim(runnerId, null)`（只给非 full），无任务且启用渲染时再
+    `claim(runnerId, "full")`。只调 `claim(…,"full")` 会只认 full，struct 任务反而永远领不到。
+  · **凭据**：内部调用用 `X-User-Id / X-Username`（与网关注入下游一致），**不需要服务账号 JWT** ——
+    历史上 runner 就因 JWT 15 分钟过期，跑 20 分钟的任务中途全 401、进度卡死、租约失效。
+  · `mode=full` 需 `eval.render.enabled=true` + Chrome；未启用时 full 任务**不会被领取**，
+    启动日志明确提示（否则任务静默排队，还会被 hint 误导成"runner 没运行"）。
+- 渲染烟测（`EvalRenderService` + `CdpClient`）：无头 Chrome + CDP，**没有引新依赖**
+  （`java.net.http.WebSocket` 够用；本仓 Maven 离线构建）。
+  ⚠️ `onText(CharSequence, boolean last)` 是**分片**投递：截图 base64 必然分多片到达，必须累积到
+  `last=true`；用最后一片直接 `readTree` 会得到"偶发 JSON 解析失败"，且只在截图较大时出现。
+  同理 CDP 响应是 `{id, result:{...}}`，取值别漏 `result` 这层。
+  ⚠️ 判定是**三态**：真异常→失败；有图表但 0 个绑数据源→失败；绑了数据源但 canvas=0→**无结论**
+  （评测环境没有业务后端）；其余→通过。已知噪声必须过滤（ECharts 首帧 / Vue class 继承 /
+  DataEngine 无数据 / 资源 404）—— 404 在评测环境是预期现象，当硬错误会让每条带图表的用例都失败。
+  ⚠️ 临时页面与 Chrome 进程都要 `finally` 清理：前者不删会往库里塞一堆 AI Smoke 页面，
+  后者不退会占住调试端口，表现是"第一次能跑、第二次连不上"。
+- 用例种子在 `free-eval/src/main/resources/eval/golden-set.json`，由 `EvalCaseSeeder` 在
+  **库为空时**自动播种（已有数据绝不覆盖，否则一次重启就把线上调过的题冲回初始版本）。
+  原来靠 `import-cases.mjs`，删掉 Node 后必须由服务自己完成，否则新环境"没有任何用例"而人看不出。
+  改题流程：改种子 → 重启（空库时自动导入）或 `POST /api/ai/eval/cases/import` 显式导入。
+- 可用率回归（`/api/ai/eval/regression/*`）取代结构漂移：比的是**可用率本身**与退步用例，
+  不需要基线快照。旧 run 没有 `usable` 时给 `null` 而不是 0（0 会被画成"可用率暴跌"），
+  相邻两次 `metricVersion` 不同时抑制 `delta` 并置 `crossMetricVersion=true`（口径变了比率不可比）。
 - 基线保存是**按 caseId 合并**，不是整体替换：`expectedCaseCount` 小于生效用例集条数时，
   本次产出的那几条覆盖到上一份基线上，其余原样保留（响应带 `wholeRun` / `mergedFromRunId`）。
   早期是「子集直接拒绝保存」，但调试跑本身合法，且已被污染的历史数据不会因此恢复。
@@ -421,72 +451,29 @@ free-knowledge 用 `page/`、`embedding/`、`qdrant/`；free-page 用 `knowledge
      资源名随时会变，判据依赖它就会比资源先过期。动词在 `CapabilityRuleEngine`（12 个），
      **未知动词一律判失败**（宽容会让拼错静默变成"永远通过"）。
      `hasType`（有没有，按类型数）与 `minTypeCount`（有几个，按元素数）语义不同，别混。
-  4. **运行任务**（`ai_eval_run_tasks`）：页面点「跑评测」只排队，runner 拉取执行
-     （`powershell -File scripts\run-eval-runner.ps1`，内部调
-     `node scripts/eval/run-p2-generation-eval.mjs --claim`）。三条硬约束：
-     **互斥**（同时只允许一个 queued/running，一次全量约 20 万 token）、
-     **幂等**（同参数 10 分钟内复用）、**租约**（running 任务 `leaseUntil` 过期可被接管，
-     否则 runner 崩一次任务永久卡住）。终态必须上报，否则会被重跑一遍。
+  4. **运行任务**（`ai_eval_run_tasks`）：页面点「跑评测」只排队，由 **free-eval 内建执行器**领取
+     （见上方「执行器内建在 free-eval」）。三条硬约束仍在服务端：**互斥**（同时只允许一个
+     queued/running，一次全量约 20 万 token）、**幂等**（同参数 10 分钟内复用）、
+     **租约**（running 任务的 `leaseUntil` 过期可被接管，否则进程崩一次任务永久卡住）。
+     终态必须上报，否则会被重跑一遍。
      新权限 `ai:eval:run`（能跑不能改判据），SQL 见 `sql/V23__ai_eval_permissions.sql`。
-     ⚠️ **runner 不是前端服务**：前端 `pnpm dev:web` 只渲染页面，不执行评测。
-     runner 是后端仓库里的一个 Node 进程（需 Node 18+ 与到网关的网络；`struct` 模式**不需要 Chrome**，
-     只有 `full` 才需要 Chrome + 编辑器 9538）。它靠拉模式工作，应用侧只依赖 Mongo，
-     所以可以部署在任意一台能连网关的机器上。入口 `scripts/run-eval-runner.ps1`
-     （`-Once` 适合计划任务，日志在 `logs/eval-runner.*.log`）。
-     ⚠️ **日志绝不能直接用 `1>>` 重定向**：PS 5.1 的 `>>` 写 UTF-16LE，与 node 的 UTF-8
-     字节混在同一文件会变成 `[ e v a l ]  r u n I d` 那种交错乱码。脚本用 `cmd /c ... 1>>` 纯字节追加。
   5. **变体 A/B 走同一个任务队列**（`mode=ab`）：必须带 `variantId`，用例数 ≥5
-     （少于 5 条两臂差异是模型随机性，实地验证过）。runner 流程：
+     （少于 5 条两臂差异是模型随机性，实地验证过）。流程：
      `变体置 testing（不注入）→ 跑基线臂 → 置 adopted（注入）→ 跑候选臂
       → 无条件恢复 testing → 调 ab-result 按阈值自动裁决`。
      ⚠️ **恢复 testing 必须无条件执行**（catch + finally）：`adopted` 会立即注入所有生产生成，
      一旦流程中断而变体停在 adopted，一条没验证过的要求会永久生效且无人知晓。
-     ⚠️ 因此**不要**把 `process.exit()` 写在恢复动作之前——它会跳过 `finally`。
-     指标口径是**累计 errors/warnings**（与 `ab-variant.mjs` 的 `runArm` 一致），
-     不是能力断言通过率；生成走 runner 自己的 `generate()`，带 `X-Eval-Run-Id` 所以不污染线上指标。
-  6. **进度必须逐条上报**，不能只在每轮结束报：11 条全量要跑 10+ 分钟，
-     只在轮末报意味着这段时间 `progress` 恒为 0，用户看到的就是「点了没反应、卡在开始」。
-     每条用例**开始前**报 `currentCase`（`P2-G11` / `基线:P2-G05`），**结束后**报 `done`；
-     report 的响应里带 `status`，顺带当取消检查点（一条用例一次往返，不多花请求）。
-     上报同时续租约——不上报的话 2 分钟后 `runnerOnline` 变 false，任务会被下一个 runner 接管重跑。
-  7. ⚠️ **`String.valueOf((Object) null)` 返回字符串 `"null"`**，不是 null。
-     `AiEvalRunTaskController.claim` 早期这么写，`StringUtils.hasText("null")` 为真 →
-     后端把它归一化成 `struct` → **ab 任务永远领不到**。这个坑之前被"默认值刚好是 struct"掩盖，
-     加 ab 模式才暴露。控制器里一律用 `text()`（把 `null` 与字面量 `"null"` 都归一成 null）。
-  8. **变体 metric 必须在 controller 层解析成对象再返回**：库里
-     `baselineMetricJson` / `candidateMetricJson` / `deltaJson` 是 JSON 字符串
-     （Mongo 映射约束），但直接返回字符串会让前端拿到转义文本、
-     `detail.baselineMetric.errorCount` 是 undefined。`AiEvalVariantController.toRow`
-     用 `aiJson.tryRead` 转成 `JsonNode`，解析失败**返回原字符串而不是 null**
-     （null 会让界面空白，连"有没有数据"都看不出）。
-     四个接口字段集**刻意不同**：`/list` 不含 metric（列表只需状态），
-     `/detail`、`/decide`、`/propose` 含（写操作回传完整对象省一次往返），
-     三处形状一致，前端应共用同一个解析函数。
-  9. ⚠️ **租约必须大于单条用例的最长耗时**（`LEASE_MINUTES=8`）。
-     runner 只在**用例边界**上报（不是真心跳），`P2-G11`（page_modify）单条约 182 秒、
-     生成超时上限 300 秒。早期设 2 分钟，G11 跑到一半租约就过期 →
-     下一个 runner 接管 → 同一条用例被两个进程各跑一遍。改小这个值前先看这条。
-  10. **runner 轮询周期 1 分钟**（计划任务 `free-code-eval-runner`）。
-     它是拉模式，任务创建后要等下一轮才被领取，最多约 1 分钟空窗。
-     这段空窗里 `queued + runnerOnline=false` 与「runner 挂了」字段上无法区分，
-     所以由后端给 `hint`（按等待时长三档：<90s 正常排队 / 90–180s 稍等 /
-     >180s 判定 runner 没在运行）。前端直接显示 hint，不要自己编文案。
-  11. ⚠️ **JWT 15 分钟过期，而一次全量/AB 要跑 20+ 分钟** —— runner 必须有 token 自愈。
-     实测踩到：16:58 启动的任务跑到 17:13 token 失效，之后所有上报全 `1002`，
-     表现是**进度条卡住**、**租约无法续期**（被接管重跑）、**终态上报失败**（永远 running）、
-     更糟的是**恢复变体为 testing 失败**（一条未验证的要求永久停在 adopted）。
-     实现：`authToken()` / `refreshAuthToken()` 缓存 + 失效重登重试（`reportTask`、
-     `gatewayCall` 都走它）。只在启动时登录一次是不够的。
-     ⚠️ 局部变量命名要避开 `token`（runAbTask 的参数），否则 TDZ
-     `ReferenceError: Cannot access 'token' before initialization`。
-  12. **A/B 与人工裁决的冲突处理：不拒绝人工，而是让自动裁决不覆盖人工**。
-     最初在 `decide` 里拒绝「A/B 进行中」的裁决，结果**把 runner 自己卡死** ——
-     A/B 流程本来就要 `test`（基线臂）→ `adopt`（候选臂）→ `test`（回退），
-     三个动作都是 runner 发的。正确做法：
-     - runner 候选臂结束后**先查变体状态**，已不是 adopted 就说明有人动过，
-       跳过回退与自动裁决，按现状收尾（人的决定优先）；
-     - `recordAbResult` 里若 `decidedBy != auto` 且裁决时间在近期，也跳过自动裁决。
-     - 页面用 `abRunning` 字段置灰按钮（提示性，不是安全边界）。
+     指标口径是**累计 errors/warnings**，不是能力断言通过率。
+     ⚠️ A/B 与人工裁决冲突时**不拒绝人工，而是让自动裁决不覆盖人工**：早期在 decide 里拒绝
+     「A/B 进行中」的裁决，结果把流程自己卡死（三个动作都是自动发的）。正确做法是候选臂结束后
+     先查变体状态，已不是 adopted 就跳过回退与自动裁决（人的决定优先）。
+  6. **A/B 安全性有专门单测**（`EvalExecutorAbSafetyTest`）：锁住「adopt 抛异常时仍必须调
+     decide(test)」「用例 <5 不动变体」「缺 variantId 直接失败」三条 —— 这是重构时最容易丢的约束。
+  7. **进度必须逐条上报**，不能只在每轮结束报：11 条全量要跑 10+ 分钟，只在轮末报意味着
+     `progress` 恒为 0，用户看到的就是「点了没反应、卡在开始」。每条用例**开始前**报
+     `currentCase`、**结束后**报 `done`；上报同时续租约（不报的话租约过期会被接管重跑）。
+     ⚠️ 租约必须大于单条用例最长耗时（`LEASE_MINUTES=8`）：`P2-G11` 单条约 182s、生成上限 300s，
+     早期设 2 分钟导致同一条用例被两个进程各跑一遍 —— 改小这个值前先看这条。
 - **建议队列与效果回写**（`ai_quality_suggestions`）：按 `dedupKey`（类型+目标）去重，
   已裁决的不再重复打扰。**每条必须带 `targetDimension`**，采纳后记 `effectDueAt`（7 天），
   由 `QualityEffectWritebackTask` 每日 03:20 回填 `effectValue` / `verdict`

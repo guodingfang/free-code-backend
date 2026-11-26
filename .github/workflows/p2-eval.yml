@@ -1,26 +1,31 @@
-name: P2 Eval Gate
+# P2 生成质量评测（CI 触发）
 
-on:
-  pull_request:
-  workflow_dispatch:
+> 2026-11-26 迁移后：评测执行器已内建在 **free-eval** 服务里，`scripts/eval/*.mjs` 与
+> `scripts/run-eval-runner.ps1` 全部删除。**本 workflow 不再直接跑 Node 脚本。**
 
-jobs:
-  unit:
-    name: free-ai unit tests
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-java@v4
-        with:
-          distribution: temurin
-          java-version: '17'
-          cache: maven
-      - name: Run free-ai tests
-        run: mvn -pl free-ai -am test
+## 现在怎么触发一次评测
 
-# 原来的 gate job（ci-gate.mjs + drift.mjs + 提交到仓库的 eval 基线）已移除：
-# 那套流程读的是写死在仓库里的 baseline JSON，而评测结果与基线现在都落库
-# （ai_eval_runs / ai_eval_baselines），改用 scripts/eval/run-p2-generation-eval.mjs
-# 一条命令完成「取用例 → 生成 → 与库里基线比对 → publish」。
-# 它需要真实的 free-ai 与上游模型，不适合放在 GitHub 托管的 runner 上跑；
-# 需要门禁时用 p2-live-eval.yml 的 self-hosted runner 或手动执行。
+评测是**服务内**的事，不再是 CI 里的一段脚本。三种触发方式：
+
+1. **页面点「跑评测」**（推荐）：前端调用 `POST /api/ai/eval/runs/start`，
+   free-eval 的执行器（`@Scheduled` 每 20 秒轮询）会领取并执行。
+2. **直接调接口**（CI / 脚本都能用）：
+
+   ```bash
+   # 提交任务（mode: struct | full | ab）
+   curl -X POST "$GATEWAY/api/ai/eval/runs/start" \
+        -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
+        -d '{"mode":"struct"}'
+   # 轮询进度
+   curl "$GATEWAY/api/ai/eval/runs/<taskId>" -H "Authorization: Bearer $TOKEN"
+   ```
+
+3. **定时巡检**（可选）：`eval.schedule.daily-summary-enabled=true` 让服务自己每天汇总，
+   不依赖 GitHub Actions。
+
+## 如果仍想在 CI 里跑
+
+本 workflow 保留为**骨架**：它只负责「提交任务 + 等结果 + 按可用率判门禁」，
+真正的生成与判定都在服务里。需要 CI 环境能访问网关、且拿到一个可用的账号。
+
+⚠️ 不要在这里重新引入 `node scripts/...` —— 那些脚本已经不存在了。

@@ -1,0 +1,50 @@
+# ===== free-eval（评测服务）远端配置 =====
+# 对应 dataId: free-eval.yml，group: DEFAULT_GROUP，namespace: 与其它服务一致。
+# ⚠️ Nacos 覆盖本地 application.yml，两份都要改（改完必须在 Nacos 发布，否则运行中的服务仍读旧值）。
+#
+# 本服务负责：用例 / 判据 / 能力规则 / 运行任务 / 可用率回归 + 评测执行器（含无头 Chrome 渲染）。
+# 与 free-ai 的分工：评测数据在独立库 free_eval；生成域数据（ai_gen_metrics / ai_gen_variants）
+# 仍在 free_ai，本服务只通过 HTTP 调生成，不直接读那两张表。
+
+server:
+  port: ${SERVER_PORT:8087}
+
+spring:
+  data:
+    mongodb:
+      uri: mongodb://${MONGO_HOST:127.0.0.1}:${MONGO_PORT:27017}/free_eval
+      auto-index-creation: false
+    redis:
+      host: ${REDIS_HOST:127.0.0.1}
+      port: ${REDIS_PORT:6379}
+
+eval:
+  ai:
+    service-id: ${EVAL_AI_SERVICE_ID:free-ai}
+    # 生成是长请求：page_modify 实测单条约 182s，给到 300s
+    generate-timeout: ${EVAL_AI_GENERATE_TIMEOUT:300s}
+    connect-timeout: ${EVAL_AI_CONNECT_TIMEOUT:5s}
+    # 内部调用用 X-User-Id / X-Username 传身份（与网关注入下游一致），不需要服务账号 JWT。
+    # 渲染烟测要经网关建临时页，复用同一套账号。
+    username: ${EVAL_AI_USERNAME:admin}
+    password: ${EVAL_AI_PASSWORD:}
+    user-id: ${EVAL_AI_USER_ID:1}
+  runner:
+    # 执行器内建：同一时刻只跑一个任务（一次全量约 20 万 token）
+    enabled: ${EVAL_RUNNER_ENABLED:true}
+    poll-interval-ms: ${EVAL_RUNNER_POLL_INTERVAL_MS:20000}
+    initial-delay-ms: ${EVAL_RUNNER_INITIAL_DELAY_MS:15000}
+  render:
+    # 渲染烟测需要 Chrome + 能访问编辑器；没有这两个条件的部署请保持 false，
+    # 此时 mode=full 的任务不会被领取（启动日志会明确提示，不会静默排队）。
+    enabled: ${EVAL_RENDER_ENABLED:false}
+    chrome-path: ${EVAL_RENDER_CHROME:}
+    editor-url: ${EVAL_RENDER_EDITOR:}
+    gateway-url: ${EVAL_RENDER_GATEWAY:http://127.0.0.1:8080}
+    debug-port: ${EVAL_RENDER_PORT:19222}
+    nav-timeout: ${EVAL_RENDER_NAV_TIMEOUT:60s}
+    settle-millis: ${EVAL_RENDER_SETTLE:9000}
+    shot-dir: ${EVAL_RENDER_SHOT_DIR:logs/eval-shots}
+  schedule:
+    daily-summary-enabled: ${EVAL_DAILY_SUMMARY:false}
+    daily-summary-cron: ${EVAL_DAILY_SUMMARY_CRON:0 10 2 * * *}
