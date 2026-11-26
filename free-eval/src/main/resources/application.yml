@@ -51,6 +51,10 @@ eval:
     enabled: ${EVAL_RENDER_ENABLED:false}
     chrome-path: ${EVAL_RENDER_CHROME:C:\Program Files\Google\Chrome\Application\chrome.exe}
     editor-url: ${EVAL_RENDER_EDITOR:http://192.168.9.123:9538}
+    # 烟测要经网关登录（建临时页 / 换 ticket），复用生成用的同一套账号；
+    # 单配时会覆盖，不配就跟着 eval.ai 走，避免两处各写一遍密码
+    username: ${EVAL_RENDER_USERNAME:${eval.ai.username:admin}}
+    password: ${EVAL_RENDER_PASSWORD:${eval.ai.password:}}
     debug-port: ${EVAL_RENDER_PORT:19222}
     nav-timeout: ${EVAL_RENDER_NAV_TIMEOUT:60s}
     settle-millis: ${EVAL_RENDER_SETTLE:9000}

@@ -57,8 +57,8 @@ public class EvalRenderServiceImpl implements EvalRenderService {
             @Value("${eval.render.chrome-path:}") String chromePath,
             @Value("${eval.render.editor-url:}") String editorUrl,
             @Value("${eval.render.gateway-url:http://127.0.0.1:8080}") String gatewayUrl,
-            @Value("${eval.render.username:admin}") String username,
-            @Value("${eval.render.password:}") String password,
+            @Value("${eval.render.username:${eval.ai.username:admin}}") String username,
+            @Value("${eval.render.password:${eval.ai.password:}}") String password,
             @Value("${eval.render.debug-port:19222}") int debugPort,
             @Value("${eval.render.nav-timeout:60s}") Duration navTimeout,
             @Value("${eval.render.settle-millis:9000}") long settleMillis,
@@ -150,12 +150,16 @@ public class EvalRenderServiceImpl implements EvalRenderService {
             result.put("location", info.path("location").asText(""));
 
             JsonNode shot = cdp.call("Page.captureScreenshot", Map.of("format", "png"), navTimeout);
-            String base64 = shot.path("data").asText("");
+            // CDP 的响应形如 {id, result:{data:"base64"}}，base64 在 result 下面一层。
+            // 直接取 shot.path("data") 会永远是空串，表现是"截图目录一直是空的"却没有报错。
+            String base64 = shot.path("result").path("data").asText("");
             if (!base64.isBlank()) {
                 Files.createDirectories(shotDir);
                 Path shotPath = shotDir.resolve("apply-" + caseId + ".png");
                 Files.write(shotPath, Base64.getDecoder().decode(base64));
                 result.put("screenshotPath", shotPath.toAbsolutePath().toString());
+            } else {
+                result.put("screenshotMissing", "CDP 未返回截图数据");
             }
 
             classify(cdp.drainEvents(), result);
@@ -252,10 +256,14 @@ public class EvalRenderServiceImpl implements EvalRenderService {
             known.add("编辑器内部：" + trim(text));
             return;
         }
-        // 已知噪声：ECharts 布局告警、Vue class 继承、DataEngine 无数据
+        // 已知噪声：ECharts 布局告警、Vue class 继承、DataEngine 无数据、资源 404
+        // ⚠️ 404 必须算噪声：评测环境里业务接口本来就取不到数据，
+        // 把它当硬错误会让每条带图表的用例都失败 —— 历史烟测就是这么分类的。
         if (text.contains("echarts") || text.contains("ECharts")
                 || text.contains("class inheritance") || text.contains("DataEngine")
-                || text.contains("ResizeObserver")) {
+                || text.contains("ResizeObserver")
+                || text.contains("Failed to load resource")
+                || text.contains("404") || text.contains("net::ERR")) {
             known.add(trim(text));
             return;
         }

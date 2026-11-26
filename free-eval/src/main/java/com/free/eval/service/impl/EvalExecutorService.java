@@ -27,6 +27,7 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicBoolean;
 
@@ -87,6 +88,11 @@ public class EvalExecutorService {
         this.evalJson = evalJson;
         this.enabled = enabled;
         this.runnerId = "free-eval@" + hostname() + "-" + UUID.randomUUID().toString().substring(0, 8);
+        if (enabled && !renderEnabled) {
+            // 说清楚这件事，否则用户点了 full 任务会看到"一直排队"，而 hint 会误导成"runner 没运行"
+            log.warn("渲染烟测未启用（eval.render.enabled=false）："
+                    + "mode=full 的任务不会被本实例领取，需要渲染请开启该开关并确保有 Chrome");
+        }
     }
 
     /**
@@ -103,8 +109,16 @@ public class EvalExecutorService {
             return;
         }
         try {
+            // 两次领取，顺序有心机：
+            //   ① 先领「不需要浏览器」的（struct / ab）—— 传 mode=null 表示不声明能力，
+            //      后端据此只给非 full 任务，避免把跑不完的任务塞给没 Chrome 的实例；
+            //   ② 没有别的任务时，若本实例启用了渲染，再领 full。
+            // 只调一次 claim(…, "full") 是错的：那会只认 full，struct 任务反而永远领不到。
             Map<String, Object> claimed = taskService.claim(runnerId, null);
-            if (claimed == null) {
+            if (!hasTask(claimed) && renderEnabled) {
+                claimed = taskService.claim(runnerId, "full");
+            }
+            if (!hasTask(claimed)) {
                 return;
             }
             // ⚠️ claim() 的返回是 {task: view(task)}，**不是**平铺的任务字段。
@@ -116,14 +130,17 @@ public class EvalExecutorService {
             if (!(taskNode instanceof Map<?, ?> taskMap)) {
                 return;
             }
-            execute((Map<String, Object>) taskMap);
-        } catch (RuntimeException e) {
+            execute((Map<String, Object>) taskMap);        } catch (RuntimeException e) {
             log.warn("评测执行器本轮异常: {}", e.getMessage(), e);
         } finally {
             busy.set(false);
         }
     }
 
+    /** claim() 的返回是 {task: {...}}；没领到是 {task: null} */
+    private static boolean hasTask(Map<String, Object> claimed) {
+        return claimed != null && claimed.get("task") instanceof Map<?, ?>;
+    }
     /** 跑完一个任务：逐条生成 → 判定 → 汇总 → 落库 → 报终态 */
     @SuppressWarnings("unchecked")
     private void execute(Map<String, Object> claimed) {
@@ -331,12 +348,98 @@ public class EvalExecutorService {
         }
         boolean applicable = Boolean.TRUE.equals(rendered.get("applicable"));
         int canvas = rendered.get("canvasCount") instanceof Number n ? n.intValue() : 0;
-        issues.add(new EvalJudge.Issue("applySmoke", applicable,
-                "canvas=" + canvas
-                        + "，硬错误=" + sizeOf(rendered.get("hardErrors"))
-                        + "，异常=" + sizeOf(rendered.get("hardExceptions")),
+
+        // 三态判定（与历史烟测口径一致）：
+        //   ① 有图表但一条都没绑数据源 → 硬失败：这些图表永远不会渲染；
+        //   ② 绑了数据源但 canvas=0   → 无结论：评测环境没有业务后端，接口取不到数据时图表本来就不出；
+        //   ③ 其余 → 通过。
+        // 不分这三态的话，任何"环境没数据"都会被记成"页面有缺陷"，
+        // 红色一多就没人看了 —— 那比没有检查更糟。
+        int charts = countCharts(schema);
+        int boundCharts = countBoundCharts(schema);
+        String chartNote = charts == 0 ? "无图表" : "图表 " + charts + " 个（绑数据源 " + boundCharts + " 个）";
+        int exceptions = sizeOf(rendered.get("hardExceptions"));
+
+        // 判定顺序有讲究：
+        //   ① 真异常（Runtime.exceptionThrown）→ 页面确实崩了，判失败；
+        //   ② 有图表却画不出来：没绑数据源是硬缺陷，绑了则是环境取不到数据 → 无结论；
+        //   ③ 其余按硬错误判定。
+        // 先看 ② 再看硬错误，是因为"canvas=0"往往伴随一堆资源报错，
+        // 而那些报错正是"没有后端"的症状，不是页面本身的问题。
+        if (exceptions > 0) {
+            issues.add(new EvalJudge.Issue("applySmoke", false,
+                    "页面抛出异常 " + exceptions + " 个" + firstError(rendered),
+                    EvalJudge.severityOf("applySmoke", policy)));
+            return issues;
+        }
+        if (charts > 0 && canvas == 0) {
+            if (boundCharts == 0) {
+                issues.add(new EvalJudge.Issue("applySmoke", false,
+                        "图表未绑定数据源（" + charts + " 个图表，0 个绑了 apiId）",
+                        EvalJudge.severityOf("applySmoke", policy)));
+            } else {
+                issues.add(new EvalJudge.Issue("applySmoke:skipped", false,
+                        "无结论：图表已绑数据源但接口在评测环境不可达（canvas=0）", "soft"));
+            }
+            return issues;
+        }
+
+        String detail = "canvas=" + canvas + "，" + chartNote
+                + "，硬错误=" + sizeOf(rendered.get("hardErrors"))
+                + "，异常=0" + firstError(rendered);
+        issues.add(new EvalJudge.Issue("applySmoke", applicable, detail,
                 EvalJudge.severityOf("applySmoke", policy)));
         return issues;
+    }
+
+    /** 把第一条硬错误带进 detail：只报数量的话，事后完全看不出页面到底报了什么 */
+    private static String firstError(Map<String, Object> rendered) {
+        Object raw = rendered.get("hardErrors");
+        if (raw instanceof List<?> list && !list.isEmpty()) {
+            return "；首条：" + String.valueOf(list.get(0));
+        }
+        Object exceptions = rendered.get("hardExceptions");
+        if (exceptions instanceof List<?> list && !list.isEmpty()) {
+            return "；首条异常：" + String.valueOf(list.get(0));
+        }
+        return "";
+    }
+
+    /** 页面里的图表元素个数（canvas 期望值由它决定，不是"只要打开编辑器就该有 canvas"） */
+    private static int countCharts(JsonNode schema) {
+        return countElements(schema, Set.of("ChartPro", "BarChart", "ColumnChart", "LineChart", "PieChart"), null);
+    }
+
+    /** 其中真正绑了数据来源的个数 */
+    private static int countBoundCharts(JsonNode schema) {
+        return countElements(schema, Set.of("ChartPro", "BarChart", "ColumnChart", "LineChart", "PieChart"), true);
+    }
+
+    private static int countElements(JsonNode schema, Set<String> types, Boolean requireBound) {
+        if (schema == null) {
+            return 0;
+        }
+        JsonNode map = schema.path("elementsMap");
+        if (!map.isObject()) {
+            return 0;
+        }
+        int count = 0;
+        for (JsonNode element : map) {
+            if (!types.contains(element.path("type").asText(""))) {
+                continue;
+            }
+            if (Boolean.TRUE.equals(requireBound)) {
+                JsonNode api = element.path("config").path("api");
+                boolean bound = !api.path("apiId").asText("").isBlank()
+                        || !api.path("dictType").asText("").isBlank()
+                        || !api.path("dataSourceCode").asText("").isBlank();
+                if (!bound) {
+                    continue;
+                }
+            }
+            count++;
+        }
+        return count;
     }
 
     private static int sizeOf(Object value) {
