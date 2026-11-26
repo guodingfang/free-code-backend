@@ -6,6 +6,7 @@ import com.free.ai.model.document.AiQualitySuggestion;
 import com.free.ai.repository.AiQualitySuggestionRepository;
 import com.free.ai.service.EvalGrowthService;
 import com.free.ai.service.QualityOverviewService;
+import com.free.ai.support.EvalCheckAttribution;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
@@ -146,6 +147,14 @@ public class QualityOverviewServiceImpl implements QualityOverviewService {
         int total = latest.path("totalCases").asInt(0);
         view.put("coverage", caseCount == null || caseCount <= 0
                 ? null : Math.round(total * 10000f / caseCount) / 10000d);
+
+        // 离线失败归因：把「哪些用例没过」翻译成「该往哪个方向改」。
+        // 与线上归因（GenMetricAttribution）桶名一致，才能放进同一张图。
+        // 取不到就省略该字段 —— 空对象会被画成「零失败」，那是错误结论。
+        JsonNode cases = evalRemoteClient.runCases(latest.path("runId").asText(null));
+        if (cases != null) {
+            view.put("attribution", EvalCheckAttribution.aggregate(cases));
+        }
         return view;
     }
 

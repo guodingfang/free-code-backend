@@ -1,9 +1,8 @@
 package com.free.ai.service.impl;
 
+import com.free.ai.client.eval.EvalRemoteClient;
 import com.free.ai.config.AiProperties;
-import com.free.ai.model.document.AiEvalRunTask;
 import com.free.ai.model.document.AiGenVariant;
-import com.free.ai.repository.AiEvalRunTaskRepository;
 import com.free.ai.repository.AiGenVariantRepository;
 import com.free.ai.service.GenVariantService;
 import lombok.RequiredArgsConstructor;
@@ -42,7 +41,7 @@ public class GenVariantServiceImpl implements GenVariantService {
      * 为什么不放到 controller 里判：裁决的并发保护属于业务规则，
      * 任何调用方（页面 / 脚本 / curl）都必须受同一条约束管。
      */
-    private final AiEvalRunTaskRepository runTaskRepository;
+    private final EvalRemoteClient evalRemoteClient;
 
     /**
      * 该变体是否正在 A/B（queued 或 running 的 ab 任务）。
@@ -54,12 +53,8 @@ public class GenVariantServiceImpl implements GenVariantService {
             return false;
         }
         try {
-            for (AiEvalRunTask task : runTaskRepository.findByStatusIn(List.of("queued", "running"))) {
-                if (AiEvalRunTask.MODE_AB.equals(task.getMode())
-                        && variantId.equals(task.getVariantId())) {
-                    return true;
-                }
-            }
+            // 任务队列在 free-eval，走只读接口查；它内部已 fail-open（查不到返回 false）
+            return evalRemoteClient.isAbRunning(variantId);
         } catch (RuntimeException e) {
             // 查不到就放行：宁可让人工裁决生效，也不要因为一次查询失败把按钮变成永远不可用
             log.warn("检查变体 A/B 运行状态失败，放行人工裁决: {}", e.getMessage());

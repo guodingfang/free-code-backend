@@ -42,7 +42,10 @@ public class EvalRegressionServiceImpl implements EvalRegressionService {
         List<Map<String, Object>> points = new ArrayList<>();
         // 顺带把「本次可用的用例 id」按 runId 留下：上一版实现是按 runId 再回查一次库，
         // 等于把已经读到的 payload 扔掉重读 —— 多一次 IO 且容易出现「两次读到不同数据」。
+        // measured 是这次**测了哪些**用例：判断退步必须两者都测过，
+        // 只跑了几条调试时，未被测到的用例不能被当成"退步"（见下方注释）。
         Map<String, Set<String>> usableByRun = new LinkedHashMap<>();
+        Map<String, Set<String>> measuredByRun = new LinkedHashMap<>();
         for (AiEvalRun run : runs) {
             if (points.size() >= size) {
                 break;
@@ -50,7 +53,9 @@ public class EvalRegressionServiceImpl implements EvalRegressionService {
             Map<String, Object> point = point(run);
             if (point != null) {
                 points.add(point);
-                usableByRun.put(run.getRunId(), usableCaseIds(schemaOf(run)));
+                JsonNode schema = schemaOf(run);
+                usableByRun.put(run.getRunId(), usableCaseIds(schema));
+                measuredByRun.put(run.getRunId(), measuredCaseIds(schema));
             }
         }
         // 按时间正序（最早在前），前端可直接画折线
@@ -113,15 +118,27 @@ public class EvalRegressionServiceImpl implements EvalRegressionService {
                 String.valueOf(latest.get("runId")), new LinkedHashSet<>());
         Set<String> previousUsable = usableByRun.getOrDefault(
                 String.valueOf(previous.get("runId")), new LinkedHashSet<>());
+        Set<String> latestMeasured = measuredByRun.getOrDefault(
+                String.valueOf(latest.get("runId")), new LinkedHashSet<>());
+        Set<String> previousMeasured = measuredByRun.getOrDefault(
+                String.valueOf(previous.get("runId")), new LinkedHashSet<>());
+
+        // ⚠️ 只比「两次都测过」的用例。
+        // 早期实现直接拿两个 usable 集合做差集，于是「上次测了 G07、这次只测了 G09」
+        // 会把 G07 判成退步 —— 可它这次根本没被测。实测踩到过：跑一条调试用例，
+        // 看板立刻标红「1 条用例退步」，而那次生成完全正常。
+        // 这种误报的代价是红色失去意义：红了之后没人再看。
+        Set<String> comparable = new LinkedHashSet<>(latestMeasured);
+        comparable.retainAll(previousMeasured);
+
         List<String> regressed = new ArrayList<>();
         List<String> fixed = new ArrayList<>();
-        for (String id : previousUsable) {
-            if (!latestUsable.contains(id)) {
+        for (String id : comparable) {
+            boolean wasUsable = previousUsable.contains(id);
+            boolean isUsable = latestUsable.contains(id);
+            if (wasUsable && !isUsable) {
                 regressed.add(id);
-            }
-        }
-        for (String id : latestUsable) {
-            if (!previousUsable.contains(id)) {
+            } else if (!wasUsable && isUsable) {
                 fixed.add(id);
             }
         }
@@ -129,9 +146,15 @@ public class EvalRegressionServiceImpl implements EvalRegressionService {
         fixed.sort(String::compareTo);
         result.put("regressed", regressed);
         result.put("fixed", fixed);
+        // 覆盖不一致时说清楚：这说明只是"部分用例被重跑"，结论只能按交集看
+        result.put("comparableCases", comparable.size());
+        result.put("partialComparison", !latestMeasured.equals(previousMeasured));
         if (!regressed.isEmpty()) {
             result.put("note", "退步 " + regressed.size() + " 条："
                     + String.join("、", regressed) + "（上次可用，这次不可用）");
+        } else if (!latestMeasured.equals(previousMeasured)) {
+            result.put("note", "两次跑的用例不同，只比较了共同测过的 "
+                    + comparable.size() + " 条");
         }
         return result;
     }
@@ -155,6 +178,12 @@ public class EvalRegressionServiceImpl implements EvalRegressionService {
                     ? item.path("schemaValid").asBoolean() : item.path("passed").asBoolean(false));
             row.put("observations", textList(item.path("observations")));
             row.put("failed", textList(item.path("failed")));
+            // 硬失败（不含观察项）单独给：前端与归因都要用它判断「为什么不可用」。
+            // 只给 failed 的话，usable=true 却带 2 条 failed，看起来像判定自相矛盾。
+            // 老 run 没有这个字段时用 failed - observations 兜底。
+            row.put("failedHardChecks", item.has("failedHardChecks")
+                    ? textList(item.path("failedHardChecks"))
+                    : hardOnly(item));
             row.put("renderStatus", item.path("renderStatus").asText(null));
             rows.add(row);
         }
@@ -162,6 +191,18 @@ public class EvalRegressionServiceImpl implements EvalRegressionService {
     }
 
     // ---------------------------------------------------------------- 内部
+
+    /** 老数据兜底：failed 里去掉 observations 就是硬失败 */
+    private static List<String> hardOnly(JsonNode item) {
+        java.util.Set<String> observations = new LinkedHashSet<>(textList(item.path("observations")));
+        List<String> hard = new ArrayList<>();
+        for (String name : textList(item.path("failed"))) {
+            if (!observations.contains(name)) {
+                hard.add(name);
+            }
+        }
+        return hard;
+    }
 
     private List<AiEvalRun> recentRuns() {
         try {
@@ -211,6 +252,21 @@ public class EvalRegressionServiceImpl implements EvalRegressionService {
             if (item.hasNonNull("usable") && item.path("usable").asBoolean()
                     && StringUtils.hasText(item.path("id").asText(null))) {
                 ids.add(item.path("id").asText());
+            }
+        }
+        return ids;
+    }
+
+    /** 从已解析的 schema 段里取「这次测过的用例 id」；退步判定要用它求交集 */
+    private Set<String> measuredCaseIds(JsonNode schema) {
+        Set<String> ids = new LinkedHashSet<>();
+        if (schema == null) {
+            return ids;
+        }
+        for (JsonNode item : schema.path("cases")) {
+            String id = item.path("id").asText(null);
+            if (StringUtils.hasText(id)) {
+                ids.add(id);
             }
         }
         return ids;

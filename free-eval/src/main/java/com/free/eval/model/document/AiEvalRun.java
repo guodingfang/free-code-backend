@@ -8,15 +8,20 @@ import org.springframework.data.mongodb.core.mapping.Document;
 import java.time.LocalDateTime;
 
 /**
- * 一次 live 评测基线的发布记录（漂移看板的数据源）。
+ * 一次评测的结果记录（可用率回归与看板的数据源）。
  * <p>
- * 为什么不只读磁盘目录：jar / 容器部署时进程工作目录里没有 {@code docs/eval/live}，
- * 只靠 {@code ai.eval.live-root} 会导致每个环境都要记得挂卷，漏配就一直空白。
- * 因此 {@code run-p2-generation-eval.mjs} 跑完把结果 POST 上来落 Mongo，看板优先读库；
- * 库里没有时才回落磁盘（兼容历史 run 与本地开发）。
+ * 只读库里、不读磁盘：jar / 容器部署时进程工作目录里没有评测产物目录，
+ * 靠挂卷意味着每个环境都要记得配，漏配就一直空白。
  * <p>
- * {@code payloadJson} 原样保存评测产物（schema / apply / gate / drift / cases 五段），
- * 与磁盘目录的布局一一对应，读取时用同一套构建逻辑产出同样的响应形状。
+ * 写入方是 free-eval 自己的执行器（{@code EvalExecutorService}），一次 run 一条。
+ * {@code payloadJson} 的结构（见 {@code buildPayload}）：
+ * <pre>
+ * schema: { total, passed, usable, usableRate, metricVersion,
+ *           observationGaps, generatedAt, cases[] }
+ * </pre>
+ * cases[] 每项含 {@code id / usable / schemaValid / failed / observations /
+ * failedHardChecks / renderStatus}。历史上的 {@code apply / gate / drift} 三段
+ * 随结构漂移一起删除，不要再按老结构解析。
  */
 @Data
 @Document(collection = "ai_eval_runs")
@@ -37,6 +42,6 @@ public class AiEvalRun {
 
     private LocalDateTime publishedAt;
 
-    /** {schema, apply, gate, drift, cases}，见 EvalRunPublishDTO */
+    /** 评测产物 JSON，结构见类注释 */
     private String payloadJson;
 }

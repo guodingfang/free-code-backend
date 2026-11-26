@@ -34,12 +34,30 @@ class EvalRegressionServiceTest {
 
     /** 构造一次 run 的 payload；usable 传 null 表示旧口径（没有该字段） */
     private AiEvalRun run(String runId, String at, Integer usable, int total, List<String> usableIds) {
+        return run(runId, at, usable, total, usableIds, List.of());
+    }
+
+    /**
+     * 带「测了但不可用」的用例。
+     * <p>
+     * ⚠️ 必须显式给：cases 里没有某条用例表示**这次没测它**，而不是"它不可用"。
+     * 两者会得出完全不同的退步结论 —— 早期把"缺席"当成"不可用"，
+     * 结果跑一条调试用例就让看板标红。
+     */
+    private AiEvalRun run(String runId, String at, Integer usable, int total,
+                          List<String> usableIds, List<String> unusableIds) {
         StringBuilder cases = new StringBuilder();
         for (String id : usableIds) {
             if (cases.length() > 0) {
                 cases.append(',');
             }
             cases.append("{\"id\":\"").append(id).append("\",\"usable\":true}");
+        }
+        for (String id : unusableIds) {
+            if (cases.length() > 0) {
+                cases.append(',');
+            }
+            cases.append("{\"id\":\"").append(id).append("\",\"usable\":false}");
         }
         String schema = "{\"total\":" + total + ","
                 + "\"passed\":" + total + ","
@@ -59,7 +77,7 @@ class EvalRegressionServiceTest {
     @Test
     void reportsRegressionBetweenTwoNewStyleRuns() {
         given(List.of(
-                run("r2", "2026-11-24T10:00:00", 9, 11, List.of("G02", "G03", "G04")),
+                run("r2", "2026-11-24T10:00:00", 9, 11, List.of("G02", "G03", "G04"), List.of("G05")),
                 run("r1", "2026-11-24T09:00:00", 11, 11, List.of("G02", "G03", "G04", "G05"))));
 
         Map<String, Object> result = service.latest(10);

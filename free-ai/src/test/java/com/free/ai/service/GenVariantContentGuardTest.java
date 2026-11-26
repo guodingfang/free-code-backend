@@ -1,8 +1,8 @@
 package com.free.ai.service;
 
 import com.free.ai.config.AiProperties;
+import com.free.ai.client.eval.EvalRemoteClient;
 import com.free.ai.model.document.AiGenVariant;
-import com.free.ai.repository.AiEvalRunTaskRepository;
 import com.free.ai.repository.AiGenVariantRepository;
 import com.free.ai.service.impl.GenVariantServiceImpl;
 import org.junit.jupiter.api.Test;
@@ -29,10 +29,10 @@ import static org.mockito.Mockito.when;
 class GenVariantContentGuardTest {
 
     private final AiGenVariantRepository repository = mock(AiGenVariantRepository.class);
-    private final AiEvalRunTaskRepository runTaskRepository = mock(AiEvalRunTaskRepository.class);
+    private final EvalRemoteClient evalRemoteClient = mock(EvalRemoteClient.class);
     private final AiProperties properties = new AiProperties();
     private final GenVariantServiceImpl service =
-            new GenVariantServiceImpl(repository, properties, runTaskRepository);
+            new GenVariantServiceImpl(repository, properties, evalRemoteClient);
 
     private void saveEchoes() {
         when(repository.save(any(AiGenVariant.class))).thenAnswer(inv -> inv.getArgument(0));
@@ -152,7 +152,7 @@ class GenVariantContentGuardTest {
 
     @Test
     void isAbRunningReturnsFalseWithoutTasks() {
-        when(runTaskRepository.findByStatusIn(any())).thenReturn(List.of());
+        when(evalRemoteClient.isAbRunning(any())).thenReturn(false);
         assertThat(service.isAbRunning("v-1")).isFalse();
     }
 

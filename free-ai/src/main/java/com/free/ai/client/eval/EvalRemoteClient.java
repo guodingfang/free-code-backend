@@ -51,12 +51,8 @@ public class EvalRemoteClient {
 
     /** 最近任务（`/api/ai/eval/runs/list`），供总览显示「有没有正在跑的」 */
     public List<Map<String, Object>> recentTasks(int limit) {
-        JsonNode body = get("/api/ai/eval/runs/list?page=1&pageSize=" + Math.max(1, limit));
-        if (body == null) {
-            return List.of();
-        }
-        JsonNode list = body.path("data").path("list");
-        if (!list.isArray()) {
+        JsonNode list = taskList(limit);
+        if (list == null) {
             return List.of();
         }
         List<Map<String, Object>> rows = new ArrayList<>();
@@ -74,6 +70,44 @@ public class EvalRemoteClient {
         return rows;
     }
 
+    /**
+     * 该变体是否有排队/运行中的 A/B 任务。
+     * <p>
+     * 用途：A/B 期间置灰人工裁决按钮（提示性，不是安全边界）。任务队列已迁到 free-eval，
+     * 所以这里走 HTTP 而不是读库 —— free-ai 不再保留任何评测集合的副本。
+     * <p>
+     * 查不到一律返回 false：宁可让人工裁决生效，也不要因为一次查询失败把按钮变成永远不可用。
+     */
+    public boolean isAbRunning(String variantId) {
+        if (variantId == null || variantId.isBlank()) {
+            return false;
+        }
+        JsonNode list = taskList(50);
+        if (list == null) {
+            return false;
+        }
+        for (JsonNode item : list) {
+            String status = item.path("status").asText("");
+            if (!"queued".equals(status) && !"running".equals(status)) {
+                continue;
+            }
+            if ("ab".equals(item.path("mode").asText(""))
+                    && variantId.equals(item.path("variantId").asText(null))) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private JsonNode taskList(int limit) {
+        JsonNode body = get("/api/ai/eval/runs/list?page=1&pageSize=" + Math.max(1, limit));
+        if (body == null) {
+            return null;
+        }
+        JsonNode list = body.path("data").path("list");
+        return list.isArray() ? list : null;
+    }
+
     /** 生效用例集条数；取不到返回 null（不要把「取不到」显示成 0 条） */
     public Integer activeCaseCount() {
         JsonNode body = get("/api/ai/eval/cases/active");
@@ -82,6 +116,26 @@ public class EvalRemoteClient {
         }
         JsonNode samples = body.path("data").path("samples");
         return samples.isArray() ? samples.size() : null;
+    }
+
+    /**
+     * 某次 run 的逐条用例（`/api/ai/eval/regression/cases`），用于离线失败归因。
+     * <p>
+     * 归因留在 free-ai：它属于「质量闭环」（`/api/ai/quality/*`），而判定属于 free-eval。
+     * 两者共享同一批桶名，所以这里只取数据、不重算判定。
+     *
+     * @return 用例数组；取不到返回 null
+     */
+    public JsonNode runCases(String runId) {
+        if (runId == null || runId.isBlank()) {
+            return null;
+        }
+        JsonNode body = get("/api/ai/eval/regression/cases?runId=" + runId);
+        if (body == null) {
+            return null;
+        }
+        JsonNode list = body.path("data").path("list");
+        return list.isArray() ? list : null;
     }
 
     private JsonNode get(String path) {

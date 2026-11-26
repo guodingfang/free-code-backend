@@ -10,6 +10,11 @@ import java.time.LocalDateTime;
 /**
  * 评测结构基线：一次 run 里每个用例产出的 PageSchema 快照。
  * <p>
+ * ⚠️ 漂移比对已删除（2026-11-26），本集合现在**只服务于能力规则的 dry-run**：
+ * 用真实历史 schema 试跑规则，看「改了这条规则会影响几条用例」。
+ * 不要再把它当"当前基线"用，也不要在它之上重建漂移逻辑 ——
+ * 可用率回归（{@code /api/ai/eval/regression/*}）不需要基线快照。
+ * <p>
  * 为什么不塞进 {@code ai_eval_runs}：一份 schema 十几到几十 KB，11 条就上百 KB，
  * 而看板列表只需要指标。拆开之后 runs 保持轻量，基线只在做漂移比对时按需取。
  * <p>
