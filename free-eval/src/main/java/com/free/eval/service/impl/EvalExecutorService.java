@@ -535,6 +535,10 @@ public class EvalExecutorService {
         row.put("observations", observations);
         row.put("latencyMs", runResult.get("totalMs"));
         row.put("failedHardChecks", failedHard);
+        // 渲染三态：前端靠它区分「没验证过」与「验证失败」。
+        // 早期这里没写这个字段，接口恒返回 null，前端只好一律显示"未知" ——
+        // 那会让「这次没开渲染」看起来像「渲染失败了」。
+        row.put("renderStatus", renderStatusOf(issues));
         row.put("checks", issues.stream().map(i -> {
             Map<String, Object> check = new LinkedHashMap<>();
             check.put("name", i.name());
@@ -552,9 +556,31 @@ public class EvalExecutorService {
         return row;
     }
 
+    /**
+     * 渲染三态，供前端区分「没验证过」与「验证失败」：
+     * <ul>
+     *   <li>{@code not_run}：本次没开渲染（struct 模式），这一条**没被验证过**；</li>
+     *   <li>{@code passed}：真渲染过且通过；</li>
+     *   <li>{@code inconclusive}：渲染了但得不出结论（编辑器自身异常 / 环境取不到数据）；</li>
+     *   <li>{@code failed}：真渲染失败。</li>
+     * </ul>
+     * 不区分这四种的话，界面只能显示「未知」，而「没验证」和「验证失败」
+     * 会被画成同一个样子 —— 前者是没测，后者是坏了，处理方式完全不同。
+     */
+    private static String renderStatusOf(List<EvalJudge.Issue> issues) {
+        for (EvalJudge.Issue issue : issues) {
+            if ("applySmoke".equals(issue.name())) {
+                return issue.ok() ? "passed" : "failed";
+            }
+            if ("applySmoke:skipped".equals(issue.name())) {
+                return "inconclusive";
+            }
+        }
+        return "not_run";
+    }
+
     /** 汇总成与历史 publish 同构的 payload，看板与回归都按这个结构读 */
-    private ObjectNode buildPayload(String runId, List<Map<String, Object>> caseResults) {
-        int total = caseResults.size();
+    private ObjectNode buildPayload(String runId, List<Map<String, Object>> caseResults) {        int total = caseResults.size();
         int passed = (int) caseResults.stream().filter(c -> Boolean.TRUE.equals(c.get("schemaValid"))).count();
         int usable = (int) caseResults.stream().filter(c -> Boolean.TRUE.equals(c.get("usable"))).count();
         int observationGaps = caseResults.stream()

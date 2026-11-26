@@ -389,11 +389,11 @@ free-knowledge 用 `page/`、`embedding/`、`qdrant/`；free-page 用 `knowledge
   `free-code-eval-runner` 已全部删除（2026-11-26），**不要再按那套方式加功能**。
   边界：**free-eval 拥有**用例集 / 判据 / 能力规则 / 运行任务 / 可用率回归 / 执行器 / 渲染烟测，
   数据在**独立库 `free_eval`**（7 个集合 `ai_eval_*`）；**free-ai 保留**生成域数据
-  （`ai_gen_metrics` 成长看板、`ai_gen_variants` 变体注入）与**已废弃**的
-  `drift / baseline / alert` 三组端点（前端切到 `regression` 后可整块删除）。
-  网关路由（都在 `/api/ai/**` 之前）：`/api/ai/eval/growth|variant/**` 与
-  `/api/ai/eval/{drift,baseline,alert}/**` → free-ai；其余 `/api/ai/eval/**` → **free-eval**。
-  路径与迁移前逐字一致，**前端零改动**。
+  （`ai_gen_metrics` 成长看板、`ai_gen_variants` 变体注入）。
+  网关路由（都在 `/api/ai/**` 之前）：`/api/ai/eval/growth|variant/**` → free-ai；
+  其余 `/api/ai/eval/**` → **free-eval**。路径与迁移前逐字一致，**前端零改动**。
+  `drift / baseline / alert` 三组已删除，其路径由 `DeprecatedEvalController` 返回
+  **1100 + 迁移指引**（不加会掉进 `NoHandlerFoundException` → 5000，前端会去查服务状态）。
   判定的唯一实现：`SchemaFacts`（抽事实）+ `CapabilityRuleEngine`（20 个动词）+
   `ExpectAssertions`（把历史用例的 `expect` 翻译成动词）。
   ⚠️ **不要在 Java 里再写一份判定、也不要在脚本里重算**：迁移前 `evaluate()` 与 Java 动词各有一套，
@@ -428,15 +428,20 @@ free-knowledge 用 `page/`、`embedding/`、`qdrant/`；free-page 用 `knowledge
   **库为空时**自动播种（已有数据绝不覆盖，否则一次重启就把线上调过的题冲回初始版本）。
   原来靠 `import-cases.mjs`，删掉 Node 后必须由服务自己完成，否则新环境"没有任何用例"而人看不出。
   改题流程：改种子 → 重启（空库时自动导入）或 `POST /api/ai/eval/cases/import` 显式导入。
+- **前端对接清单**：`docs/前端待办-评测迁移.md`（必改 3 处 / 建议 2 处，含实测响应样例）。
+  三处必改：① `DriftTab` 换 `/regression/latest`，`schemaRate`→`usableRate`（**口径不同，不是改名**）；
+  ② 趋势图遇 `usableRate=null` 断线、`crossMetricVersion` 断线、`renderInconclusive>0` 只提示不报错；
+  ③ 主指标拆成「可用率」+「结构通过率」。⚠️ 别把 `failed` 直接当失败项渲染 —— 它含观察项，
+  硬失败 = `failed - observations`；整体成败只看 `usable`。
 - 可用率回归（`/api/ai/eval/regression/*`）取代结构漂移：比的是**可用率本身**与退步用例，
   不需要基线快照。旧 run 没有 `usable` 时给 `null` 而不是 0（0 会被画成"可用率暴跌"），
   相邻两次 `metricVersion` 不同时抑制 `delta` 并置 `crossMetricVersion=true`（口径变了比率不可比）。
 - 基线保存是**按 caseId 合并**，不是整体替换：`expectedCaseCount` 小于生效用例集条数时，
   本次产出的那几条覆盖到上一份基线上，其余原样保留（响应带 `wholeRun` / `mergedFromRunId`）。
   早期是「子集直接拒绝保存」，但调试跑本身合法，且已被污染的历史数据不会因此恢复。
-- `drift/publish` 必须同时发 `apply` 与 `gate` 两段。不发的话：① 看板「应用通过率」恒为「—」，
-  即使烟测跑过也没有数；② `gatePassed` 恒 false → 告警的 `unhealthy` 条件永远成立 →
-  配了 webhook 就每次都告警，告警因"永远不健康"被忽略，等于没有告警。
+- ~~`drift/publish` 必须同时发 `apply` 与 `gate`~~ **已删除**（2026-11-26，随漂移/告警一起）。
+  当时的教训仍然成立：一段"从来没被填充的字段"会让下游指标静默地永远显示空，
+  而空值看起来像"没有数据"，不像"管道断了"。
 - **质量闭环（P2/P3）**：`/api/ai/quality/*` 是"质量本身与改进动作"，与 `/api/ai/eval/*`
   （跑完存下来的结果）分开。四块：
   1. **采用率**（`POST /api/ai/quality/adoption`）：`asIs` / `edited` / `discarded`。
@@ -448,7 +453,7 @@ free-knowledge 用 `page/`、`embedding/`、`qdrant/`；free-page 用 `knowledge
      优先级：资源类 > 契约类 > 结构（资源没同步时模型怎么写都不对，归错会让人白改契约）。
   3. **能力规则 L3**（`ai_eval_capability_rules`）：用例从 `requiredApis/requiredFields/...`
      改成 `capabilities: [filter,kpi,trend,...]`。规则里只出现**平台组件类型与结构关系**——
-     资源名随时会变，判据依赖它就会比资源先过期。动词在 `CapabilityRuleEngine`（12 个），
+     资源名随时会变，判据依赖它就会比资源先过期。动词在 `CapabilityRuleEngine`（20 个），
      **未知动词一律判失败**（宽容会让拼错静默变成"永远通过"）。
      `hasType`（有没有，按类型数）与 `minTypeCount`（有几个，按元素数）语义不同，别混。
   4. **运行任务**（`ai_eval_run_tasks`）：页面点「跑评测」只排队，由 **free-eval 内建执行器**领取
