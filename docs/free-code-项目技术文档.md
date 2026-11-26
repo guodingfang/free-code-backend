@@ -1108,7 +1108,7 @@ GridFS bucket `rq_doc_originals`，存上传的原始文件（PDF / DOCX / 图�
 | `issuePaths` | **问题定位明细**，如 `PROP_TYPE /elementsMap/x/config/props/configField` |
 | `repairRounds` | 结构校验失败后自动修复的轮数 |
 | `parseRepaired` | JSON 解析失败后是否重试过 |
-| `conversationId` / `assistantMessageId` / `traceId` | **三层定位**：会话 → 消息 → 上游追踪 |
+| `conversationId` / `messageId` / `traceId` | **三层定位**：会话 → 消息 → 上游追踪 |
 | `adoption` | 采用结果（用户保存/编辑/丢弃） |
 | `editedRatio` | 改动比例 0~1（仅 `edited` 时有意义） |
 | `citationCount` / `exemplarHitCount` | **知识传导链**：引用了多少知识/范例 |
@@ -1804,7 +1804,7 @@ Agent 可以多次调 free-ai、多次改页面，而 free-ai 单次只产出一
   GET  /api/ai/images/detail | raw
 质量总览与闭环
   GET  /api/ai/quality/overview                      总览（采用率/结构率/失败构成）
-  POST /api/ai/quality/adoption                      采用率上报（traceId/runId/assistantMessageId）
+  POST /api/ai/quality/adoption                      采用率上报（traceId/runId/messageId）
   GET  /api/ai/quality/suggestions | suggestions/stats
   POST /api/ai/quality/suggestions/generate | decide | writeback
 成长趋势

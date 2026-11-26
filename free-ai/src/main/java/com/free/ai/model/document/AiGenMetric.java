@@ -116,14 +116,22 @@ public class AiGenMetric {
     @Indexed
     private String conversationId;
 
+    /**
+     * 这次生成产出的助手消息 id（= {@code ai_messages._id}）。
+     * <p>
+     * 字段名 2026-11-26 由 {@code assistantMessageId} 统一为 {@code messageId}：
+     * SSE 的 {@code meta}/{@code done}/{@code error} 与 adoption 接口都用这个名字，
+     * 只有这里还叫 assistantMessageId，读代码的人要在两个名字之间换算。
+     * 老数据已用 {@code $rename} 迁移，不要再改回去。
+     */
     @Indexed
-    private String assistantMessageId;
+    private String messageId;
 
     /**
      * 上游编排层（free-agent）的追踪 id，来自请求头 {@code X-Trace-Id}。
      * <p>
      * 前端在编辑器里只拿得到 Agent 的 {@code runId}，拿不到本服务的
-     * {@code assistantMessageId}。没有这根线，采用率就挂不回质量指标。
+     * {@code messageId}。没有这根线，采用率就挂不回质量指标。
      * 一次 Agent 运行可能产生多条观测（plan / generate / repair），
      * 所以查的时候取**最近一条**——用户采纳的是最后一版页面。
      */

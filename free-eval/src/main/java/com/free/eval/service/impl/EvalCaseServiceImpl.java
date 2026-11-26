@@ -6,6 +6,7 @@ import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.free.eval.model.document.AiEvalCaseSet;
 import com.free.eval.repository.AiEvalCaseSetRepository;
 import com.free.eval.service.EvalCaseService;
+import com.free.eval.support.ExpectKeys;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
@@ -89,6 +90,12 @@ public class EvalCaseServiceImpl implements EvalCaseService {
         if (samples == null || !samples.isArray() || samples.isEmpty()) {
             throw new IllegalArgumentException("samples 必须是非空数组");
         }
+        // 导入时逐条校验 expect 键：未知键会被 translate 静默忽略，
+        // 结果是"题里写了断言、其实从未执行"，而看板一切正常。
+        // 宁可导入失败，也不要让这种题进库。
+        for (JsonNode sample : samples) {
+            validateExpectKeys(sample);
+        }
 
         AiEvalCaseSet set = repository.findByVersion(version).orElseGet(AiEvalCaseSet::new);
         boolean created = set.getId() == null;
@@ -151,6 +158,8 @@ public class EvalCaseServiceImpl implements EvalCaseService {
         if (!StringUtils.hasText(text(sample, "prompt"))) {
             throw new IllegalArgumentException("sample.prompt（需求原文）不能为空：没有输入就测不出东西");
         }
+        // 单条保存与导入同一口径：未知键当场拒绝，并给拼写候选
+        validateExpectKeys(sample);
         AiEvalCaseSet set = requireSet(version);
         ArrayNode samples = writableSamples(set);
 
@@ -296,5 +305,26 @@ public class EvalCaseServiceImpl implements EvalCaseService {
     private static String text(JsonNode node, String field) {
         JsonNode value = node == null ? null : node.get(field);
         return value == null || value.isNull() ? null : value.asText();
+    }
+
+    /**
+     * 校验单条用例的 {@code expect} 键。
+     * <p>
+     * 为什么不放在运行时：{@code ExpectAssertions.translate} 认不出的键会静默忽略，
+     * 那条断言等于没写，而看板一切正常 —— 这是最难发现的一类问题。
+     * 但运行期抛错会让整次评测失败（老数据、直接改库都可能带旧键），代价太大。
+     * 所以在**写入侧**严格、读取侧宽容。
+     */
+    private void validateExpectKeys(JsonNode sample) {
+        if (sample == null) {
+            return;
+        }
+        JsonNode expect = sample.get("expect");
+        if (expect == null || !expect.isObject()) {
+            return;
+        }
+        java.util.Set<String> keys = new java.util.LinkedHashSet<>();
+        expect.fieldNames().forEachRemaining(keys::add);
+        ExpectKeys.validate(keys);
     }
 }

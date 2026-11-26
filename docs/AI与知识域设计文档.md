@@ -289,7 +289,7 @@ meta → (reasoning | delta)* → ping* → done
 
 | event | data | 说明 |
 | --- | --- | --- |
-| `meta` | `{conversationId,userMessageId,assistantMessageId,scene,model,promptVersion,startedAt,resultTrusted:false}` | 第一事件；`startedAt` 是 ISO-8601 Instant；`resultTrusted` 恒 false |
+| `meta` | `{conversationId,userMessageId,messageId,scene,model,promptVersion,startedAt,resultTrusted:false}` | 第一事件；`startedAt` 是 ISO-8601 Instant；`resultTrusted` 恒 false |
 | `reasoning` | `{content}` | 上游 `reasoning_content` 增量，前端可折叠「思考中」 |
 | `delta` | `{content}` | 最终答案增量（页面场景是 JSON 文本） |
 | `ping` | `{}` | 每 15s，用于保活 |
@@ -353,7 +353,7 @@ meta → (reasoning | delta)* → ping* → done
   "message": "AI 服务繁忙，请稍后重试",
   "retryable": true,
   "conversationId": "...",
-  "assistantMessageId": "...",
+  "messageId": "...",
   "partial": true
 }
 ```

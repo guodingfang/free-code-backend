@@ -45,6 +45,3 @@ eval:
     nav-timeout: ${EVAL_RENDER_NAV_TIMEOUT:60s}
     settle-millis: ${EVAL_RENDER_SETTLE:9000}
     shot-dir: ${EVAL_RENDER_SHOT_DIR:logs/eval-shots}
-  schedule:
-    daily-summary-enabled: ${EVAL_DAILY_SUMMARY:false}
-    daily-summary-cron: ${EVAL_DAILY_SUMMARY_CRON:0 10 2 * * *}

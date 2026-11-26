@@ -58,10 +58,6 @@ eval:
     debug-port: ${EVAL_RENDER_PORT:19222}
     nav-timeout: ${EVAL_RENDER_NAV_TIMEOUT:60s}
     settle-millis: ${EVAL_RENDER_SETTLE:9000}
-  # 定时巡检：取代原来「Windows 计划任务每分钟跑 PowerShell」那套
-  schedule:
-    daily-summary-enabled: ${EVAL_DAILY_SUMMARY:false}
-    daily-summary-cron: ${EVAL_DAILY_SUMMARY_CRON:0 10 2 * * *}
 
 logging:
   level:

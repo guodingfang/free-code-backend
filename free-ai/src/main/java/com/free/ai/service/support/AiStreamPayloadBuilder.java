@@ -24,7 +24,9 @@ public class AiStreamPayloadBuilder {
         Map<String, Object> meta = new LinkedHashMap<>();
         meta.put("conversationId", snapshot.conversationId());
         meta.put("userMessageId", snapshot.userMessageId());
-        meta.put("assistantMessageId", snapshot.assistantMessageId());
+        // 与 userMessageId 成对：这里的 messageId 指助手消息。
+        // 历史名 assistantMessageId 已统一掉（2026-11-26），三个事件现在都用 messageId。
+        meta.put("messageId", snapshot.messageId());
         meta.put("scene", snapshot.sceneCode());
         meta.put("model", snapshot.requestedModel());
         meta.put("promptVersion", snapshot.promptVersion());
@@ -38,7 +40,7 @@ public class AiStreamPayloadBuilder {
                                     String truncatedMessage, long durationMs) {
         Map<String, Object> done = new LinkedHashMap<>();
         done.put("conversationId", snapshot.conversationId());
-        done.put("messageId", snapshot.assistantMessageId());
+        done.put("messageId", snapshot.messageId());
         done.put("finishReason", snapshot.finishReason() != null ? snapshot.finishReason() : "stop");
         done.put("content", content);
         ObjectNode result = parsed.toJson(aiJson);

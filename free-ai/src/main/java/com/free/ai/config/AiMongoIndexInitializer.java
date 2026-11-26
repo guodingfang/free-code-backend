@@ -1,6 +1,9 @@
 package com.free.ai.config;
 
 import com.free.ai.model.document.AiConversationDoc;
+import com.free.ai.model.document.AiGenMetric;
+import com.free.ai.model.document.AiGenVariant;
+import com.free.ai.model.document.AiQualitySuggestion;
 import com.free.ai.model.document.AiImageDoc;
 import com.free.ai.model.document.AiMessageDoc;
 import com.free.ai.model.document.AiPageDraftDoc;
@@ -53,6 +56,33 @@ public class AiMongoIndexInitializer implements ApplicationRunner {
                             .on("createdAt", Sort.Direction.DESC));
             mongoTemplate.indexOps(AiImageDoc.class).ensureIndex(
                     new Index().on("expiresAt", Sort.Direction.ASC).expire(Duration.ZERO));
+
+            // 生成指标：增长看板与采用率上报的高频只读查询。
+            // 这张表"每次生成写一条"，长期只增；没有索引就是全表扫。
+            // 采用率上报每次保存页面都会按 messageId 反查（findFirstByMessageId）。
+            mongoTemplate.indexOps(AiGenMetric.class).ensureIndex(
+                    new Index().on("messageId", Sort.Direction.ASC).named("idx_metric_message_id"));
+            mongoTemplate.indexOps(AiGenMetric.class).ensureIndex(
+                    new Index().on("traceId", Sort.Direction.ASC).named("idx_metric_trace_id"));
+            mongoTemplate.indexOps(AiGenMetric.class).ensureIndex(
+                    new Index().on("conversationId", Sort.Direction.ASC).named("idx_metric_conversation"));
+            // 看板按时间窗取最近 N 条并倒序，这个最关键
+            mongoTemplate.indexOps(AiGenMetric.class).ensureIndex(
+                    new Index().on("createdAt", Sort.Direction.DESC).named("idx_metric_created"));
+            // 聚合时按 source 排除评测流量、按 scene 过滤页面场景
+            mongoTemplate.indexOps(AiGenMetric.class).ensureIndex(
+                    new Index().on("source", Sort.Direction.ASC)
+                            .on("createdAt", Sort.Direction.DESC).named("idx_metric_source_created"));
+
+            // 变体注入：每次生成都要读 status=adopted 的那几条
+            mongoTemplate.indexOps(AiGenVariant.class).ensureIndex(
+                    new Index().on("status", Sort.Direction.ASC).named("idx_variant_status"));
+
+            // 建议队列：按 dedupKey 去重、按 status 过滤
+            mongoTemplate.indexOps(AiQualitySuggestion.class).ensureIndex(
+                    new Index().on("dedupKey", Sort.Direction.ASC).named("idx_suggestion_dedup"));
+            mongoTemplate.indexOps(AiQualitySuggestion.class).ensureIndex(
+                    new Index().on("status", Sort.Direction.ASC).named("idx_suggestion_status"));
             log.info("free-ai Mongo 索引检查完成");
         } catch (Exception e) {
             log.warn("free-ai Mongo 索引初始化失败，服务继续启动: {}", e.getMessage());

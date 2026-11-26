@@ -488,7 +488,7 @@ free-knowledge 用 `page/`、`embedding/`、`qdrant/`；free-page 用 `knowledge
   `stability{min,max,spread,median}`。单次通过率不可用于判断改进（实测 3 轮 4/11、9/11、7/11），
   页面必须显示"波动 ±N"。
 - **采用率的追踪链**（跨服务，三处改动缺一不可）：编辑器里只有 Agent 的 `runId`，
-  没有 free-ai 的 `assistantMessageId`。
+  没有 free-ai 的 `messageId`。
   `free-agent` 调 free-ai 时带 `X-Trace-Id: <runId>`
   （`free-code-python` 的 `clients/java.py` 用 `contextvars` 提供 `trace_scope()`，
   按 asyncio task 隔离 —— **不要改成给每个方法加 `trace_id` 参数**，

@@ -17,9 +17,9 @@ public interface QualityAdoptionService {
      * <p>
      * 幂等：同一消息重复上报以**最后一次**为准（用户可能先改后丢）。
      *
-     * @param body {conversationId?, assistantMessageId?, action, editedRatio?}
+     * @param body {conversationId?, messageId?, action, editedRatio?}（旧名 assistantMessageId 仍接受）
      *             action ∈ asIs / edited / discarded
-     * @return {updated, adoption, assistantMessageId}；找不到对应观测时 updated=false 而不是报错
+     * @return {updated, adoption, messageId}；找不到对应观测时 updated=false 而不是报错
      *         —— 前端埋点失败不该打扰用户，也不该让保存流程报错
      */
     Map<String, Object> report(Map<String, Object> body);

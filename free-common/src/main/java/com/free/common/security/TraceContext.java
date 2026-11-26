@@ -5,7 +5,7 @@ package com.free.common.security;
  * <p>
  * <b>为什么需要它</b>：编辑器里的 AI 助手走的是 free-agent（独立服务、独立存储），
  * 一次 Agent 运行可能调用 free-ai 多次（plan → generate → repair）。
- * 前端只拿得到 **Agent 的** {@code runId}，拿不到 free-ai 的 {@code assistantMessageId}。
+ * 前端只拿得到 **Agent 的** {@code runId}，拿不到 free-ai 的 {@code messageId}。
  * 没有这根线，「用户到底采不采用这次生成」就永远挂不回质量指标——
  * 而采用率恰恰是唯一能回答"质量行不行"的信号。
  * <p>

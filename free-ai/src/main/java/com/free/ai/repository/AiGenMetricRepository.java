@@ -16,12 +16,15 @@ public interface AiGenMetricRepository extends MongoRepository<AiGenMetric, Stri
     long countByCreatedAtAfter(LocalDateTime after);
 
     /**
-     * 按 assistant 消息定位一次生成的观测点。
+     * 按助手消息定位一次生成的观测点。
      * <p>
      * 采用率上报走这条：前端保存页面时手里只有 messageId，
      * 必须能反查到"那次生成当时的指标"，否则采用就挂不到质量上。
+     * <p>
+     * 方法名 2026-11-26 由 {@code findFirstByAssistantMessageId} 统一为
+     * {@code findFirstByMessageId}（派生查询直接映射字段名，字段改名必须同步）。
      */
-    Optional<AiGenMetric> findFirstByAssistantMessageId(String assistantMessageId);
+    Optional<AiGenMetric> findFirstByMessageId(String messageId);
 
     /** 采用回写失败时按会话兜底（前端可能只传了 conversationId） */
     List<AiGenMetric> findByConversationIdOrderByCreatedAtDesc(String conversationId);

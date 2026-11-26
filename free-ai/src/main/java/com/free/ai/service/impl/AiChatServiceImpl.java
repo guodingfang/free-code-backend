@@ -275,7 +275,7 @@ public class AiChatServiceImpl implements AiChatService {
         state.userId = userId;
         state.conversationId = conversationRef.getId();
         state.userMessageId = userMessage.getId();
-        state.assistantMessageId = new ObjectId().toHexString();
+        state.messageId = new ObjectId().toHexString();
         state.sceneCode = scene.code();
         state.pageId = pageId != null ? pageId : conversationRef.getPageId();
         state.userPrompt = dto.getMessage();
@@ -785,7 +785,7 @@ public class AiChatServiceImpl implements AiChatService {
                                            ParsedResult parsed, AiUsageCalculator.Usage usage, boolean truncated,
                                            Integer errorCode, String errorMessage, LocalDateTime completedAt) {
         AiMessageDoc doc = new AiMessageDoc();
-        doc.setId(state.assistantMessageId);
+        doc.setId(state.messageId);
         doc.setConversationId(state.conversationId);
         doc.setUserId(String.valueOf(state.userId));
         doc.setRole("assistant");
@@ -835,7 +835,7 @@ public class AiChatServiceImpl implements AiChatService {
 
     private AiStreamSnapshot snapshot(StreamState state) {
         return new AiStreamSnapshot(state.conversationId, state.userMessageId,
-                state.assistantMessageId, state.sceneCode, state.requestedModel,
+                state.messageId, state.sceneCode, state.requestedModel,
                 state.promptVersion, state.startedAt, state.finishReason, state.upstreamModel,
                 state.repairRounds, state.parseRepairRounds, state.reasoning.length());
     }
@@ -852,7 +852,7 @@ public class AiChatServiceImpl implements AiChatService {
         error.put("message", message);
         error.put("retryable", retryable);
         error.put("conversationId", state.conversationId);
-        error.put("assistantMessageId", state.assistantMessageId);
+        error.put("messageId", state.messageId);
         error.put("partial", partial);
         state.writer.event("error", error);
     }
@@ -900,7 +900,7 @@ public class AiChatServiceImpl implements AiChatService {
             metric.setSource(state.metricSource);
             // 会话/消息 id 是把「用户最后怎么用它」回写到这次生成上的唯一钥匙
             metric.setConversationId(state.conversationId);
-            metric.setAssistantMessageId(state.assistantMessageId);
+            metric.setMessageId(state.messageId);
             // 上游追踪 id：Agent 传自己的 runId 过来，前端凭它精确上报采用率
             metric.setTraceId(state.traceId);
             // 知识传导链：没有这两个数，"知识库提升了质量"永远只是信仰
@@ -1159,7 +1159,7 @@ public class AiChatServiceImpl implements AiChatService {
         private Long userId;
         private String conversationId;
         private String userMessageId;
-        private String assistantMessageId;
+        private String messageId;
         private String sceneCode;
         private String pageId;
         private String selectedElementId;

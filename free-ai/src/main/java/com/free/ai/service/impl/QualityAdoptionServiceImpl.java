@@ -15,7 +15,7 @@ import java.util.Map;
 /**
  * 采用率采集实现。
  * <p>
- * 定位顺序：assistantMessageId（精确）→ conversationId 最近一条（兜底）。
+ * 定位顺序：messageId（精确）→ conversationId 最近一条（兜底）。
  * 兜底是必要的：前端保存页面时可能只拿得到会话 id（比如从草稿恢复的）。
  */
 @Slf4j
@@ -42,17 +42,22 @@ public class QualityAdoptionServiceImpl implements QualityAdoptionService {
                     "action 只能是 " + String.join(" / ", VALID_ACTIONS) + "，收到: " + action);
         }
         // 三种定位方式，优先级从精确到模糊：
-        //   traceId（Agent 的 runId）→ assistantMessageId（本服务消息）→ conversationId（会话最近一次）
+        //   traceId（Agent 的 runId）→ messageId（本服务消息）→ conversationId（会话最近一次）
         String traceId = text(body.get("traceId"));
         if (!StringUtils.hasText(traceId)) {
             // 兼容前端直接传 runId 的写法：Agent 侧就叫 runId，没必要让前端多记一个字段名
             traceId = text(body.get("runId"));
         }
-        String messageId = text(body.get("assistantMessageId"));
+        String messageId = text(body.get("messageId"));
+        if (!StringUtils.hasText(messageId)) {
+            // 输入容忍旧名：前后端部署不同步的窗口期、以及按旧文档写的脚本仍能命中。
+            // 与上面 runId 别名同一模式。**输出侧只发 messageId**，不留双名。
+            messageId = text(body.get("assistantMessageId"));
+        }
         String conversationId = text(body.get("conversationId"));
 
         AiGenMetric metric = locate(traceId, messageId, conversationId);
-        result.put("assistantMessageId", messageId);
+        result.put("messageId", messageId);
         result.put("traceId", traceId);
         if (metric == null) {
             // 找不到不报错：埋点是旁路，不能因为"这次生成没落指标"就让用户的保存失败
@@ -73,10 +78,10 @@ public class QualityAdoptionServiceImpl implements QualityAdoptionService {
         }
         repository.save(metric);
         log.info("采用结果已回写 traceId={}, messageId={}, action={}, editedRatio={}",
-                metric.getTraceId(), metric.getAssistantMessageId(), action, metric.getEditedRatio());
+                metric.getTraceId(), metric.getMessageId(), action, metric.getEditedRatio());
         result.put("updated", true);
         result.put("adoption", action);
-        result.put("assistantMessageId", metric.getAssistantMessageId());
+        result.put("messageId", metric.getMessageId());
         return result;
     }
 
@@ -94,7 +99,7 @@ public class QualityAdoptionServiceImpl implements QualityAdoptionService {
                 return rows == null || rows.isEmpty() ? null : rows.get(0);
             }
             if (StringUtils.hasText(messageId)) {
-                return repository.findFirstByAssistantMessageId(messageId).orElse(null);
+                return repository.findFirstByMessageId(messageId).orElse(null);
             }
             if (StringUtils.hasText(conversationId)) {
                 List<AiGenMetric> rows =

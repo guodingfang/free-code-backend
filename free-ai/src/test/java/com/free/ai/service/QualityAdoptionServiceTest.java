@@ -22,7 +22,7 @@ import static org.mockito.Mockito.when;
  * 采用率回写：定位优先级与"不降级"原则。
  * <p>
  * 编辑器里的 AI 助手走 free-agent，前端只拿得到 Agent 的 {@code runId}。
- * 所以定位链是 traceId（=Agent runId）→ assistantMessageId → conversationId，
+ * 所以定位链是 traceId（=Agent runId）→ messageId → conversationId，
  * 精度从高到低；**传了高精度的就不许降级**——降级会把采用结果挂到另一次生成上，
  * 数据看起来是对的，比不记录更糟。
  */
@@ -34,7 +34,7 @@ class QualityAdoptionServiceTest {
     private AiGenMetric metric(String traceId, String messageId) {
         AiGenMetric item = new AiGenMetric();
         item.setTraceId(traceId);
-        item.setAssistantMessageId(messageId);
+        item.setMessageId(messageId);
         item.setConversationId("conv-1");
         item.setOutcome(AiGenMetric.OUTCOME_SUCCESS);
         return item;
@@ -104,11 +104,11 @@ class QualityAdoptionServiceTest {
     @Test
     void fallsBackToMessageId() {
         AiGenMetric stored = metric(null, "msg-9");
-        when(repository.findFirstByAssistantMessageId("msg-9")).thenReturn(Optional.of(stored));
+        when(repository.findFirstByMessageId("msg-9")).thenReturn(Optional.of(stored));
         when(repository.save(any(AiGenMetric.class))).thenAnswer(inv -> inv.getArgument(0));
 
         Map<String, Object> result = service.report(Map.of(
-                "assistantMessageId", "msg-9", "action", "discarded"));
+                "messageId", "msg-9", "action", "discarded"));
 
         assertThat(result.get("updated")).isEqualTo(true);
         assertThat(stored.getAdoption()).isEqualTo(AiGenMetric.ADOPTION_DISCARDED);
@@ -168,5 +168,64 @@ class QualityAdoptionServiceTest {
                 "traceId", "x", "action", "edited"));
 
         assertThat(result.get("adoption")).isEqualTo("edited");
+    }
+
+    // ------------------------------------------------------------------
+    // 字段改名（assistantMessageId → messageId）相关的三条
+    // ------------------------------------------------------------------
+
+    /**
+     * 旧名仍要能命中 —— 输入容忍。
+     * <p>
+     * 为什么值得单测：改名是前后端要一起动的，部署有窗口期；
+     * 而且旧文档/第三方脚本可能还写着 {@code assistantMessageId}。
+     * 容忍成本只有一行，代价是丢一次上报（数据静默变少，查不出来）。
+     */
+    @Test
+    void acceptsLegacyAssistantMessageIdName() {
+        AiGenMetric stored = metric(null, "msg-legacy");
+        when(repository.findFirstByMessageId("msg-legacy")).thenReturn(Optional.of(stored));
+        when(repository.save(any(AiGenMetric.class))).thenAnswer(inv -> inv.getArgument(0));
+
+        Map<String, Object> result = service.report(Map.of(
+                "assistantMessageId", "msg-legacy", "action", "asIs"));
+
+        assertThat(result.get("updated")).isEqualTo(true);
+        assertThat(stored.getAdoption()).isEqualTo(AiGenMetric.ADOPTION_AS_IS);
+    }
+
+    /**
+     * 传了 messageId 却没命中 → 不许退化成 conversationId。
+     * <p>
+     * 这是采用率错位的唯一根源：一次会话里有多次生成，
+     * 降级到"该会话最近一条"会把"用户对第 3 次点应用"记到第 5 次头上。
+     * 数据看着有，其实全错，而且库里查不出来。
+     */
+    @Test
+    void doesNotFallBackToConversationWhenMessageIdMisses() {
+        when(repository.findFirstByMessageId("msg-unknown")).thenReturn(Optional.empty());
+        when(repository.findByConversationIdOrderByCreatedAtDesc(anyString()))
+                .thenReturn(List.of(metric(null, "msg-other")));
+
+        Map<String, Object> result = service.report(Map.of(
+                "messageId", "msg-unknown", "conversationId", "conv-1", "action", "asIs"));
+
+        assertThat(result.get("updated")).isEqualTo(false);
+        assertThat(result.get("reason")).isEqualTo("not_found");
+        verify(repository, never()).save(any());
+    }
+
+    /** 响应字段用新名：前端按 messageId 读，不能拿不到自己刚传的值 */
+    @Test
+    void responseUsesNewFieldName() {
+        AiGenMetric stored = metric(null, "msg-resp");
+        when(repository.findFirstByMessageId("msg-resp")).thenReturn(Optional.of(stored));
+        when(repository.save(any(AiGenMetric.class))).thenAnswer(inv -> inv.getArgument(0));
+
+        Map<String, Object> result = service.report(Map.of(
+                "messageId", "msg-resp", "action", "asIs"));
+
+        assertThat(result.get("messageId")).isEqualTo("msg-resp");
+        assertThat(result).doesNotContainKey("assistantMessageId");
     }
 }
