@@ -85,7 +85,7 @@ class EvalGrowthAdoptionRateTest {
         assertThat(adoption.get("adoptedRate")).isEqualTo(0.6667);
     }
 
-    /** 零上报：采用率给 null（不是 0），覆盖率给 0，前端据此显示"还没接埋点" */
+    /** 零上报：三个字段全给 null（不是 0），前端据此显示"还没接埋点" */
     @Test
     void zeroReportedGivesNullRateNotZero() {
         List<AiGenMetric> rows = new ArrayList<>();
@@ -98,7 +98,10 @@ class EvalGrowthAdoptionRateTest {
         assertThat(adoption.get("reported")).isEqualTo(0);
         assertThat(adoption.get("adoptedRate")).isNull();
         assertThat(adoption.get("asIsRate")).isNull();
-        assertThat(adoption.get("reportingCoverage")).isEqualTo(0.0);
+        // 覆盖率也是 null 而不是 0：0/5 在算术上是 0，但语义是"没有判断过"，
+        // 不是"判断过且全部没采用"。给 0 会让接入埋点那天凭空出现一次
+        // "覆盖率从 0 涨到 2.4%"的假改善（实测 11-21/23/25 就是这种窗口）。
+        assertThat(adoption.get("reportingCoverage")).isNull();
     }
 
     /**

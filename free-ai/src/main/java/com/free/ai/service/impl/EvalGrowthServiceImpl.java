@@ -362,10 +362,15 @@ public class EvalGrowthServiceImpl implements EvalGrowthService {
         result.put("discardedCount", discarded);
 
         if (reported == 0) {
-            // 没上报就没有采用率可言；覆盖率给 0（而不是 null）以便前端画"数据缺失"
+            // 三个都 0 上报时一律给 null，不能给 0。
+            // 理由与看板其它指标一致：0 会被趋势图当成"真实跌到 0"，
+            // 而这里的真相是"这条管道还没跑"（实测 11-21/23/25 就是这种窗口）。
+            // 覆盖率同样是 null：0/294 在算术上是 0，但它的语义是"没有判断过"，
+            // 不是"判断过且全部没采用" —— 这两件事必须分开，否则接入埋点那天
+            // 会凭空出现一次"覆盖率从 0 涨到 2.4%"的假改善。
             result.put("adoptedRate", null);
             result.put("asIsRate", null);
-            result.put("reportingCoverage", success == 0 ? null : 0.0);
+            result.put("reportingCoverage", null);
             return result;
         }
         result.put("adoptedRate", ratio(asIs + edited, reported));

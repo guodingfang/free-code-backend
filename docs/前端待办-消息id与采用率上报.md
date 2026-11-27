@@ -251,7 +251,10 @@ GET /api/ai/quality/overview?days=7
 ```
 
 ⚠️ `adoptedRate` 的分母是 `reported`，**不是**总会话数。所以要同时看
-`reportingCoverage`：覆盖率很低时采用率不可信（愿意保存的人和直接关掉的人不是同一类）。
+`reportingCoverage`（= `reported / successCount`）：覆盖率很低时采用率不可信
+（愿意保存的人和直接关掉的人不是同一类）。
+`reported=0` 时三个字段全是 `null`（不是 0）—— 那表示"这条管道还没跑"，
+不是"判断过且全部没采用"。
 
 ---
 

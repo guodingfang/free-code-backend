@@ -451,8 +451,15 @@ free-knowledge 用 `page/`、`embedding/`、`qdrant/`；free-page 用 `knowledge
      原来除成功数，等于把「多少次生成带回了采用结论」和「带回了结论的那些里用了多少」
      压成同一个比率：实测 `reported=6 / success=293` 显示成「采用率 2.05%」，
      读起来像质量灾难，真实含义只是「2% 的生成带采用数据」，于是该指标永远
-     回答不了"质量好不好"。现在覆盖率单列成 `reportingCoverage`，
+     回答不了"质量好不好"。现在覆盖率单列成 `reportingCoverage = reported / successCount`，
      **看采用率前先看覆盖率**；覆盖率低时样本有偏，采用率不可信。
+     · `reported = asIs + edited + discarded`，即 `adoptedRate = 1 - discardedRate`
+     · `reported = 0` 时三个字段全 `null`（不是 0）——"管道还没跑" ≠ "判断过且全没采用"，
+       给 0 会让接入埋点那天凭空出现一次假改善（实测 11-21/23/25 就是这种窗口）
+     · 旧口径值 `(asIs+edited)/successCount = adoptedRate × reportingCoverage`，
+       历史趋势点可精确还原，**不需要再加字段**
+     · `asIs` 的真实含义是「应用后**首次**保存即原样」，不是"最终没改过"：
+       前端 `adoptionReporter` 在首次保存后就清空 pending，后续编辑不再上报
   2. **失败归因 6 桶**：`GenMetricAttribution`（线上，按 outcome + 错误码）与
      `EvalCheckAttribution`（离线，按失败断言名前缀）**桶名一致**，才能同一张图看。
      归因是**互斥**的：一条样本只进一个桶，否则各桶之和大于失败数，占比永远错。
