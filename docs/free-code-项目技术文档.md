@@ -17,11 +17,11 @@
 | 维度 | 值 |
 | --- | --- |
 | 系统定位 | 低代码页面搭建平台 + AI 自然语言生成页面 + 知识库驱动生成 + 生成质量自成长 |
-| 后端形态 | Spring Cloud Alibaba 微服务，6 个 Maven 模块，5 个可运行 Java 服务 + 1 个独立 Python Agent 服务 |
+| 后端形态 | Spring Cloud Alibaba 微服务，**7 个 Maven 业务模块**，**6 个可运行 Java 服务** + 2 个独立 Python 服务（Agent / OCR） |
 | 技术栈 | Java 17 / Spring Boot 3.2.6 / Spring Cloud 2023 / Nacos / MyBatis-Plus / Spring Data MongoDB / Redis / MySQL 8 |
-| 代码规模 | 主代码 **690 类 / 47,925 行**；测试 **98 类 / 11,069 行**；测试 758 个（Java 652 + Python 106） |
-| 数据存储 | MySQL 3 库 **35 表**；MongoDB 3 库 **27 集合**（业务 23 + 2 组 GridFS 各 2）；Redis（额度/锁/权限快照）；Qdrant（向量，可选） |
-| 接口 | **232 个 REST 端点**（经网关统一 `/api/**` 暴露） |
+| 代码规模 | 主代码 **696 文件 / 49,600 行**；测试 **104 文件 / 11,603 行**；测试 **785 个**（Java 677 + Python 108） |
+| 数据存储 | MySQL 3 库 **35 表**；MongoDB **4 库 26 集合**（业务 22 + 2 组 GridFS 各 2）；Redis（额度/锁/权限快照）；Qdrant（向量，可选） |
+| 接口 | **235 个 REST 端点**（经网关统一 `/api/**` 暴露，含 4 个已废弃的评测端点） |
 | 组件资产 | 56 个（system 54 + composite 2） |
 | 权限 | 16 个按钮权限码 + 24 个菜单/目录（`sys_menu` 共 40 行） |
 | 前端 | 独立仓 `free-code-front`（Vue 3 + Vite），本文不含前端实现 |
@@ -38,29 +38,40 @@
                         │  统一鉴权 + 路由 + CORS  │  JWT 校验、X-User-Id 注入
                         └───────────┬─────────────┘
                                     │ lb://（Nacos 服务发现）
-        ┌───────────────┬───────────┼───────────┬────────────────┐
-        ↓               ↓           ↓           ↓                ↓
-   free-system     free-page   free-knowledge  free-ai      free-agent
-     8081            8082          8084          8083          8085
-   用户/角色/       页面/版本/    文档/切块/     AI 生成/       多步 Agent
-   菜单/审计        组件/数据源   指标/检索      评测/质量      (Python)
-        │               │           │           │                │
-        ↓               ↓           ↓           ↓                │
-   MySQL           MySQL        MySQL        MongoDB             │
-   free_system     free_page    free_knowledge free_ai            │
-        │               │           │           │                │
-        └───────────────┴───────────┼───────────┘                │
-                                    ↓                            │
-                          MongoDB free_page / free_knowledge     │
-                          （页面 Schema / 文档正文 / 范例池）      │
-                                    ↓                            │
-                                  Redis  ←──────────────────────┘
+      ┌──────────────┬──────────────┼──────────────┬──────────────┐
+      ↓              ↓              ↓              ↓              ↓
+ free-system    free-page     free-knowledge    free-ai       free-eval
+   8081           8082            8084           8083           8087
+ 用户/角色/     页面/版本/      文档/切块/      AI 生成/        评测/判据/
+ 菜单/审计      组件/数据源     指标/检索       校验/质量       可用率回归
+      │              │              │              │              │
+      ↓              ↓              ↓              ↓              ↓
+   MySQL          MySQL          MySQL         MongoDB        MongoDB
+ free_system    free_page    free_knowledge    free_ai       free_eval
+      │              │              │              │
+      └──────────────┴──────────────┼──────────────┘
+                                    ↓
+                    MongoDB free_page / free_knowledge
+                    （页面 Schema / 文档正文 / 范例池）
+                                    ↓
+                                  Redis
                               （额度、流锁、权限快照）
                                     ↓
                             Qdrant（可选，语义检索）
+
+   另有 2 个 Python 服务（free-code-python 仓，不经网关对前端暴露业务接口）：
+     free-agent 8085  多步 Agent 编排（ReAct 循环，调 Java 的 /api/**）
+     free-ocr   8086  扫描件 / 图片 OCR（Java 侧只做页图渲染与编排）
 ```
 
-**关键点**：8080 是唯一对外入口。5 个业务服务**不发布宿主机端口**（compose 用 `expose`），
+> **`free-eval`（8087）是 2026-11-26 从 free-ai 拆出的独立服务**：
+> 用例集 / 判据 / 能力规则 / 运行任务 / 可用率回归 / 执行器 / 渲染烟测都归它，
+> 数据在独立库 `free_eval`（6 个 `ai_eval_*` 集合）。
+> free-ai 只保留生成域（`ai_gen_metrics` 成长看板、`ai_gen_variants` 变体注入）。
+> 拆分的理由：评测是"重跑批处理"，生成是"在线低延迟"，两者的扩缩容节奏与故障影响面完全不同；
+> 且评测要能独立部署到带 Chrome 的机器上。
+
+**关键点**：8080 是唯一对外入口。6 个业务服务**不发布宿主机端口**（compose 用 `expose`），
 因为它们信任 `X-User-Id` 头 —— 一旦直连即可伪造任意用户身份。
 
 ### 1.2 端口与模块
@@ -71,11 +82,29 @@
 | `free-system` | 8081 | 用户 / 角色 / 菜单权限 / 系统设置 / 审计日志 / 工作台统计 | MySQL `free_system` |
 | `free-page` | 8082 | 页面 / 版本 / 环境部署 / 组件 / 数据源 / 字典 / 变量 / 样式集 / 模板 / 页面 ACL | MySQL `free_page` + Mongo `free_page` |
 | `free-knowledge` | 8084 | 知识文档 / 解析 / 切块 / 嵌入 / 指标 / 指标-文档关联 / 页面索引 / 异步任务队列 / 组件能力 | MySQL `free_knowledge` + Mongo `free_knowledge` |
-| `free-ai` | 8083 | SSE 生成、场景编排、校验修复、会话、图片、生成质量与评测 | MongoDB `free_ai` + Redis |
+| `free-ai` | 8083 | SSE 生成、场景编排、校验修复、会话、图片、**生成域指标（成长看板 / 变体注入）** | MongoDB `free_ai` + Redis |
+| `free-eval` | 8087 | **评测全过程**：用例集 / 判据 / 能力规则 / 运行任务队列 / 执行器 / 渲染烟测 / 可用率回归 | MongoDB `free_eval` |
 | `free-agent` | 8085 | 多步 Agent（LangGraph），独立 Python 仓 `free-code-python` | 无（通过 HTTP 调其他服务） |
+| `free-ocr` | 8086 | 扫描件 / 图片 OCR，独立 Python 仓 `free-code-python` | 无 |
 
-> `free-agent` 不在本仓。它走 `/api/agent/**` 路由，网关用 `agent.uri` 直连（默认 `http://127.0.0.1:8085`），
-> 不走 Nacos 注册。
+> `free-agent` / `free-ocr` 不在本仓。agent 走 `/api/agent/**` 路由，网关用 `agent.uri` 直连
+> （默认 `http://127.0.0.1:8085`），不走 Nacos 注册；ocr 只被 free-knowledge 内部调用。
+
+#### 评测域 vs 生成域的边界（2026-11-26 拆分）
+
+```text
+free-eval 拥有：用例集 / 判据 / 能力规则 / 运行任务 / 可用率回归 / 执行器 / 渲染烟测
+free-ai   保留：ai_gen_metrics（每次生成的埋点）/ ai_gen_variants（已采纳的注入变体）
+```
+
+两组网关路由的**顺序不能颠倒**（都在 `/api/ai/**` 之前）：
+
+```text
+/api/ai/eval/growth/**   → free-ai      （成长看板是生成域数据）
+/api/ai/eval/variant/**  → free-ai      （变体注入是生成域动作）
+/api/ai/eval/**          → free-eval    （其余评测全部归 eval）
+/api/ai/**               → free-ai
+```
 
 ### 1.3 网关路由表
 
@@ -100,8 +129,14 @@
 | `/api/styleSets/**` | `lb://free-page` |
 | `/api/demo`、`/api/demo/**` | `lb://free-page` |
 | `/api/knowledge/**` | `lb://free-knowledge` |
+| `/api/ai/eval/growth/**` | `lb://free-ai` |
+| `/api/ai/eval/variant/**` | `lb://free-ai` |
+| `/api/ai/eval/**` | `lb://free-eval` |
 | `/api/ai/**` | `lb://free-ai` |
 | `/api/agent/**` | `${agent.uri}`（默认 `http://127.0.0.1:8085`） |
+
+> ⚠️ **绝不能写 `/api/**` → free-page 这种兜底**：`/api/users`、`/api/roles` 不在
+> `/api/system/**` 之下，会被错误兜底到 free-page 并返回 5000。
 
 **内部接口不走网关**：`/internal/**`（如 `/internal/knowledge/retrieve`、`/internal/users/names`）
 由服务间直连调用，靠 `KNOWLEDGE_INTERNAL_TOKEN` 之类的共享密钥保护，不经过 JWT。
@@ -121,14 +156,26 @@ docker compose up -d mysql redis mongo nacos
 # 可选：qdrant（语义检索）、ollama（本地 embedding）
 docker compose --profile vector up -d qdrant ollama
 
-# 2) 五个 Java 服务（IDE 或命令行，顺序不强制但建议）
-#    gateway 8080 → system 8081 → page 8082 → knowledge 8084 → ai 8083
-# 3) Python Agent（独立仓）
-python -m free_agent.main      # 8085
+# 2) 六个 Java 服务（IDE 或命令行，顺序不强制但建议）
+#    gateway 8080 → system 8081 → page 8082 → knowledge 8084 → ai 8083 → eval 8087
+# 3) Python 服务（独立仓 free-code-python）
+python -m free_agent.main      # 8085  Agent
+python -m free_ocr.main        # 8086  OCR（可选，需 docker compose --profile ocr）
 ```
 
 一键脚本：`scripts/run-dev.ps1`（起 Java 服务）、`scripts/run-free-ai.ps1 -Background`（free-ai fat jar）、
 `scripts/run-knowledge-dev.ps1`（knowledge + OCR/语雀/Confluence 环境变量）。
+
+#### 各服务的必需环境变量（漏了会"起来了但功能不可用"）
+
+| 服务 | 变量 | 漏了的症状 |
+| --- | --- | --- |
+| free-ai | `AI_API_KEY`（或配置里的开发默认值） | `/api/ai/config` 返回 `enabled=false`，所有生成报 `1200: AI 服务未配置密钥` |
+| free-ai | `KNOWLEDGE_INTERNAL_TOKEN` | 静默跳过知识检索与范例上报（不报错，只是没引用） |
+| free-eval | `EVAL_AI_PASSWORD` | 执行器登录失败，任务领取后立刻 failed |
+| free-eval | `EVAL_RENDER_ENABLED=true` + Chrome | **`mode=full` 的任务永远不被领取**，会在队列里静默排队 |
+| free-knowledge | `KNOWLEDGE_INTERNAL_TOKEN` | `/internal/**` **拒绝所有请求**（默认安全，但 agent 取不到知识） |
+| free-knowledge | `KNOWLEDGE_EMBEDDING_*` / `QDRANT_*` | 向量检索不可用，`search?mode=hybrid` 自动退回 keyword |
 
 ⚠️ **Windows 打包顺序**：先停服务 → `mvn package` → 起服务。
 jar 被 java 进程占用时 `spring-boot:repackage` 会失败，并把 target 里的 jar 打回「无主清单」的薄 jar，
@@ -252,7 +299,7 @@ free-gateway 校验签名与有效期 → 解析出 userId/username
 `rq_document_version.content_ref` → Mongo `rq_doc_contents._id`。
 这样 MySQL 表始终轻量，Mongo 文档可以很大。
 
-### 3.2 三个 MySQL 库 / 27 个 Mongo 集合
+### 3.2 三个 MySQL 库 / 26 个 Mongo 集合
 
 | 库 | 表/集合数 | 归属服务 | 说明 |
 | --- | --- | --- | --- |
@@ -261,24 +308,29 @@ free-gateway 校验签名与有效期 → 解析出 userId/username
 | `free_knowledge` | 13 表 | free-knowledge | 文档、切块、指标、任务 |
 | （Mongo）`free_page` | 5 集合 | free-page | 页面 Schema 快照、组件描述符、模板 |
 | （Mongo）`free_knowledge` | 4 + 2 GridFS | free-knowledge | 文档正文、范例池、页面逻辑、组件观测、原件 |
-| （Mongo）`free_ai` | 14 + 2 GridFS | free-ai | 会话、消息、指标、评测、变体、建议、图片 |
+| （Mongo）`free_ai` | **7 + 2 GridFS** | free-ai | 会话、消息、**生成指标**、变体、建议、图片 |
+| （Mongo）`free_eval` | **6 集合** | free-eval | 用例集、判据、能力规则、任务、结果、基线 |
 
 > Mongo 的 4 个集合是 **GridFS 内部集合**（`<bucket>.files` 存元数据 / `<bucket>.chunks` 存分块），
 > 由驱动管理，不手工写入：`ai_images`（AI 图片）与 `rq_doc_originals`（知识文档原件）各一组。
 
-### 3.3 当前数据量（2026-11-25 实测）
+⚠️ **`free_ai` 里已无 `ai_eval_*`**（2026-11-26 清理，7 个集合搬到 `free_eval`）。
+两库零重名 —— 曾经两库各存一份评测数据，导致"改了一边另一边不生效"，
+且 `_class` 字段还指向已删的 `com.free.ai.model.document.*` 类，读取必炸。
+
+### 3.3 当前数据量（2026-11-27 实测）
 
 > 下表用 **`COUNT(*)` 精确统计**（含 `deleted=0` 过滤），不是 `information_schema.table_rows`。
 > 后者是 InnoDB 采样估算，实测偏差可达数十倍（`pg_page` 估 182、实际 199），不能用来判断数据量。
 
 | 表/集合 | 活跃行数 | 总行数（含软删） | 说明 |
 | --- | --- | --- | --- |
-| `rq_chunk` | 5,576 | 5,886 | 知识切块，主要检索单元 |
+| `rq_chunk` | 5,886 | 5,886 | 知识切块，主要检索单元 |
 | `rq_metric_suggestion` | 4,637 | — | 自动识别的待建指标候选（**消化速度远低于产出**） |
 | `rq_document` | 365 | 400 | 知识文档主档 |
 | `rq_document_version` | 365 | 404 | 文档版本（与文档近似 1:1，说明反复导入少） |
 | `sys_log` | 353 | 353 | 审计日志 |
-| `pg_page` | **5** | 199 | 页面。**194 个在回收站**（`deleted=1`） |
+| `pg_page` | **5**（1 已发布） | 204 | 页面。**199 个在回收站**（`deleted=1`） |
 | `rq_doc_metric_link` | 183 | — | 文档↔指标关联 |
 | `rq_job` | 139 | — | 旧版任务记录（已被 `rq_task` 取代） |
 | `pg_component` | 56 | — | 组件（54 system + 2 composite） |
@@ -289,42 +341,54 @@ free-gateway 校验签名与有效期 → 解析出 userId/username
 | `stat_visit` | 19 | 19 | 按天访问统计 |
 | `rq_metric` | 6 | 11 | 指标定义 |
 | `pg_page_env` | 5 | 5 | 环境部署指针 |
-| `pg_module` / `pg_data_source` / `pg_dict` / `pg_variable` / `pg_template` | 5 / 6 / 4 / 4 / 4 | — | 资产 |
+| `pg_module` / `pg_data_source` / `pg_dict` / `pg_variable` / `pg_template` | 5 / **2** / 3 / **0** / 4 | — | 资产（⚠️ 见下文第 4 条） |
 | `pg_style_set` | 8 | — | 样式集 |
 | `rq_doc_page_link` | 7 | — | 文档↔页面关联 |
 | `rq_task` | 4 | 4 | 异步任务队列 |
 | `rq_metric_datasource` | 3 | — | 指标↔数据源绑定 |
-| `rq_document_acl` | 1 | 1 | 文档 ACL（刚启用） |
+| `rq_document_acl` | 1 | 1 | 文档 ACL |
 | `pg_page_acl` | 0 | 0 | 页面 ACL（未启用） |
-| （Mongo）`ai_messages` | 793 | — | 会话消息 |
-| （Mongo）`ai_conversations` | 397 | — | 会话 |
-| （Mongo）`ai_gen_metrics` | 379 | — | 生成指标（评测流量已隔离） |
-| （Mongo）`page_schemas` | 200 | — | 页面 Schema（含回收站页面的，便于恢复） |
+| `rq_page_index` | **1** | — | 页面索引（**只有 1 个已发布页面**，不是故障） |
+| （Mongo）`ai_messages` | 901 | — | 会话消息 |
+| （Mongo）`ai_conversations` | 451 | — | 会话 |
+| （Mongo）`ai_gen_metrics` | 433 | — | 生成指标（评测流量已隔离） |
+| （Mongo）`page_schemas` | 205 | — | 页面 Schema（含回收站页面的，便于恢复） |
 | （Mongo）`rq_doc_contents` | 394 | — | 文档正文 |
 | （Mongo）`rq_component_observation` | 294 | — | 组件契约偏差观测样本 |
-| （Mongo）`rq_gen_exemplar` | 154 | — | 范例池 |
+| （Mongo）`rq_gen_exemplar` | 164 | — | 范例池（**去重后仅 48 种场景，且集中在营收域**） |
 | （Mongo）`component_schemas` | 54 | — | 组件描述符 |
 | （Mongo）`page_schema_versions` | 30 | — | 页面版本快照 |
-| （Mongo）`ai_page_drafts` | 30 | — | 规划草稿 |
+| （Mongo）`ai_page_drafts` | 11 | — | 规划草稿 |
 | （Mongo）`ai_images` | 29 | — | 图片（7 天 TTL） |
-| （Mongo）`ai_eval_runs` | 19 | — | 评测报告 |
-| （Mongo）`ai_eval_baselines` | 15 | — | 结构基线 |
-| （Mongo）`ai_eval_run_tasks` | 14 | — | 评测任务 |
-| （Mongo）`rq_page_logic` | 6 | — | 页面逻辑摘要 |
-| （Mongo）`ai_gen_variants` | 5 | — | Prompt 变体 |
-| （Mongo）`templates` / `ai_eval_case_sets` / `component_contents` | 4 / 2 / 2 | — | |
-| （Mongo）`ai_eval_policy` / `ai_eval_capability_rules` / `ai_quality_suggestions` / `ai_eval_baseline_approvals` | 1 / 1 / 1 / 1 | — | 单例或刚起步 |
+| （Mongo）`rq_page_logic` | 7 | — | 页面逻辑摘要 |
+| （Mongo）`ai_gen_variants` | 5 | — | Prompt 变体（1 adopted / 2 retired / 1 rejected / 1 draft） |
+| （Mongo）`ai_quality_suggestions` | 1 | — | 质量建议（pending，`effectValue` 从未回写） |
+| （Mongo）`templates` / `component_contents` | 4 / 2 | — | |
+| （Mongo·**free_eval**）`ai_eval_runs` | 34 | — | 评测报告 |
+| （Mongo·**free_eval**）`ai_eval_run_tasks` | 31 | — | 评测任务队列 |
+| （Mongo·**free_eval**）`ai_eval_baselines` | 16 | — | 结构基线（仅服务 dry-run） |
+| （Mongo·**free_eval**）`ai_eval_case_sets` | 2 | — | 用例集（1 个 active，11 条题） |
+| （Mongo·**free_eval**）`ai_eval_policy` / `ai_eval_capability_rules` | 1 / 1 | — | 判据 / 能力规则（单例） |
 
-**从数据量能看出的三个事实**：
+**从数据量能看出的四个事实**：
 
-1. **`pg_page` 只有 5 个活跃页面，194 个在回收站** —— 这是评测反复跑留下的：
-   实测回收站里最新的一批都是 `营收分析` / `营收对比` / `营收总览` 这类用例名（2026-11-23）。
+1. **`pg_page` 只有 5 个活跃页面（1 已发布），199 个在回收站** —— 这是评测反复跑留下的：
+   回收站里最新的一批都是 `营收分析` / `营收对比` / `营收总览` 这类用例名。
    **评测会真实创建页面**（因为要验证"生成的页面能发布"），跑完删掉但不物理删除。
    生产环境必须配回收站定期物理清理，否则 `pg_page` + `page_schemas` 会持续膨胀。
 2. **`rq_metric_suggestion` 4,637 条待处理，而 `rq_metric` 只有 6 条** ——
    自动识别产出是人工消化能力的数百倍。候选池需要批量归档策略，否则会无限膨胀。
-3. **`ai_gen_metrics` 379 条 vs `ai_messages` 793 条** —— 约 1:2（一问一答），
+3. **`ai_gen_metrics` 433 条 vs `ai_messages` 901 条** —— 约 1:2（一问一答），
    说明每次生成都记了指标，没有漏采。
+4. ⚠️ **素材侧才是当前的质量瓶颈**（2026-11-27 核对）：
+   `pg_data_source` 只有 2 个且 **`contract` 都为空**、`pg_variable` 为 **0**、
+   `rq_page_index` 只有 1 行。
+   评测里 11 条用例不可用的 5 条中，**4 条是 `hasDataSource` 硬失败**
+   （`0/1`、`0/4`、`0/2`、`0/2` 个数据组件有来源）——
+   不是"生成得不像"，而是"没有任何可绑定的数据源契约"。
+   注意区分：`hasDataSource` 认四种来源（页面内 `api.apiId` / `api.dictType` /
+   全局 `api.dataSourceCode` / 静态 `dataList` / 变量插值），
+   所以补素材要分清楚是缺全局数据源，还是缺"页面内 apis 的定义与引用"（后者由模型生成，靠范例学习）。
 
 > `pg_page_acl` / `sys_settings` / `pg_module_variable` 当前 0 行 ——
 > 功能已实现但尚未产生数据（ACL 未启用、设置未改过），**不是死代码**。
@@ -904,7 +968,7 @@ Mongo 文档里的**大字段用 `Object`/`Map` 存**（如 `page_schemas.config
 
 ### 5.1 free_page（5 集合）
 
-#### `page_schemas` — 页面当前 Schema（200 条）
+#### `page_schemas` — 页面当前 Schema（205 条）
 
 | 字段 | 类型 | 说明 |
 | --- | --- | --- |
@@ -976,7 +1040,7 @@ Mongo 文档里的**大字段用 `Object`/`Map` 存**（如 `page_schemas.config
 | `outline` | 标题大纲 |
 | `contentHash` / `parserVersion` | 与 MySQL 版本表一致 |
 
-#### `rq_gen_exemplar` — 范例池（154 条）
+#### `rq_gen_exemplar` — 范例池（164 条，去重后仅 48 种场景）
 
 | 字段 | 说明 |
 | --- | --- |
@@ -994,7 +1058,7 @@ Mongo 文档里的**大字段用 `Object`/`Map` 存**（如 `page_schemas.config
 > 下次生成时按特征检索相似范例塞进 prompt。
 > `lastHitAt` + `quality` 共同决定淘汰 —— 只按质量淘汰会让范例池固化。
 
-#### `rq_page_logic` — 页面逻辑摘要（6 条）
+#### `rq_page_logic` — 页面逻辑摘要（7 条）
 
 | 字段 | 说明 |
 | --- | --- |
@@ -1027,7 +1091,7 @@ Mongo 文档里的**大字段用 `Object`/`Map` 存**（如 `page_schemas.config
 GridFS bucket `rq_doc_originals`，存上传的原始文件（PDF / DOCX / 图片）。
 `rq_document_version.original_ref` 指向它。当前 0 条（原件已清理或未启用保留）。
 
-### 5.3 free_ai（14 业务集合 + 1 组 GridFS）
+### 5.3 free_ai（7 业务集合 + 1 组 GridFS）
 
 #### 会话与消息
 
@@ -1093,7 +1157,7 @@ GridFS bucket `rq_doc_originals`，存上传的原始文件（PDF / DOCX / 图�
 
 #### 生成指标与质量
 
-##### `ai_gen_metrics` — 生成指标（379 条）
+##### `ai_gen_metrics` — 生成指标（433 条）
 
 **这是整个质量体系的原始数据源**，27 个字段：
 
@@ -1109,10 +1173,10 @@ GridFS bucket `rq_doc_originals`，存上传的原始文件（PDF / DOCX / 图�
 | `repairRounds` | 结构校验失败后自动修复的轮数 |
 | `parseRepaired` | JSON 解析失败后是否重试过 |
 | `conversationId` / `messageId` / `traceId` | **三层定位**：会话 → 消息 → 上游追踪 |
-| `adoption` | 采用结果（用户保存/编辑/丢弃） |
+| `adoption` | 采用结果：`asIs` / `edited` / `discarded` |
 | `editedRatio` | 改动比例 0~1（仅 `edited` 时有意义） |
 | `citationCount` / `exemplarHitCount` | **知识传导链**：引用了多少知识/范例 |
-| `truncated` / `latencyMs` / `totalTokens` | |
+| `truncated` / `latencyMs` / `totalTokens` | 耗时与 token |
 | `fingerprint` / `model` / `promptVersion` | **环境指纹**：把指标变化归因到具体变量 |
 
 > **三个设计要点**：
@@ -1121,8 +1185,59 @@ GridFS bucket `rq_doc_originals`，存上传的原始文件（PDF / DOCX / 图�
 >    但说不出**是哪个组件哪个属性**，改提示词只能靠猜
 > 3. `citationCount` / `exemplarHitCount` 是"知识库有没有用"的唯一证据 ——
 >    没有它，"知识库提升了质量"永远只是信仰
+
+#### 采用率的口径（2026-11-27 修正，两次）
+
+**这是唯一能回答"质量行不行"的信号**：结构合法只说明能编译，只有人真的用了才说明有用。
+前端在「保存页面成功」时调 `POST /api/ai/quality/adoption`，后端按
+`traceId`（Agent 的 runId）→ `messageId` → `conversationId` 顺序定位那一次生成。
+
+```text
+reported          = asIs + edited + discarded        有采用结论的生成数
+reportingCoverage = reported / successCount          覆盖率（数据完整度，单列）
+adoptedRate       = (asIs + edited) / reported       采用率，**分母是 reported**
+asIsRate          = asIs / reported
+```
+
+**修正一：分母从 `successCount` 改成 `reported`**
+
+```text
+旧：adoptedRate = (asIs + edited) / successCount
+    实测 6/293 = 0.0205 → 显示「采用率 2.05%」，读起来像质量灾难
+    真实含义只是「2% 的生成带采用数据」
+
+新：分母用 reported，覆盖率单列
+    同一批数据读出 adoptedRate=1.0、reportingCoverage=0.0205 —— 这才是两个数想说的话
+```
+
+失真是**双向加剧**的：埋点接得越全、用户越少保存（直接关页面拿不到结论），旧算法越偏低。
+于是它永远回答不了"质量好不好"，只会变成"上报接得全不全"。
+
+**修正二：`reported = 0` 时三个字段全给 `null`（不是 0）**
+
+```text
+null = "这条管道还没跑"      0 = "判断过，且全部没采用"
+```
+
+实测 `reported=0` 的窗口确实存在（11-21 / 11-23 / 11-25）。
+给 `0.0` 会让趋势图在那三天画出「覆盖率 0%」的坑，看起来像两次暴跌。
+
+**三个可直接验算的派生关系**（判断口径是否对上，看关系而非记数字）：
+
+```text
+adoptedRate = 1 - discardedCount / reported      丢弃率与采用率互补
+reportingCoverage × successCount = reported
+旧口径值 = (asIs + edited) / successCount
+        = adoptedRate × reportingCoverage        历史趋势点可精确还原
+```
+
+> ⚠️ **看采用率前必须先看覆盖率**。覆盖率低时样本有偏（愿意保存的人 ≠ 直接关掉的人）。
+> 且覆盖率**天然只适合短窗口**：埋点 11-27 才接上，`days=7/30` 会被埋点前的历史稀释到 2.7%，
+> 而 `days=1` 是 87.5%。同一接口换窗口差 30 倍，长窗口读数没有信息量。
 >
-> 已验证的隔离效果：跑一轮评测前后 `sampleCount` 都是 286，`includeEval=true` 时为 290。
+> `asIs` 的语义取决于前端是否「每次保存都重报」：当前实现是重报，
+> 所以 `asIs` = 「**最近一次**保存时仍与应用那刻一致」，已接近"最终采用"。
+> 早期（只在首次保存报）= 「首次保存即原样」，会高估 —— 后续大改不上报。
 
 ##### `ai_quality_suggestions` — 质量改进建议（1 条）
 
@@ -1139,103 +1254,6 @@ GridFS bucket `rq_doc_originals`，存上传的原始文件（PDF / DOCX / 图�
 
 > 闭环的最后一环：建议实施后，7 天到了自动对比 `targetDimension` 的前后值，
 > 差值 ≥2 个百分点才算"有效"。没有 `baselineValue` 就没有闭环 —— 只能提建议，无法验证建议。
-
-#### 评测体系（7 个集合）
-
-##### `ai_eval_runs` — 评测运行结果
-
-| 字段 | 说明 |
-| --- | --- |
-| `runId` | 业务 ID（如 `2026-11-24-152302`） |
-| `generatedAt` / `publishedBy` / `publishedAt` | |
-| `payloadJson` | **整个评测报告的 JSON 字符串**（逐用例结果、漂移、归因、四个版本号） |
-
-> 用"一个大 JSON"而不是拆成多张表：评测报告是**只写不查**的产物，
-> 前端只按 `runId` 取整份。拆表会让写入变复杂而无收益。
-
-##### `ai_eval_run_tasks` — 评测任务队列（20 字段）
-
-| 字段 | 说明 |
-| --- | --- |
-| `taskId` | 任务 ID |
-| `status` | `queued` / `running` / `succeeded` / `failed` / `cancelled` |
-| `mode` | `struct` 结构评测 / `full` 含浏览器烟测 / `ab` 变体 A/B |
-| `variantId` | `mode=ab` 时验证哪条变体 |
-| `caseIdsJson` / `repeat` | 用例范围与重复次数 |
-| `total` / `done` | 总生成数 / 已完成（**A/B 要 ×2**，两臂各跑一遍） |
-| `stage` | `queued` / `generate` / `drift` / `apply` / `publish` / `done` |
-| `currentCase` | **当前正在跑哪条**（如 `基线:P2-G05`） |
-| `runId` | 完成后指向 `ai_eval_runs.runId` |
-| `error` | |
-| `createdBy` | |
-| `leaseOwner` / `leaseUntil` / `heartbeatAt` | 租约（**8 分钟**，要大于单条最长耗时） |
-| `createdAt` / `startedAt` / `finishedAt` | |
-
-> **这是"页面一键跑评测"的实现**：runner 是**拉模式**（`POST /runs/claim`），
-> 不是推模式 —— 推送要求后端知道 runner 地址，而 runner 可能在任意机器上。
->
-> 三个数字都必须对，否则页面会明显错：
-> - `total` 在 A/B 时是 `用例数 × 2`
-> - `done` 逐条上报（不是每轮一次），否则 10 分钟里进度恒为 0
-> - 租约 8 分钟（G11 单条 182 秒，2 分钟会被别的 runner 接管重跑）
-
-##### `ai_eval_baselines` — 结构基线
-
-| 字段 | 说明 |
-| --- | --- |
-| `runId` / `caseSetVersion` / `generatedAt` | 来源 |
-| `schemasJson` | 每个用例的 Schema 摘要（用于漂移比对） |
-| `caseCount` | **合并后的总用例数**（不是本次跑的条数） |
-| `mergedFromRunId` / `savedBy` | |
-
-> **`caseCount` 是合并结果**：跑 2 条子集时，基线仍然是全量 10 条 ——
-> 其余用例的参照不会被抹掉。没有这个合并逻辑，每次跑子集都会把基线毁掉。
-
-##### `ai_eval_baseline_approvals` — 基线变更审批
-
-`runId` / `reason` / `approvedBy` / `approvedAt`。
-基线变更需审批，防止"改基线让指标好看"。
-
-##### `ai_eval_case_sets` — 用例集（版本化）
-
-| 字段 | 说明 |
-| --- | --- |
-| `version` | 如 `p2-2026-11-24` |
-| `purpose` / `environmentJson` / `judgingJson` / `knownGapsJson` | 元信息 |
-| `samplesJson` | **用例数组的 JSON 字符串** |
-| `sampleCount` / `active` | |
-| `importedBy` / `createdAt` / `updatedAt` | |
-
-> 用例集存库而非 JSON 文件，是为了让"这次评测用的是哪版用例"可追溯（`caseSetVersion` 落进 run）。
-
-##### `ai_eval_policy` — 质量判据（L2，版本化）
-
-| 字段 | 说明 |
-| --- | --- |
-| `version` / `active` | 如 `policy-2026-11-24` |
-| `usableChecks` / `schemaChecks` | **哪些检查算"可用"/"结构合法"** |
-| `dataComponentTypes` | 哪些组件类型必须绑数据源 |
-| `minUsableRate` | 可用率门槛 |
-| `allowedUnusableCases` | 允许不可用的用例白名单 |
-| `driftThreshold` / `allowedBreaking` | 漂移阈值与豁免 |
-| `defaultMaxWarnings` | 警告上限 |
-
-> 判据从代码搬到库，是为了"改判定标准不用发版"。
-> 但 **L1 平台契约（Schema 合法性本身）仍在代码里** —— 那是 SRE 底线，不能被配置改掉。
-
-##### `ai_eval_capability_rules` — 能力规则（L3，版本化）
-
-| 字段 | 说明 |
-| --- | --- |
-| `version` / `active` | 如 `cap-2026-11-24` |
-| `rulesJson` | 规则数组：`{capability, assertions:[{verb, ...}]}` |
-| `note` / `updatedBy` | |
-
-> **「规则在库，动词在代码」**：规则是配置，但动词只有 12 个（`hasType` / `minTypeCount` /
-> `hasBinding` / `columnsAndSelectOptions`…），在 `CapabilityRuleEngine` 里实现。
->
-> 关键安全设计：**遇到未知动词必须判失败（FAIL），绝不能静默通过** ——
-> 否则一次拼写错误会让所有能力断言形同虚设。
 
 #### 变体自治
 
@@ -1257,6 +1275,175 @@ GridFS bucket `rq_doc_originals`，存上传的原始文件（PDF / DOCX / 图�
 > **无条件恢复 `testing`** → 按指标自动裁决。
 > 「无条件恢复」是唯一不能省的一步：流程崩了而变体停在 `adopted`，
 > 一条没验证过的要求会永久注入所有生产生成，且没人知道。
+>
+> ⚠️ **两臂必须串行**（`EvalExecutorService.executeAb` 的实际顺序）：
+> ```java
+> variantClient.decide(variantId, "test", runId);
+> baseline  = runArm(samples, runId);          // 基线臂跑完
+> variantClient.decide(variantId, "adopt", runId);
+> candidate = runArm(samples, runId);          // 才开始候选臂
+> finally { variantClient.decide(variantId, "test", runId); }   // 无条件回退
+> ```
+> 并发跑两臂会让基线臂中途读到 `adopted`，测出来的差异是"混了注入"，不是变体效果。
+
+### 5.4 **free_eval**（6 集合，独立服务 8087）
+
+> **2026-11-26 从 `free_ai` 拆出**。拆分理由：评测是"重跑批处理"，生成是"在线低延迟"，
+> 扩缩容节奏与故障影响面完全不同；且 full 模式要部署到带 Chrome 的机器上。
+> 拆分时**网关路径逐字保留**，前端零改动。
+>
+> ⚠️ `free_ai` 里**已无 `ai_eval_*`**，两个库零重名。曾经的"两库各存一份"
+> 导致改了这边那边不生效，且 `_class` 指向已删的 `com.free.ai.model.document.*`，读取必炸。
+
+#### `ai_eval_runs` — 评测运行结果（34 条）
+
+| 字段 | 说明 |
+| --- | --- |
+| `runId` | 业务 ID（如 `2026-11-27-145952`） |
+| `generatedAt` / `publishedBy` / `publishedAt` | |
+| `payloadJson` | **整个评测报告的 JSON 字符串**（逐用例结果、漂移、归因、四个版本号） |
+
+> 用"一个大 JSON"而不是拆成多张表：评测报告是**只写不查**的产物，
+> 前端只按 `runId` 取整份。拆表会让写入变复杂而无收益。
+>
+> 结构：`{runId, schema:{cases:[{id, name, schemaValid, passed, usable, failed,
+> observations, latencyMs, failedHardChecks, renderStatus, checks, validation}]}}`
+> —— 注意 `failed` 里**混着观察项**，硬失败要看 `failedHardChecks`
+> 或 `failed - observations`；整体成败只看 `usable`。
+
+#### `ai_eval_run_tasks` — 评测任务队列（31 条，20 字段）
+
+| 字段 | 说明 |
+| --- | --- |
+| `taskId` / `status` | `queued` / `running` / `succeeded` / `failed` / `cancelled` |
+| `mode` | `struct` / `full` / `ab` |
+| `caseIdsJson` / `repeat` | 本次跑的用例（空 = 全集）× 轮次 |
+| `variantId` | **仅 `mode=ab` 必填**（要验证哪条变体） |
+| `runId` | 产出报告的 ID（领取后生成） |
+| `total` / `done` / `progress` | 进度（**必须逐条上报**，只在轮末报会让界面看起来卡死） |
+| `stage` / `stageText` | 见下方 stage 枚举说明 |
+| `currentCase` | 正在跑的用例 ID |
+| `leaseOwner` / `leaseUntil` | 租约：持有者 + 到期时间（**8 分钟**） |
+| `cancelRequested` | 取消标记（queued 立即终态；running 由 runner 下次心跳放弃） |
+| `error` / `createdBy` / `createdAt` / `startedAt` / `finishedAt` | |
+
+**三条硬约束**（都在服务端）：
+
+```text
+互斥：同一时刻只允许一个 queued/running（一次全量约 20 万 token，并发没有意义）
+幂等：同参数 10 分钟内复用已有任务（响应 reused=true）
+租约：running 的 leaseUntil 过期可被接管（否则进程崩一次任务永久卡住）
+```
+
+> ⚠️ **租约必须大于单条用例最长耗时**：`LEASE_MINUTES=8`，
+> 而 `P2-G11` 单条实测约 182 秒、生成上限 300 秒。
+> 早期设 2 分钟导致同一条用例被两个进程各跑一遍 —— 改小这个值前先看这条。
+
+**`stage` 是 8 值稳定枚举，中文走 `stageText`**（2026-11-26 拆分）：
+
+```text
+queued / generate / render / ab_baseline / ab_candidate / ab_decide / done / cancelled
+```
+
+| 字段 | 谁读 | 用途 |
+| --- | --- | --- |
+| `stage` | 前端代码 | 稳定枚举，决定图标/文案/进度分段的映射，**不要用它做展示文字** |
+| `stageText` | 人 | 中文展示文案（如「渲染 P2-G03」「臂A（基线，不注入）」） |
+
+> 早期 `stage` 同时承担英文码与中文文案（`"生成中"` 这种直接写进去），
+> 前端只能字符串匹配，改一个字的文案就断。
+> 老数据可能缺 `stageText`，此时前端按 `GET /api/ai/eval/runs/stages` 返回的清单自行映射。
+> `EvalStage.normalize()` 会把漂移时代的 `drift` 折叠成 `generate`、`apply`/`publish` 折叠成 `done`。
+
+#### `ai_eval_case_sets` — 用例集（2 条，1 个 active / 11 条题）
+
+| 字段 | 说明 |
+| --- | --- |
+| `version` | 如 `p2-2026-11-24` |
+| `purpose` / `environmentJson` / `judgingJson` / `knownGapsJson` | 元信息 |
+| `samplesJson` | **用例数组的 JSON 字符串** |
+| `sampleCount` / `active` | |
+| `importedBy` / `createdAt` / `updatedAt` | |
+
+> 用例集存库而非 JSON 文件，是为了让"这次评测用的是哪版用例"可追溯（`caseSetVersion` 落进 run）。
+> 种子在 `free-eval/src/main/resources/eval/golden-set.json`，由 `EvalCaseSeeder`
+> 在**库为空时**自动播种 —— 已有数据绝不覆盖（否则重启一次就把线上调过的题冲回初始版本）。
+>
+> ⚠️ **`expect` 键在写入侧严格、读取侧宽容**（2026-11-27）：
+> `POST /cases/save|import` 遇未知键返回 `1001` + 拼写候选（`requiredTpyes` → 「是不是 requiredTypes？」），
+> 但运行时 `ExpectAssertions.translate` 只忽略不报错。
+> 理由：写错键名会让断言**永不执行且看板全绿**（最难发现的失败），所以写入时必须拒；
+> 但运行期抛错会让整次评测失败（老数据、直接改库都可能带旧键），代价太大。
+> 已废弃的 4 个键（`mustValidate` / `mustApply` / `allowNoData` / `requiredMetrics`）会给出"为什么不能用"。
+
+#### `ai_eval_policy` — 质量判据（L2，1 条，版本化）
+
+| 字段 | 说明 |
+| --- | --- |
+| `version` / `active` | 如 `policy-2026-11-24` |
+| `usableChecks` | **哪些检查算"页面可用"**（当前 9 个：`sse` / `parseOk` / `schema` / `validated` / `errors` / `truncated` / `hasDataSource` / `forbidInventedApis` / `applySmoke`） |
+| `schemaChecks` | 哪些检查算"结构合法" |
+| `dataComponentTypes` | 哪些组件类型必须绑数据源 |
+| `minUsableRate` | 可用率门槛（当前 0.9） |
+| `apiUrlPrefixes` | 合法接口前缀（当前 `["/api/newEnergyShaanxi/"]`）；为空时该断言**判通过** |
+| `allowedUnusableCases` | 允许不可用的用例白名单 |
+| `defaultMaxWarnings` | 警告上限 |
+
+> 判据从代码搬到库，是为了"改判定标准不用发版"。
+> 但 **L1 平台契约（Schema 合法性本身）仍在代码里** —— 那是 SRE 底线，不能被配置改掉。
+>
+> ⚠️ `usableChecks` 决定"硬失败 vs 观察项"：不在这个集合里的检查项失败**不影响可用率**。
+> 实测一条 run 的 `type:` / `api:` / `field:` 全是 soft，只有 `parseOk` / `validated` /
+> `errors` / `truncated` / `hasDataSource` 是 hard。
+
+#### `ai_eval_capability_rules` — 能力规则（L3，1 条，版本化）
+
+| 字段 | 说明 |
+| --- | --- |
+| `version` / `active` | 如 `cap-2026-11-24` |
+| `rulesJson` | 规则数组：`{capability, assertions:[{verb, ...}]}` |
+| `note` / `updatedBy` | |
+
+> **「规则在库，动词在代码」**：规则是配置（当前 10 个标签：`filter` / `kpi` / `trend` /
+> `table` / `pagination` / `tabs` / `ranking` / `dataBound` / `noExtra` / `minimal`），
+> 但动词只有 20 个（`hasType` / `minTypeCount` / `hasBinding` / `minColumns` /
+> `apiContains` / `hasDict` / `hasVariable` / `maxChartGrids` / `hasStyleKey` /
+> `forbidInventedApis`…），在 `CapabilityRuleEngine` 里实现。
+>
+> 关键安全设计：**遇到未知动词必须判失败（FAIL），绝不能静默通过** ——
+> 否则一次拼写错误会让所有能力断言形同虚设。
+>
+> `hasType`（有没有，按类型数）与 `minTypeCount`（有几个，按元素数）**语义不同，别混**。
+
+#### `ai_eval_baselines` — 结构基线（16 条，仅服务 dry-run）
+
+| 字段 | 说明 |
+| --- | --- |
+| `runId` / `caseSetVersion` / `generatedAt` | 来源 |
+| `schemasJson` | 每个用例的 Schema 摘要（用于漂移比对） |
+| `caseCount` | **合并后的总用例数**（不是本次跑的条数） |
+| `mergedFromRunId` / `savedBy` | |
+
+> **`caseCount` 是合并结果**：跑 2 条子集时，基线仍然是全量 10 条 ——
+> 其余用例的参照不会被抹掉。没有这个合并逻辑，每次跑子集都会把基线毁掉。
+>
+> ⚠️ 2026-11-26 起 **`drift` / `baseline` / `alert` 三组接口已删除**，
+> 其路径由 `DeprecatedEvalController` 返回 **1100 + 迁移指引**；
+> 可用率回归（`/regression/*`）取代了结构漂移，不需要基线快照。
+> 这个集合因此只剩 dry-run 在用，**不要再往里加东西**。
+>
+> 同理 `ai_eval_baseline_approvals` 是已清理的孤儿集合（基线变更审批，随 drift 一起废弃），
+> 新环境不要再建。
+
+#### 评测域与生成域的一句话边界
+
+```text
+free-eval（本服务）：用例集 / 判据 / 能力规则 / 任务队列 / 执行器 / 渲染烟测 / 可用率回归
+free-ai（生成域）  ：ai_gen_metrics（每次生成的埋点）/ ai_gen_variants（已采纳的注入变体）
+```
+
+**"用不用得上"的判断标准**：这个数据是否**只与评测动作有关**（跑一次产生一份）？
+是 → free_eval；否（生成时就产生）→ free_ai。
 
 ---
 
@@ -1521,11 +1708,16 @@ GridFS bucket `rq_doc_originals`，存上传的原始文件（PDF / DOCX / 图�
 
 ### 7.4 评测链路（生成质量）
 
+> ⚠️ **2026-11-26 起评测整体迁入 `free-eval`（8087）**：
+> 不再有 Node runner 进程、不再有 Windows 计划任务、不再有 `scripts/eval/*.mjs`。
+> **执行器内建在服务里**（`EvalExecutorService`，`@Scheduled` 每 20 秒轮询）。
+> 保留"队列 + 租约 + 拉模式"是为了进程重启后不重复跑、以及同一时刻只跑一个。
+
 ```
-页面「跑评测」                      runner（独立 Node 进程，任意机器）
+页面「跑评测」                         free-eval 内建执行器（@Scheduled 20s）
 POST /api/ai/eval/runs/start                 │
-  {mode: struct|full|ab,                     │  每 1 分钟轮询
-   caseIds?, repeat?, variantId?}             │  POST /api/ai/eval/runs/claim
+  {mode: struct|full|ab,                     │  每 20 秒轮询
+   caseIds?, repeat?, variantId?}             │  claim(runnerId, null)
         ↓                                     │       ↓
   ai_eval_run_tasks 插入                      │  领到任务（租约 8 分钟）
   status=queued, total=用例数×repeat(×2 if ab) │       ↓
@@ -1533,17 +1725,69 @@ POST /api/ai/eval/runs/start                 │
   互斥检查（已有活动任务则拒绝，              │       ↓
    同参数 10 分钟内返回已有任务 reused）      │  逐条生成（带 X-Eval-Run-Id）
         ↓                                     │       ↓
-  等 runner 领取 ──────────────────────────→ │  逐条上报 done + currentCase
+  等执行器领取 ─────────────────────────────→ │  逐条上报 done + currentCase
                                               │       ↓
-                                              │  归一化 + 校验 + 能力断言
+                                              │  EvalJudge 判定（SchemaFacts 抽事实 +
+                                              │   CapabilityRuleEngine 20 个动词）
                                               │       ↓
-                                              │  publish 结果到 /eval/drift/publish
+                                              │  full 模式再跑渲染烟测（CDP + 无头 Chrome）
                                               │       ↓
-                                              │  上报终态 succeeded/failed
+                                              │  写 ai_eval_runs，上报终态
                                               ↓
                             ai_eval_runs（payloadJson 存整份报告）
-                            ai_eval_baselines（结构基线，按 caseCount 合并）
+                            ai_eval_baselines（结构基线，按 caseCount 合并，仅 dry-run 用）
 ```
+
+**两个容易踩的领取问题**：
+
+```text
+① 必须先 claim(runnerId, null)（只给非 full），无任务且启用渲染时再 claim(runnerId, "full")
+   只调 claim(…, "full") 会只认 full，struct 任务反而永远领不到
+② claim 返回 {task: view(task)}，执行器要解一层才能拿到任务体
+```
+
+**`mode=full` 的前提**：`eval.render.enabled=true` + 本机有 Chrome。
+未启用时 full 任务**不会被领取**（启动日志有明确提示）——
+否则任务会静默排队，还会被 hint 误导成"执行器没运行"。
+
+**已删除的接口（勿再调用）**：
+
+```text
+/eval/drift/*     /eval/baseline/*     /eval/alert/*
+```
+
+这三组在 2026-11-26 随"结构漂移"一起删除，路径由 `DeprecatedEvalController` 返回
+**1100 + 迁移指引**。不加这个 Controller 会掉进 `NoHandlerFoundException` → 5000，
+前端会以为是服务故障去查状态。
+**结构漂移已被"可用率回归"取代**（`/api/ai/eval/regression/*`）：
+比的是可用率本身与退步用例，不需要基线快照。
+
+**成本预告（`GET /runs/estimate`）必须支持 `mode`**：
+
+```jsonc
+// GET /api/ai/eval/runs/estimate?mode=ab
+{ "generations": 22,        // 11 题 × 2 臂
+  "minutes": 22,
+  "tokens": 396000,
+  "mode": "ab",
+  "needsBrowser": false,
+  "arms": 2,
+  "note": "A/B 两臂：基线（变体不注入）+ 候选（变体注入），跑完自动裁决" }
+```
+
+```text
+mode=struct（缺省）→ 单臂，无 arms
+mode=full          → needsBrowser=true
+mode=ab            → generations/minutes/tokens 全部 ×2，带 arms=2 + note
+未知 mode          → 按 struct 兜底，不报错
+```
+
+> 2026-11-27 修：原先 `estimate()` 的签名里没有 `mode`，传了被 Spring 当未知参数忽略，
+> 永远返回单臂；而 `totalOf` / `estimateMap` 里的 ab 分支早写好了，只是走不到
+> （`arms` 不可达）。判断依据就在这：若本不打算支持，那两处分支不会存在。
+> 同时修了 `minutes` 返回字符串的类型缺陷（`Math.round` 返回 `long`，
+> 而 `JacksonConfig` 把 `Long` 全局序列化成字符串，导致同响应里
+> `generations:22` 与 `minutes:"22"` 类型不一致）。
 
 **四个必须对的数字**（错一个页面就会明显不对）：
 
@@ -1649,7 +1893,7 @@ Agent 可以多次调 free-ai、多次改页面，而 free-ai 单次只产出一
 
 ---
 
-## 8. 接口清单（232 个）
+## 8. 接口清单（235 个）
 
 调用约定：
 - 全部经网关 `http://<host>:8080`，路径以 `/api/` 开头
@@ -1657,7 +1901,7 @@ Agent 可以多次调 free-ai、多次改页面，而 free-ai 单次只产出一
 - 统一响应 `{code, message, data}`，`code=0` 成功
 - 分页参数通常是 `pageNum` / `pageSize`，列表类接口部分用 POST 传查询体
 
-### 8.1 free-system（31）
+### 8.1 free-system（32）
 
 ```
 认证
@@ -1690,7 +1934,7 @@ Agent 可以多次调 free-ai、多次改页面，而 free-ai 单次只产出一
   POST /internal/users/roles        查用户角色
 ```
 
-### 8.2 free-page（59）
+### 8.2 free-page（60）
 
 ```
 页面
@@ -1733,7 +1977,7 @@ Agent 可以多次调 free-ai、多次改页面，而 free-ai 单次只产出一
   GET  /api/demo
 ```
 
-### 8.3 free-knowledge（72）
+### 8.3 free-knowledge（73）
 
 ```
 文档
@@ -1786,56 +2030,95 @@ Agent 可以多次调 free-ai、多次改页面，而 free-ai 单次只产出一
   POST /internal/knowledge/exemplars/ingest    范例写入
 ```
 
-### 8.4 free-ai（68）
+### 8.4 free-ai（29）
+
+> 只列**生成域**端点。评测域（用例集/判据/能力规则/任务/结果）已迁到 free-eval，见 §8.5。
 
 ```
 生成
   POST /api/ai/chat/stream           ★ 核心：SSE 流式生成
-  GET  /api/ai/config                可用性探测（enabled / 模型名）
+  GET  /api/ai/config                可用性探测（enabled / 模型名 / 场景 token 上限 / 流控参数）
   POST /api/ai/page/plan             只出计划（先规划后生成）
-  POST /api/ai/page/plan/confirm     确认计划 → 生成
+  POST /api/ai/page/plan/confirm     确认计划
   POST /api/ai/page/plan/reject      拒绝计划
-  POST /api/ai/page/generate         （非流式生成，内部用）
+  POST /api/ai/page/generate         按已确认 Plan 生成整页（SSE）
 会话
   POST /api/ai/conversations/list | delete | rename
   GET  /api/ai/conversations/detail
 图片
-  POST /api/ai/images/upload
+  POST /api/ai/images/upload         multipart，拿 imageId（7 天 TTL，仅本人可见）
   GET  /api/ai/images/detail | raw
 质量总览与闭环
-  GET  /api/ai/quality/overview                      总览（采用率/结构率/失败构成）
-  POST /api/ai/quality/adoption                      采用率上报（traceId/runId/messageId）
+  GET  /api/ai/quality/overview                      总览（采用率/结构率/失败构成/知识传导）
+  POST /api/ai/quality/adoption                      采用率上报（traceId|runId / messageId / conversationId）
   GET  /api/ai/quality/suggestions | suggestions/stats
   POST /api/ai/quality/suggestions/generate | decide | writeback
-成长趋势
+成长趋势（生成域数据）
   GET  /api/ai/eval/growth/summary | growth/trend
+变体自治（生成域动作）
+  GET  /api/ai/eval/variant/list | detail | stats
+  POST /api/ai/eval/variant/propose | decide | ab-result
+```
+
+**关键端点说明**：
+
+| 端点 | 要点 |
+| --- | --- |
+| `chat/stream` | SSE 六类事件：`meta` / `reasoning` / `delta` / `ping`(15s) / `done` / `error`。`messageId` 在 `meta` 与 `done` 里**同一个值** |
+| `quality/adoption` | `action` ∈ `asIs`/`edited`/`discarded`；幂等（last-wins）；匹配不到返回 `updated=false` **不报错**（埋点不能打扰保存）；传了 `traceId`/`messageId` 却没命中**不降级**（降级会把采用挂到另一次生成上） |
+| `page/plan` | 带 `planId` 即"补充信息后重新规划"，旧草稿置 `superseded` |
+| `page/generate` | 传 `planId` 要求草稿已 `confirmed`，否则 1200 |
+
+---
+
+### 8.5 free-eval（41）
+
+> 2026-11-26 从 free-ai 拆出。**网关路径与迁移前逐字一致，前端零改动。**
+
+```
 评测任务
-  GET  /api/ai/eval/runs/estimate                    预估（次数/分钟/tokens）
-  POST /api/ai/eval/runs/start                       发起（mode: struct|full|ab）
-  GET  /api/ai/eval/runs/{taskId} | runs/list        查进度（含 hint/currentCase）
-  POST /api/ai/eval/runs/{taskId}/cancel
-  POST /api/ai/eval/runs/claim                       runner 领取（拉模式）
-  POST /api/ai/eval/runs/{taskId}/report             runner 上报进度/终态
+  GET  /api/ai/eval/runs/estimate                    预估（须带 mode=struct|full|ab；ab 时 arms=2、数字×2）
+  GET  /api/ai/eval/runs/stages                      stage 枚举清单（前端映射图标/文案）
+  POST /api/ai/eval/runs/start                       发起（mode: struct|full|ab；ab 需 variantId 且用例≥5）
+  GET  /api/ai/eval/runs/{taskId} | runs/list        查进度（含 stage/stageText/hint/currentCase）
+  POST /api/ai/eval/runs/{taskId}/cancel             取消（queued 立即终态；running 由执行器下次心跳放弃）
+  POST /api/ai/eval/runs/claim                       执行器领取（拉模式，租约 8 分钟）
+  POST /api/ai/eval/runs/{taskId}/report             执行器上报进度/终态
 评测结果
-  POST /api/ai/eval/drift/publish                    发布一次评测结果
-  GET  /api/ai/eval/drift/latest | detail | runs | trend | status
-  GET  /api/ai/eval/regression/latest | cases        可用率回归
-  GET  /api/ai/eval/baseline/latest | list | detail
-  POST /api/ai/eval/baseline/save                    保存结构基线
-  GET  /api/ai/eval/alert/config
-  POST /api/ai/eval/alert/run | test                 告警
+  GET  /api/ai/eval/regression/latest | cases        可用率回归（取代结构漂移）
 用例集
   GET  /api/ai/eval/cases/active | list | detail
   POST /api/ai/eval/cases/save | import | activate | delete
+       ⚠️ save/import 校验 expect 键：未知键返回 1001 + 拼写候选（运行时则忽略，见 §5.4）
 质量判据（L2）
   GET  /api/ai/eval/policy/active | list
   POST /api/ai/eval/policy/save | activate
 能力规则（L3）
   GET  /api/ai/eval/capability-rules/active | list | detail | verbs
   POST /api/ai/eval/capability-rules/save | activate | dry-run
-变体自治
-  GET  /api/ai/eval/variant/list | detail | stats
-  POST /api/ai/eval/variant/propose | decide | ab-result
+已废弃（返回 1100 + 迁移指引，勿再调用）
+  POST /api/ai/eval/drift/publish                     ← 已删除
+  GET  /api/ai/eval/drift/latest | detail | runs | trend | status   ← 已删除
+  GET  /api/ai/eval/baseline/latest | list | detail   ← 已删除
+  POST /api/ai/eval/baseline/save                     ← 已删除
+  GET  /api/ai/eval/alert/config                      ← 已删除
+  POST /api/ai/eval/alert/run | test                  ← 已删除
+```
+
+**三条硬约束**（都在服务端，前端只能等提示）：
+
+```text
+互斥：同一时刻只允许一个 queued/running（一次全量约 20 万 token）
+幂等：同参数 10 分钟内复用已有任务（响应 reused=true，别傻等它变 running）
+租约：running 的 leaseUntil 过期可被接管（进程崩了不会永久卡住）
+```
+
+**`mode=ab` 的三个前提**（缺一个直接 failed，不是警告）：
+
+```text
+① 必须带 variantId（要验证哪条变体）
+② 用例数 ≥ 5（少于 5 条两臂差异是模型随机性，实地验证过）
+③ 两臂必须串行（变体的 adopted 是全局状态，并发会让基线臂中途读到注入）
 ```
 
 **按权限码分组**（前端按钮显隐依据）：
@@ -1858,8 +2141,13 @@ Agent 可以多次调 free-ai、多次改页面，而 free-ai 单次只产出一
 ### 9.1 健康检查
 
 ```powershell
-# 六个服务
-foreach ($p in 8080,8081,8082,8083,8084,8085) {
+# 六个 Java 服务（gateway 8080 是唯一对外入口，其余只内网可达）
+foreach ($p in 8080,8081,8082,8083,8084,8087) {
+  try { $r = Invoke-WebRequest "http://127.0.0.1:$p/health" -TimeoutSec 4 -UseBasicParsing
+        "$p → $($r.StatusCode)" } catch { "$p → DOWN" }
+}
+# 两个 Python 服务（另仓 free-code-python）
+foreach ($p in 8085,8086) {
   try { $r = Invoke-WebRequest "http://127.0.0.1:$p/health" -TimeoutSec 4 -UseBasicParsing
         "$p → $($r.StatusCode)" } catch { "$p → DOWN" }
 }
@@ -1876,21 +2164,45 @@ $c = Get-NetTCPConnection -State Listen -LocalPort 8083 -ErrorAction SilentlyCon
 if ($c) { Stop-Process -Id $c.OwningProcess -Force; Start-Sleep 3 }
 mvn -o -B -pl free-ai -am -DskipTests package
 .\scripts\run-free-ai.ps1 -Background
+
+# free-eval（同样 fat jar，需 EVAL_AI_PASSWORD；full 模式另需 EVAL_RENDER_ENABLED + Chrome）
+$c = Get-NetTCPConnection -State Listen -LocalPort 8087 -ErrorAction SilentlyContinue
+if ($c) { Stop-Process -Id $c.OwningProcess -Force; Start-Sleep 3 }
+mvn -o -B -pl free-eval -DskipTests package
+$env:EVAL_AI_PASSWORD='admin123'
+Start-Process java -ArgumentList '-jar','free-eval\target\free-eval-0.0.1-SNAPSHOT.jar'
 ```
 
 ⚠️ **顺序不能反**：先停 → 再打包 → 最后起。
 jar 被占用时 repackage 会失败并把 jar 打回薄 jar。
 
-### 9.3 评测 runner
+### 9.3 评测执行器（不再是计划任务）
+
+> ⚠️ **2026-11-26 已删除**：Windows 计划任务 `free-code-eval-runner`、
+> `scripts/run-eval-runner.ps1`、`scripts/eval/*.mjs` 全部移除。
+> **执行器内建在 free-eval 进程里**（`@Scheduled` 每 20 秒轮询），不需要单独启任何东西。
 
 ```powershell
-schtasks /query /tn "free-code-eval-runner" /fo LIST /v   # 看上次结果
-schtasks /run   /tn "free-code-eval-runner"               # 手动触发一轮
-Get-Content logs\eval-runner.out.log -Tail 30             # 日志（UTF-8 可读）
+# 确认执行器在工作（看日志有没有领取动作）
+Get-Content logs\fe.out.log -Tail 50 | Select-String 'claim|领取|stage'
+
+# 看有没有卡住的任务（queued 很久 = 没人领；running 但 leaseUntil 过期 = 可被接管）
+docker exec free-mongodb mongosh --quiet free_eval --eval "
+db.ai_eval_run_tasks.find({status:{\$in:['queued','running']}})
+  .forEach(function(t){ print(t.taskId+'  '+t.status+'  stage='+t.stage+'  lease='+t.leaseUntil); });"
 ```
 
-- 轮询周期 **1 分钟**，`-Mode` 留空 = 只接不需要浏览器的任务（`struct` + `ab`）
-- 要跑 `full`（浏览器烟测）必须显式 `-Mode full`，且那台机器要有 Chrome + 能访问编辑器 9538
+**三个只有当"评测不动"时才需要查的点**：
+
+```text
+① mode=full 的任务永远不被领取 → eval.render.enabled=false 或本机无 Chrome
+   启动日志会明确提示「渲染烟测未启用」
+② 任务 queued 但不被领       → 检查 free-eval 进程是否活着、Nacos 里是否注册
+③ running 但进度不动          → 看 leaseUntil 是否过期（过期会被别的实例接管重跑）
+```
+
+**轮询节奏**：执行器每 20 秒拉一次，所以"点了跑评测到真正开始"最多等 20 秒。
+这不是卡住。
 
 ### 9.4 数据库操作
 
@@ -1939,11 +2251,14 @@ docker exec -it free-mongodb mongosh free_ai
 
 | 位置 | 内容 |
 | --- | --- |
-| `logs/eval-runner.out.log` | runner 主日志（UTF-8，`cmd /c` 追加） |
-| `logs/eval-runner.err.log` | runner 错误输出（token 失效、异常栈） |
-| `logs/*.log` | 各服务 stdout（fat jar 启动时） |
+| `logs/*.log` | 各服务 stdout（fat jar 启动时，如 `fa.out.log` / `fe.out.log`） |
+| `logs/*.err.log` | 各服务错误输出（异常栈、启动失败原因） |
 | Mongo `ai_gen_metrics` | 比日志更结构化的"生成发生了什么" |
+| Mongo `free_eval.ai_eval_run_tasks` | 评测进度与 stage（比日志更准） |
 | MySQL `sys_log` | 审计（仅 free-system 写操作） |
+
+> ⚠️ 已无 `logs/eval-runner.*.log` —— 那是已删除的 Node runner 时代的产物。
+> 评测日志现在就在 free-eval 自己的 `logs/fe.*.log` 里。
 
 ---
 
@@ -1984,15 +2299,71 @@ docker exec -it free-mongodb mongosh free_ai
 | `rq_job` 139 条历史 | 旧版任务表，新功能不应再写入 |
 | `ai_gen_variants` 有 2 条 `retired` | 一条是垃圾数据（33 个 `?`），一条实测指标变差 |
 | 用例种子曾含明文账号 | 已删除，但**已进 git 历史** → 建议轮换该账号密码 |
+| **素材侧不足（2026-11-27 新增）** | 见下方 |
 
-### 10.5 前端未接入的部分
+**素材侧不足的具体表现**（这是当前"页面不可用"的头号原因，不是模型问题）：
+
+```text
+pg_data_source   2 个，且 contract 都为空   → 模型不知道能绑什么、字段叫什么
+pg_variable      0 个                      → 模型没有任何变量可引用
+rq_page_index    1 行                      → 参考页面只有 1 个样本
+rq_gen_exemplar  164 条，去重仅 48 种场景    → 且全集中在"营收/持仓/交易单元"一域
+```
+
+实测：11 条评测用例里不可用的 5 条，**4 条是 `hasDataSource` 硬失败**
+（`0/1`、`0/4`、`0/2`、`0/2` 个数据组件有来源）。
+
+⚠️ 但**要分清缺哪一种来源** —— `hasDataSource` 认四种：
+
+```text
+全局：api.dataSourceCode（pg_data_source）
+页面内：api.apiId（schema.apis 里定义的接口引用）
+页面内：api.dictType（字典）
+静态：props.dataList
+变量：{{ vars.x }} 插值
+```
+
+那 4 条的 `expect` 要求并不相同：只有 G03 要 `requiredDataSources`（全局），
+G05/G07 要 `requiredApis`（**页面内 apis 的定义与引用**，由模型在 schema 里生成，
+靠范例页面学习，补全局数据源对它没用）。
+
+> 结论：**补素材要分清楚是缺全局数据源（补 `contract` 即可见效），
+> 还是缺"页面内 apis 怎么写"（要靠发布更多不同业务域的页面作为范例）。**
+
+### 10.5 前端接入现状（2026-11-27 更新）
+
+**早期这一节写的是「前端只有 'mark test' 空转、未解析 currentCase/hint、未用 abRunning、未接可用率回归」。**
+现状已变，其中采用率这条已经端到端打通：
 
 | 功能 | 后端状态 | 前端状态 |
 | --- | --- | --- |
-| 变体 A/B 发起 | ✅ 已实现并实测 | ❌ 只有"标记测试中"（空转） |
-| `task.currentCase` / `hint` | ✅ 已返回 | ❌ 未解析 |
-| `variant.abRunning` | ✅ 已返回 | ❌ 未使用 |
-| 可用率回归 | ✅ `/eval/regression/latest` 可用 | ❌ 未接入 |
+| 采用率上报 | ✅ 接口 + 精确匹配 + 输入容忍 | ✅ **已接并跑通**（11-27 12:15 首条真实流量） |
+| Agent 的 `runId` → `X-Trace-Id` 透传 | ✅ python 仓 `46f22f5` 已提交 | ✅ 用 `runId` 作 traceId 上报 |
+| `messageId` 统一 | ✅ `meta`/`done`/`error` 三处同名 | ✅ 已改 `AiMeta` / `AiStreamError` |
+| 变体 A/B 发起 | ✅ 已实现并实测 | 未见调用（后端 `executeAb` 逻辑完备，需前端接按钮） |
+| `task.currentCase` / `hint` / `stage` | ✅ 已返回 | 待确认（`stage` 枚举已提供 `/runs/stages` 供映射） |
+| 可用率回归 | ✅ `/eval/regression/latest` 可用 | 待确认 |
+| `estimate` 的 `mode` 参数 | ✅ 已支持（ab 返回 `arms=2`） | 待前端改为传 `mode` 并删掉自算 ×2 |
+
+**已确认的前端实现质量**（读前端源码核对，不是推测）：
+
+```text
+· 只在「保存页面成功」才报（只应用不保存什么都不报 —— 用户可能还在改）
+· asIs / edited 用「应用那一刻」的快照做基线，不用 pageDirty 的保存基线
+  （因为应用本身就会让它变脏）
+· reportAdoptionOnSave() 在 markPageClean() 之前调用（否则基线被刷新后判不出有没有改过）
+· 失败全静默：不 toast、不阻断保存、不重试
+· 唯一「把 AI 结果应用到画布」的入口是 AgentPanel，无遗漏旁路
+  （AiAssistantDialog 只是它的懒加载壳；AiInlineAssistant 只被 AI 诊断用，不写画布）
+```
+
+**仍未闭环的三个数据侧问题**（不是代码问题）：
+
+```text
+① A/B 执行器 0 次使用（mode=ab 任务数=0）—— 5 个变体全人工裁决
+② 建议队列 1 条 pending，effectValue 从未回写
+③ fingerprint 7 天变 21 次 → 趋势不可比，"变好了"这个结论暂时无法证明
+```
 
 ---
 
@@ -2033,15 +2404,18 @@ docker exec -it free-mongodb mongosh free_ai
 | `scripts/run-dev.ps1` | 一键起 Java 服务 | 开发 |
 | `scripts/run-free-ai.ps1` | free-ai fat jar 启动（`-Background` 后台） | 开发/部署 |
 | `scripts/run-knowledge-dev.ps1` | knowledge + OCR/语雀/Confluence 环境变量 | 开发 |
-| `scripts/run-eval-runner.ps1` | 评测 runner 单轮（计划任务调用） | 运维 |
-| `scripts/eval/run-p2-generation-eval.mjs` | 评测执行器（1398 行） | runner |
-| `scripts/eval/import-cases.mjs` | 用例集导入（`--bump` 升版本） | 维护 |
-| `scripts/eval/ab-variant.mjs` | 变体 A/B 独立脚本（已被 `mode=ab` 取代，保留作参考） | — |
-| `scripts/eval/apply-smoke.mjs` | 浏览器烟测（`full` 模式唯一入口） | — |
-| `scripts/eval/drift-lib.mjs` | 漂移比对库（被 runner 引用） | — |
+| `scripts/verify-adoption.ps1` | **采用率上报端到端验证（11 项断言）** | 开发/联调 |
+| `scripts/verify-trace-id.ps1` | **X-Trace-Id 全链路验证（3 项断言）** | 开发/联调 |
 | `scripts/ingest-exemplars.py` | 范例池入库 | 维护 |
-| `scripts/mine-component-observations.py` | 组件观测挖掘 | 维护 |
+| `scripts/mine-component-observations.py` | 组件观测挖掘（三步固定 sync→ingest→reconcile） | 维护 |
 | `scripts/check-reference-selection.py` | 参考页面选样验证（依赖 MySQL ngram 索引，无单测替代） | 维护 |
+
+> ⚠️ **已删除的脚本（2026-11-26，勿再找）**：
+> `scripts/run-eval-runner.ps1`、`scripts/eval/*.mjs`（`run-p2-generation-eval.mjs` /
+> `import-cases.mjs` / `ab-variant.mjs` / `apply-smoke.mjs` / `drift-lib.mjs`）全部移除。
+> 能力已迁入 free-eval 服务：执行器内建、用例导入走 `/cases/import`、
+> A/B 走 `mode=ab`、浏览器烟测内建在 `EvalRenderService`。
+> **不要再按 Node 脚本那套方式加功能。**
 | `scripts/check-java-style.mjs` | Java 风格 lint（行尾空格、`) {` 同行） | 通用 |
 
 ### 11.3 测试
@@ -2059,10 +2433,28 @@ cd free-code-python
 .venv\Scripts\python.exe -m pytest services/agent/tests services/ocr/tests -q
 ```
 
-当前：**Java 652 个 + Python 106 个 = 758 个测试全通过**。
+当前：**Java 677 个 + Python 108 个 = 785 个测试全通过**（2026-11-27 实测）。
+
+Java 明细（`mvn -o test` 逐模块）：
+
+```text
+free-common      5
+free-gateway     0（无测试类，纯路由配置）
+free-system     19
+free-page       12
+free-knowledge 339
+free-ai        213
+free-eval       89
+            ─────
+             677
+```
 
 > 改过 `free-common` 后，只跑 `-pl free-ai test` 会因本地仓库 jar 过期报「找不到符号」。
 > 先 `-pl free-common -DskipTests install`，或直接加 `-am`。
+>
+> ⚠️ **Windows 上 `mvn test` 通过 ≠ 代码正确**：残留的 `target/*.class` 会掩盖已删类的引用断裂。
+> 删过类的改动必须**停服务后跑一次 `clean test`** 才算验证 ——
+> 实测踩过：三处断裂在 `mvn test` 全绿的情况下存在，`clean test` 才暴露。
 
 ### 11.4 关键文件索引
 
