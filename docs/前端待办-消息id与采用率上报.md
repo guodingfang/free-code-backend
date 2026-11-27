@@ -245,9 +245,13 @@ ai_gen_metrics 里 114 条历史数据的 assistantMessageId 已 $rename 为 mes
 
 ```http
 GET /api/ai/quality/overview?days=7
-→ data.growth.adoption.reported   （会随前端的真实上报增长）
-→ data.growth.adoption.adoptedRate（reported>0 时才有值）
+→ data.growth.adoption.reported           （会随前端的真实上报增长）
+→ data.growth.adoption.reportingCoverage  （= reported/success，数据完整度）
+→ data.growth.adoption.adoptedRate        （reported>0 时才有值；分母是 reported）
 ```
+
+⚠️ `adoptedRate` 的分母是 `reported`，**不是**总会话数。所以要同时看
+`reportingCoverage`：覆盖率很低时采用率不可信（愿意保存的人和直接关掉的人不是同一类）。
 
 ---
 

@@ -447,6 +447,12 @@ free-knowledge 用 `page/`、`embedding/`、`qdrant/`；free-page 用 `knowledge
   1. **采用率**（`POST /api/ai/quality/adoption`）：`asIs` / `edited` / `discarded`。
      这是唯一能回答"质量行不行"的信号——结构合法只说明能编译，只有人真的用了才说明有用。
      匹配不到观测点返回 `updated=false` 而不是报错（埋点不能打扰保存流程）。
+     ⚠️ **`adoptedRate` 的分母是 `reported`，不是 `successCount`**（2026-11-27 修正）。
+     原来除成功数，等于把「多少次生成带回了采用结论」和「带回了结论的那些里用了多少」
+     压成同一个比率：实测 `reported=6 / success=293` 显示成「采用率 2.05%」，
+     读起来像质量灾难，真实含义只是「2% 的生成带采用数据」，于是该指标永远
+     回答不了"质量好不好"。现在覆盖率单列成 `reportingCoverage`，
+     **看采用率前先看覆盖率**；覆盖率低时样本有偏，采用率不可信。
   2. **失败归因 6 桶**：`GenMetricAttribution`（线上，按 outcome + 错误码）与
      `EvalCheckAttribution`（离线，按失败断言名前缀）**桶名一致**，才能同一张图看。
      归因是**互斥**的：一条样本只进一个桶，否则各桶之和大于失败数，占比永远错。

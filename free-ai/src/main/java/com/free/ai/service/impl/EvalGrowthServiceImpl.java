@@ -310,14 +310,29 @@ public class EvalGrowthServiceImpl implements EvalGrowthService {
     /**
      * 采用率：唯一能回答「质量行不行」的信号。
      * <p>
-     * 分母是**成功样本**：没拿到结果的生成谈不上"用不用"，
-     * 把它们算进分母会把采用率压低，而真正该看的是"失败率"那一项。
+     * <b>分母是「上报数」而不是「成功数」</b>（2026-11-27 修正）。
+     * 原来用成功数，等于把两件事压进同一个比率：
+     * <pre>
+     *   上报覆盖率 = 有多少次生成带回了"用户用没用"的结论
+     *   采用率     = 在上报了的那些里，用户实际用了多少
+     * </pre>
+     * 实测后果：接埋点前 {@code reported=6 / success=293}，页面显示「采用率 2.05%」，
+     * 读起来像质量灾难，真实含义却只是「只有 2% 的生成带采用数据」。
+     * 即使埋点接全，只要用户中途关页面不保存（拿不到结论），这个数仍会被拉低 ——
+     * 于是它永远无法回答「质量好不好」，只会变成「上报接得全不全」。
+     * <p>
+     * 现在两者分开：{@code adoptedRate} 只在上报样本内计算，另给
+     * {@code reportingCoverage} 表示数据完整度。**看采用率前先看覆盖率** ——
+     * 覆盖率低时采用率不可信（样本可能有偏：愿意保存的人和直接关掉的人不一样）。
      * <p>
      * 拆成 asIs / edited 两个是为了指向不同改进：
      * <ul>
      *   <li>原样采用率低 → 质量本身不够好；</li>
      *   <li>改后采用率高但原样低 → 基本对，但有系统性偏差（值得挖具体模式）。</li>
      * </ul>
+     *
+     * @param rows    统计窗口内的指标行（已排除评测流量与自检标记）
+     * @param success 其中的成功样本数，仅用于计算上报覆盖率
      */
     private static Map<String, Object> adoptionOf(List<AiGenMetric> rows, int success) {
         int asIs = 0;
@@ -345,13 +360,19 @@ public class EvalGrowthServiceImpl implements EvalGrowthService {
         result.put("asIsCount", asIs);
         result.put("editedCount", edited);
         result.put("discardedCount", discarded);
-        if (success == 0 || reported == 0) {
+
+        if (reported == 0) {
+            // 没上报就没有采用率可言；覆盖率给 0（而不是 null）以便前端画"数据缺失"
             result.put("adoptedRate", null);
             result.put("asIsRate", null);
+            result.put("reportingCoverage", success == 0 ? null : 0.0);
             return result;
         }
-        result.put("adoptedRate", ratio(asIs + edited, success));
-        result.put("asIsRate", ratio(asIs, success));
+        result.put("adoptedRate", ratio(asIs + edited, reported));
+        result.put("asIsRate", ratio(asIs, reported));
+        // 覆盖率上限 1：失败样本也可能被"丢弃"上报（用户对超时结果点重来），
+        // 那样 reported 会超过 success，不夹取会显示 >100%。
+        result.put("reportingCoverage", success == 0 ? null : round(Math.min(1.0, (double) reported / success)));
         return result;
     }
 
