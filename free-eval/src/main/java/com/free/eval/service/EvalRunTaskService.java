@@ -40,8 +40,14 @@ public interface EvalRunTaskService {
      *
      * @param caseIds 空表示全集
      * @param repeat  轮次
+     * @param mode    struct / full / ab；空或未知按 struct。
+     *                ⚠️ {@code mode=ab} 必须能在这里算对：A/B 两臂各跑一遍，
+     *                生成数是单臂的两倍，响应额外给 {@code arms=2}。
+     *                原先这里写死 struct，导致 {@code arms} 分支不可达 ——
+     *                而预估的意义正是"点确认之前先看到要花多少"，
+     *                不能反过来靠 {@code start} 的响应才知道。
      */
-    Map<String, Object> estimate(List<String> caseIds, int repeat);
+    Map<String, Object> estimate(List<String> caseIds, int repeat, String mode);
 
     /**
      * runner 认领一条任务（拉模式）。

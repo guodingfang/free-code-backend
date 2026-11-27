@@ -191,10 +191,14 @@ public class EvalRunTaskServiceImpl implements EvalRunTaskService {
     }
 
     @Override
-    public Map<String, Object> estimate(List<String> caseIds, int repeat) {
-        // 预估按 struct 口径（单臂）；ab 会翻倍，由 start 的响应给准确值
-        int total = totalOf(caseIds, repeat, AiEvalRunTask.MODE_STRUCT);
-        return estimateMap(total, AiEvalRunTask.MODE_STRUCT);
+    public Map<String, Object> estimate(List<String> caseIds, int repeat, String mode) {
+        // 按传入的 mode 算：ab 两臂各跑一遍，生成数翻倍，estimateMap 会给 arms=2。
+        // 之前这里写死 struct，使 estimateMap 里的 ab 分支不可达 —— 前端只能自己 ×2，
+        // 而"成本预告"存在的意义就是让用户在点确认前看到真实花费。
+        String normalized = StringUtils.hasText(mode)
+                ? normalizeMode(mode) : AiEvalRunTask.MODE_STRUCT;
+        int total = totalOf(caseIds, repeat, normalized);
+        return estimateMap(total, normalized);
     }
 
     @Override
@@ -387,7 +391,11 @@ public class EvalRunTaskServiceImpl implements EvalRunTaskService {
     private Map<String, Object> estimateMap(int total, String mode) {
         Map<String, Object> estimate = new LinkedHashMap<>();
         estimate.put("generations", total);
-        estimate.put("minutes", Math.round(total * MINUTES_PER_CASE));
+        // ⚠️ 必须是 int 而不是 long：free-common 的 JacksonConfig 把 Long 全局序列化成字符串
+        // （防 JS 大整数精度丢失），于是 Math.round(long) 会让本字段变成 "22"，
+        // 与同响应里的 generations(22) 类型不一致 —— 前端做 minutes > 30 这类比较会得到
+        // 字符串比较的结果。这三个字段语义上是同类数值，必须同类型。
+        estimate.put("minutes", (int) Math.round(total * MINUTES_PER_CASE));
         estimate.put("tokens", total * TOKENS_PER_CASE);
         estimate.put("mode", mode);
         // full 模式多一阶段浏览器渲染；ab 模式不改渲染，只是同题跑两臂

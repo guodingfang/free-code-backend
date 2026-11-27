@@ -59,11 +59,15 @@ public class AiEvalRunTaskController {
     }
 
     @Operation(summary = "成本预告",
-            description = "不建任务：返回预计生成次数、分钟数、tokens。页面在二次确认前调用")
+            description = "不建任务：返回预计生成次数、分钟数、tokens。页面在二次确认前调用。"
+                    + "mode=struct|full|ab：ab 两臂各跑一遍，生成数翻倍且响应带 arms=2；"
+                    + "full 需浏览器，响应 needsBrowser=true。缺省按 struct。")
     @GetMapping("/estimate")
     public R<?> estimate(@RequestParam(required = false) List<String> caseIds,
-                         @RequestParam(defaultValue = "1") int repeat) {
-        return R.ok(evalRunTaskService.estimate(caseIds == null ? List.of() : caseIds, repeat));
+                         @RequestParam(defaultValue = "1") int repeat,
+                         @RequestParam(required = false) String mode) {
+        return R.ok(evalRunTaskService.estimate(
+                caseIds == null ? List.of() : caseIds, repeat, mode));
     }
 
     @Operation(summary = "阶段码清单",

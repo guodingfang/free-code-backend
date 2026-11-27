@@ -268,10 +268,65 @@ class EvalRunTaskServiceTest {
     void estimateDoesNotCreateTask() {
         givenActiveCaseSet(11);
 
-        Map<String, Object> estimate = service.estimate(List.of(), 3);
+        Map<String, Object> estimate = service.estimate(List.of(), 3, null);
 
         assertThat(estimate.get("generations")).isEqualTo(33);
-        assertThat(estimate.get("minutes")).isEqualTo(33L);
+        // 必须是 Integer：JacksonConfig 会把 Long 序列化成字符串，
+        // 会让 minutes 变成 "33" 而同响应的 generations 是 33，前端比较时踩坑
+        assertThat(estimate.get("minutes")).isEqualTo(33);
+        // 缺省 struct：单臂，不带 arms
+        assertThat(estimate.get("mode")).isEqualTo(AiEvalRunTask.MODE_STRUCT);
+        assertThat(estimate).doesNotContainKey("arms");
+    }
+
+    /**
+     * A/B 的成本预告必须是两臂 —— 这是"点确认之前先看到花多少"的唯一依据。
+     * <p>
+     * 原来 {@code estimate()} 写死 {@code MODE_STRUCT}，导致 {@code estimateMap}
+     * 里的 ab 分支（{@code arms=2} + note）不可达：前端传 {@code mode=ab} 拿到的仍是
+     * 单臂数字，只能自己按用例数 ×2 算。而预估的意义恰恰是不用猜。
+     * <p>
+     * 三条断言分别锁：生成数翻倍、arms 出现、note 出现（前端要展示"为什么是两倍"）。
+     */
+    @Test
+    void estimateForAbDoublesGenerationsAndReportsArms() {
+        givenActiveCaseSet(11);
+
+        Map<String, Object> single = service.estimate(List.of(), 1, "struct");
+        Map<String, Object> ab = service.estimate(List.of(), 1, "ab");
+
+        assertThat(single.get("generations")).isEqualTo(11);
+        // 两臂各跑一遍 → 22，不是 11
+        assertThat(ab.get("generations")).isEqualTo(22);
+        assertThat(ab.get("arms")).isEqualTo(2);
+        assertThat(ab.get("note")).asString().contains("两臂");
+        assertThat(ab.get("mode")).isEqualTo(AiEvalRunTask.MODE_AB);
+        // tokens / minutes 也必须是两倍口径，否则二次确认的数字是错的
+        assertThat(ab.get("tokens")).isEqualTo((Integer) single.get("tokens") * 2);
+        assertThat(ab.get("minutes")).isEqualTo((Integer) single.get("minutes") * 2);
+    }
+
+    /** full 模式要告诉前端"这次需要浏览器"，否则用户不知道为何跑不动 */
+    @Test
+    void estimateForFullFlagsBrowser() {
+        givenActiveCaseSet(5);
+
+        Map<String, Object> full = service.estimate(List.of(), 1, "full");
+
+        assertThat(full.get("needsBrowser")).isEqualTo(true);
+        assertThat(full.get("generations")).isEqualTo(5);
+        assertThat(service.estimate(List.of(), 1, "struct").get("needsBrowser")).isEqualTo(false);
+    }
+
+    /** 未知 mode 按 struct 兜底（与 start / claim 的归一化口径一致），不抛错 */
+    @Test
+    void estimateFallsBackToStructForUnknownMode() {
+        givenActiveCaseSet(4);
+
+        Map<String, Object> typo = service.estimate(List.of(), 1, "a/b");
+
+        assertThat(typo.get("mode")).isEqualTo(AiEvalRunTask.MODE_STRUCT);
+        assertThat(typo.get("generations")).isEqualTo(4);
     }
 
     // ------------------------------------------------------------------ 变体 A/B
