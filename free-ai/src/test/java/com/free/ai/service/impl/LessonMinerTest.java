@@ -262,6 +262,62 @@ class LessonMinerTest {
         assertThat(hint).doesNotContain("someFutureCheck");
     }
 
+    /**
+     * 存量规则即使这一轮没有新证据，派生字段也要被归正。
+     * <p>
+     * 真实困境：评测类规则的证据只来自**最新一次 run**。某条规则如果这次没再出现，
+     * 它的 targetCodes 会永远停在旧版本（早期版本给的是空），于是效果回写永远
+     * 判 unmeasurable —— 而人还在等结论。
+     */
+    @Test
+    void refreshesDerivedFieldsWithoutNewEvidence() throws Exception {
+        when(metricRepository.findTop2000ByCreatedAtAfterOrderByCreatedAtAsc(any()))
+                .thenReturn(List.of());
+        when(evalRemoteClient.regressionLatest()).thenReturn(null);
+
+        AiGenLesson stale = new AiGenLesson();
+        stale.setId("old1");
+        stale.setDedupKey("eval:hasDataSource");
+        stale.setKind(AiGenLesson.KIND_EVAL_CHECK);      // 旧分类
+        stale.setTier(AiGenLesson.TIER_JUDGMENT);
+        stale.setAppliesTo(List.of("page_generate"));    // 旧投递层
+        stale.setTargetCodes(List.of());                 // 旧版本留空
+        stale.setStatus(AiGenLesson.STATUS_ACTIVE);
+        stale.setText("图表必须绑定数据来源。");
+        when(lessonRepository.findAllByOrderByCreatedAtDesc()).thenReturn(List.of(stale));
+        when(lessonRepository.save(any(AiGenLesson.class))).thenAnswer(inv -> inv.getArgument(0));
+
+        miner().mine(7);
+
+        assertThat(stale.getKind()).isEqualTo(AiGenLesson.KIND_DATA_BINDING);
+        assertThat(stale.getTargetCodes()).containsExactly("NO_DATA_BINDING");
+        assertThat(stale.getAppliesTo()).contains("page_generate_from_plan");
+        // 人工写过的正文与状态都不能被动
+        assertThat(stale.getText()).isEqualTo("图表必须绑定数据来源。");
+        assertThat(stale.getStatus()).isEqualTo(AiGenLesson.STATUS_ACTIVE);
+    }
+
+    /** 无线上码可映射的断言，派生时明确标不可度量并写清原因 */
+    @Test
+    void unmappableCheckGetsUnmeasurableNote() throws Exception {
+        when(metricRepository.findTop2000ByCreatedAtAfterOrderByCreatedAtAsc(any()))
+                .thenReturn(List.of());
+        when(evalRemoteClient.regressionLatest()).thenReturn(null);
+
+        AiGenLesson unmappable = new AiGenLesson();
+        unmappable.setId("old2");
+        unmappable.setDedupKey("eval:type:TablePro");
+        unmappable.setStatus(AiGenLesson.STATUS_ACTIVE);
+        unmappable.setText("必须包含 TablePro。");
+        when(lessonRepository.findAllByOrderByCreatedAtDesc()).thenReturn(List.of(unmappable));
+        when(lessonRepository.save(any(AiGenLesson.class))).thenAnswer(inv -> inv.getArgument(0));
+
+        miner().mine(7);
+
+        assertThat(unmappable.getTargetCodes()).isEmpty();
+        assertThat(unmappable.getEffectNote()).isNotBlank();
+    }
+
     @Test
     void mapsCheckNamesToKinds() {
         assertThat(LessonMinerServiceImpl.kindOfCheck("child:Tabs>TabPanelPage"))

@@ -75,7 +75,7 @@ public class LessonServiceImpl implements LessonService {
         Map<String, Integer> verdicts = new LinkedHashMap<>();
         for (String verdict : List.of(AiGenLesson.VERDICT_PENDING, AiGenLesson.VERDICT_EFFECTIVE,
                 AiGenLesson.VERDICT_NO_EFFECT, AiGenLesson.VERDICT_WORSE,
-                AiGenLesson.VERDICT_UNKNOWN)) {
+                AiGenLesson.VERDICT_UNMEASURABLE, AiGenLesson.VERDICT_UNKNOWN)) {
             verdicts.put(verdict, 0);
         }
         for (AiGenLesson row : repository.findByStatusOrderByCreatedAtDesc(AiGenLesson.STATUS_ACTIVE)) {
@@ -267,6 +267,7 @@ public class LessonServiceImpl implements LessonService {
                 ? null
                 : Math.round((lesson.getEffectRate() - lesson.getBaselineRate()) * 10000d) / 10000d);
         row.put("verdict", lesson.getVerdict());
+        row.put("effectNote", lesson.getEffectNote());
         row.put("verdictAt", lesson.getVerdictAt());
         row.put("decidedBy", lesson.getDecidedBy());
         row.put("createdAt", lesson.getCreatedAt());

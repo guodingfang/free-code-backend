@@ -81,9 +81,13 @@ public class LessonEffectServiceImpl implements LessonEffectService {
                 continue;
             }
             if (lesson.getTargetCodes() == null || lesson.getTargetCodes().isEmpty()) {
-                // 没有目标码就没有可度量的对象（例如"评测断言"类规则）：
-                // 给 unknown 而不是 no_effect，后者的语义是"测过且没用"。
-                lesson.setVerdict(AiGenLesson.VERDICT_UNKNOWN);
+                // 没有目标码 = 没有可度量的对象（需求类断言在线上没有对应码）。
+                // 给 unmeasurable 而不是 pending：pending 的语义是"样本还不够"，
+                // 会让人一直等一个永远不会来的结论。这才是诚实的表示。
+                lesson.setVerdict(AiGenLesson.VERDICT_UNMEASURABLE);
+                if (lesson.getEffectNote() == null) {
+                    lesson.setEffectNote("该规则没有可度量的线上错误码，请用评测两臂对照判断");
+                }
                 lesson.setVerdictAt(now);
                 lessonRepository.save(lesson);
                 pending++;
@@ -91,14 +95,18 @@ public class LessonEffectServiceImpl implements LessonEffectService {
             }
             checked++;
 
-            Window baseline = window(rows, activatedAt.minusDays(BASELINE_DAYS), activatedAt);
-            Window injected = window(rows, activatedAt, now, lesson.getId());
+            Window baseline = window(rows, activatedAt.minusDays(BASELINE_DAYS), activatedAt,
+                    null, lesson.getTargetCodes());
+            Window injected = window(rows, activatedAt, now, lesson.getId(), lesson.getTargetCodes());
 
-            lesson.setInjectionCount(injected.hit);
-            if (injected.hit < minSamples || baseline.total == 0) {
+            // 样本量 = 注入了这条规则的**样本数**，不是命中的错误数。
+            // 早先这里写的是 injected.hit，于是"40 次注入里 4 次出错"会被当成
+            // 只有 4 个样本 → 永远 pending。这个错误很难发现：数字看起来很小但很合理。
+            lesson.setInjectionCount(injected.total);
+            if (injected.total < minSamples || baseline.total == 0) {
                 lesson.setVerdict(AiGenLesson.VERDICT_PENDING);
                 lesson.setVerdictAt(now);
-                lesson.setEffectSamples(injected.hit);
+                lesson.setEffectSamples(injected.total);
                 lessonRepository.save(lesson);
                 pending++;
                 continue;
@@ -112,7 +120,7 @@ public class LessonEffectServiceImpl implements LessonEffectService {
 
             lesson.setBaselineRate(round(baseRate));
             lesson.setEffectRate(round(effectRate));
-            lesson.setEffectSamples(injected.hit);
+            lesson.setEffectSamples(injected.total);
             lesson.setVerdictAt(now);
             lesson.setVerdict(verdictOf(delta, threshold));
             switch (lesson.getVerdict()) {
@@ -140,12 +148,13 @@ public class LessonEffectServiceImpl implements LessonEffectService {
     }
 
     /**
-     * 统计一个时间窗内的"目标错误发生情况"。
+     * 统计一个时间窗内的「目标错误发生情况」。
      *
      * @param lessonId 非空时只统计注入了这条规则的样本；为空时统计全部
+     * @param targets  目标码；只算**这些码**命中，不是"任意错误"
      */
     private static Window window(List<AiGenMetric> rows, LocalDateTime from,
-                                 LocalDateTime to, String lessonId) {
+                                 LocalDateTime to, String lessonId, List<String> targets) {
         Window window = new Window();
         if (rows == null) {
             return window;
@@ -162,15 +171,11 @@ public class LessonEffectServiceImpl implements LessonEffectService {
                 continue;
             }
             window.total++;
-            if (hitTarget(row)) {
+            if (hitTarget(row, targets)) {
                 window.hit++;
             }
         }
         return window;
-    }
-
-    private static Window window(List<AiGenMetric> rows, LocalDateTime from, LocalDateTime to) {
-        return window(rows, from, to, null);
     }
 
     private static boolean injected(AiGenMetric row, String lessonId) {
@@ -180,11 +185,27 @@ public class LessonEffectServiceImpl implements LessonEffectService {
     /**
      * 这条样本是否发生了目标错误。
      * <p>
-     * 只看 {@code errorCodes}：失败样本（超时/空响应）根本没有 errorCodes，
-     * 把它们算成"发生了目标错误"会让规则看起来永远无效，从而被误退役。
+     * <b>必须按码匹配</b>：早期实现是"errorCodes 非空即算命中"，
+     * 于是度量的其实是"任意错误率"，而不是"这条规则针对的那个错误"。
+     * 后果是任何无关错误都会稀释结论 —— 一条针对 NO_DATA_BINDING 的规则，
+     * 会因为别处多了几个 PROP_TYPE 而看起来"没用"。
+     * <p>
+     * 失败样本（超时/空响应）没有 errorCodes，天然不算命中：
+     * 把它们算进来会让规则永远无效，从而被误退役。
      */
-    private static boolean hitTarget(AiGenMetric row) {
-        return row.getErrorCodes() != null && !row.getErrorCodes().isEmpty();
+    private static boolean hitTarget(AiGenMetric row, List<String> targets) {
+        if (row.getErrorCodes() == null || row.getErrorCodes().isEmpty()) {
+            return false;
+        }
+        if (targets == null || targets.isEmpty()) {
+            return false;
+        }
+        for (String code : row.getErrorCodes()) {
+            if (code != null && targets.contains(code.trim())) {
+                return true;
+            }
+        }
+        return false;
     }
 
     private static String verdictOf(double delta, double threshold) {

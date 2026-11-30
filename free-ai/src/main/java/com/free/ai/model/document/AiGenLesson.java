@@ -76,7 +76,20 @@ public class AiGenLesson {
     public static final String VERDICT_EFFECTIVE = "effective";
     public static final String VERDICT_NO_EFFECT = "no_effect";
     public static final String VERDICT_WORSE = "worse";
+    /**
+     * 测过但无法判定（老数据的兜底值，新数据不再产生）。
+     * <p>
+     * 与 {@link #VERDICT_UNMEASURABLE} 的区别：这个表示"有目标码但算不出结论"，
+     * 那个表示"根本没有可度量的对象"。混用会让人以为"再等等就有结论了"。
+     */
     public static final String VERDICT_UNKNOWN = "unknown";
+    /**
+     * 不可度量：这条规则的目标在线上没有对应错误码（典型是需求类断言）。
+     * <p>
+     * 它不是失败，也不是"还没观察够"。这类规则的效果只能靠**两臂对照**证明，
+     * 单条相关的口径对它不适用 —— 必须显式区分，否则人一直在等一个不会来的结论。
+     */
+    public static final String VERDICT_UNMEASURABLE = "unmeasurable";
 
     // ---------------------------------------------------------------- layer
 
@@ -118,8 +131,23 @@ public class AiGenLesson {
      */
     private String text;
 
-    /** 目标错误码：效果回写按它算"注入组的该错误发生率" */
+    /**
+     * 目标错误码：效果回写按它算「注入组的**该**错误发生率」。
+     * <p>
+     * ⚠️ 只有能映射到线上校验码的规则才有值。需求类断言（{@code type:} / {@code field:} /
+     * {@code api:} 等）在线上根本没有对应码 —— 它们只能靠两臂对照衡量。
+     * 没有目标码时 {@link #verdict} 会给 {@code unmeasurable} 而**不是** {@code pending}：
+     * 后者是"还没观察够"，会让人一直等一个永远不会到来的结论。
+     */
     private List<String> targetCodes;
+
+    /**
+     * 效果不可度量时的原因（给页面直接显示）。
+     * <p>
+     * 没有它，{@code unmeasurable} 只是一个让人困惑的枚举值；
+     * 有了它，人知道该去看哪儿（"这条只能看两臂对照"）。
+     */
+    private String effectNote;
 
     /** 组件类型（如 {@code ChartPro}）；可空 */
     private String component;
@@ -152,7 +180,6 @@ public class AiGenLesson {
 
     /** 被注入过多少次：效果回写要按样本量决定是否给结论 */
     private int injectionCount;
-
     private LocalDateTime lastInjectedAt;
 
     /** 激活时该维度/该错误码的基线发生率 */

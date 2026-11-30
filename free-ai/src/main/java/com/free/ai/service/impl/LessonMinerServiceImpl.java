@@ -71,6 +71,16 @@ public class LessonMinerServiceImpl implements LessonMinerService {
         } catch (RuntimeException e) {
             log.warn("规则挖取（评测失败）失败: {}", e.getMessage());
         }
+        try {
+            // 归正一次派生字段。为什么需要单独一趟：
+            // 评测类规则的证据只来自**最新一次** run，某条规则如果这一轮没再出现，
+            // 就永远不会被刷新 —— 于是它的 targetCodes 会一直停在旧版本（比如空），
+            // 效果回写永远判 unmeasurable。dedupKey 里编码了来源与断言名，
+            // 足够在没有任何新证据的情况下把派生字段重算一遍。
+            refreshDerived();
+        } catch (RuntimeException e) {
+            log.warn("规则派生字段归正失败: {}", e.getMessage());
+        }
 
         Map<String, Object> result = new LinkedHashMap<>();
         result.put("windowDays", window);
@@ -370,7 +380,13 @@ public class LessonMinerServiceImpl implements LessonMinerService {
         // 也不知道"满足该约束"具体要写什么。这类规则的唯一价值是告诉模型已知的坑，
         // 所以正文必须是可执行的约束；用例 id 留在 evidence 里，那是给人看的。
         draft.setText(clip(evalHint(checkName)));
-        draft.setTargetCodes(List.of());
+        // 目标码：只有能映射到**线上校验码**的断言才设。
+        // 不设的后果很具体：效果回写会判 unmeasurable（而不是 pending），
+        // 人一眼就知道"这条只能看两臂对照"；如果一律留空又不说明，
+        // 所有人都会以为"再攒攒样本就有结论了"，永远等一个不会来的结果。
+        List<String> targets = targetCodesOf(checkName);
+        draft.setTargetCodes(targets);
+        draft.setEffectNote(targets.isEmpty() ? UNMEASURABLE_NOTE : null);
         draft.setWhenKeywords(List.of());
         draft.setAppliesTo(appliesToForEval(checkName));
         Map<String, Object> evidence = new LinkedHashMap<>();
@@ -466,6 +482,35 @@ public class LessonMinerServiceImpl implements LessonMinerService {
     private static final String UNKNOWN_HINT =
             "严格按用户需求的组件范围与数据绑定生成，不要多也不要少。";
 
+    /** 无线上码可度量时的说明（给人看，不是给模型看） */
+    static final String UNMEASURABLE_NOTE =
+            "该断言在线上没有对应错误码，单条效果无法度量；请用评测两臂对照判断";
+
+    /**
+     * 断言名 → 线上校验码。
+     * <p>
+     * 只映射**确实存在**的线上码（{@code PageSchemaValidator} / {@code ComponentPropsChecker}
+     * 真实产出的那几个）。映射不到就返回空列表 —— 造一个不存在的码会让效果回写
+     * 永远算不出命中，看起来像"这条规则无效"，而真相是"它根本没被度量"。
+     */
+    static List<String> targetCodesOf(String checkName) {
+        if (checkName == null) {
+            return List.of();
+        }
+        if ("hasDataSource".equals(checkName) || "dataBinding".equals(checkName)) {
+            return List.of("NO_DATA_BINDING");
+        }
+        if (checkName.startsWith("child:")) {
+            return List.of("CHILD_TYPE");
+        }
+        if (checkName.startsWith("dict:")) {
+            return List.of("UNKNOWN_DICT");
+        }
+        // type: / field: / api: / var: / series: / style: / min* / max* / forbidInventedApis
+        // 都属于"需求做没做对"，线上校验器不产出这类码 —— 它们只能靠两臂对照衡量。
+        return List.of();
+    }
+
     /**
      * 评测类规则投递到哪一层。
      * <p>
@@ -528,9 +573,13 @@ public class LessonMinerServiceImpl implements LessonMinerService {
         // 分类与投递目标跟着模板走：模板升级会把 {@code hasDataSource} 从
         // EVAL_CHECK 细化成 DATA_BINDING，投递层也随之从"含 plan"变成"不含 plan"。
         // 这些是**机器判断**，不是人的决定，所以随模板刷新。
+        // targetCodes / effectNote 同理：早期版本给评测类规则一律留空，
+        // 于是它们永远判 unmeasurable；刷新一次就能让老规则重新变得可度量。
         existing.setKind(draft.getKind());
         existing.setTier(draft.getTier());
         existing.setAppliesTo(draft.getAppliesTo());
+        existing.setTargetCodes(draft.getTargetCodes());
+        existing.setEffectNote(draft.getEffectNote());
         // 正文允许被刷新：模板变了（比如契约补充了期望类型）应该同步过去；
         // 但人工改过的正文不该被覆盖 —— decidedBy 非空且不是 auto，说明有人碰过。
         boolean humanEdited = StringUtils.hasText(existing.getDecidedBy())
@@ -540,6 +589,85 @@ public class LessonMinerServiceImpl implements LessonMinerService {
         }
         lessonRepository.save(existing);
         stats.refreshed++;
+    }
+
+    // ------------------------------------------------------------------ 派生字段归正
+
+    /** 评测类规则的投递层（需求类同时进 plan） */
+    private static final List<String> ACT_TARGETS = List.of(
+            "page_generate", "page_modify", "page_generate_from_plan", "page_repair");
+
+    private static final List<String> ACT_PLAN_TARGETS = List.of(
+            "page_generate", "page_modify", "page_generate_from_plan", "page_plan");
+
+    /**
+     * 按 dedupKey 重算 kind / tier / appliesTo / targetCodes / effectNote。
+     * <p>
+     * 只改**机器派生**字段，不碰 status / text / 人工裁决。
+     * 这样模板升级（新增映射、细化分类）对存量规则立即生效，
+     * 不需要等它们各自的证据源重新出现一次。
+     */
+    private void refreshDerived() {
+        List<AiGenLesson> all = lessonRepository.findAllByOrderByCreatedAtDesc();
+        if (all == null || all.isEmpty()) {
+            return;
+        }
+        int touched = 0;
+        for (AiGenLesson lesson : all) {
+            String key = lesson.getDedupKey();
+            if (!StringUtils.hasText(key)) {
+                continue;
+            }
+            boolean changed;
+            if (key.startsWith("eval:")) {
+                String check = key.substring("eval:".length());
+                changed = apply(lesson, kindOfCheck(check), AiGenLesson.TIER_JUDGMENT,
+                        appliesToForEval(check), targetCodesOf(check));
+            } else if (key.startsWith("metric:")) {
+                Signature signature = Signature.parse(key.substring("metric:".length()));
+                if (signature == null) {
+                    continue;
+                }
+                changed = apply(lesson, signature.code, AiGenLesson.TIER_MECHANICAL,
+                        ACT_TARGETS, List.of(signature.code));
+            } else {
+                continue;
+            }
+            if (changed) {
+                lessonRepository.save(lesson);
+                touched++;
+            }
+        }
+        if (touched > 0) {
+            log.info("规则派生字段归正：更新 {} 条", touched);
+        }
+    }
+
+    private static boolean apply(AiGenLesson lesson, String kind, String tier,
+                                 List<String> appliesTo, List<String> targetCodes) {
+        boolean changed = false;
+        if (!kind.equals(lesson.getKind())) {
+            lesson.setKind(kind);
+            changed = true;
+        }
+        if (!tier.equals(lesson.getTier())) {
+            lesson.setTier(tier);
+            changed = true;
+        }
+        if (!appliesTo.equals(lesson.getAppliesTo())) {
+            lesson.setAppliesTo(appliesTo);
+            changed = true;
+        }
+        if (!targetCodes.equals(lesson.getTargetCodes())) {
+            lesson.setTargetCodes(targetCodes);
+            changed = true;
+        }
+        String note = targetCodes.isEmpty() ? UNMEASURABLE_NOTE : null;
+        if (note == null ? lesson.getEffectNote() != null : !note.equals(lesson.getEffectNote())) {
+            lesson.setEffectNote(note);
+            changed = true;
+        }
+        return changed;
     }
 
     // ------------------------------------------------------------------ 内部类型
