@@ -143,6 +143,15 @@ public class QualityOverviewServiceImpl implements QualityOverviewService {
         view.put("schemaValid", latest.path("schemaValid").asInt(0));
         view.put("metricVersion", latest.path("metricVersion").asInt(1));
         view.put("renderInconclusive", latest.path("renderInconclusive").asInt(0));
+        // 需求符合率：唯一回答"准不准"的数字。
+        // 与 usableRate 并列展示，是因为它们回答的问题不同：
+        //   usableRate  = 页面能不能打开（9 条硬检查）
+        //   requirementRate = 有没有按需求做（expect 派生的全部断言）
+        // 实测反例：P2-G01 丢了 10 条预期，usable 仍然 true。
+        view.put("requirementRate", latest.path("requirementRate").isNull() ? null
+                : latest.path("requirementRate").asDouble());
+        view.put("requirementTotal", latest.path("requirementTotal").isNull() ? null
+                : latest.path("requirementTotal").asInt());
         // 退步用例是最该被看见的一条：上次可用、这次不可用
         view.put("regressed", textList(data.path("regressed")));
         view.put("fixed", textList(data.path("fixed")));

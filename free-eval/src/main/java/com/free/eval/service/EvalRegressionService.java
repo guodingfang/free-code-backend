@@ -26,6 +26,18 @@ public interface EvalRegressionService {
      */
     Map<String, Object> latest(int limit);
 
+    /**
+     * 两次 run 的对照（两臂）。
+     * <p>
+     * 这是唯一能回答"规则/变体到底有没有让生成变好"的入口：
+     * 同一份题库、同一份 prompt，只有"注不注入"这一处不同。
+     * 只比较**两次都测过**的用例 —— 只跑了一部分时，没测到的不算退步。
+     *
+     * @param baselineRunId 基线臂（{@code lessonMode=off}）
+     * @param candidateRunId 候选臂（{@code lessonMode=auto}）
+     */
+    Map<String, Object> compare(String baselineRunId, String candidateRunId);
+
     /** 单次 run 的逐用例可用明细（看某次为什么掉） */
     List<Map<String, Object>> cases(String runId);
 }

@@ -75,7 +75,14 @@ class PagePlanServiceTest {
                 referencePageClient, draftRepository, aiJson,
                 new UpstreamErrorMapper(),
                 new PagePlanResourceBuilder(aiJson, properties, metricsClient, resourceClient),
-                aiImageService);
+                aiImageService,
+                // 规划层的规则注入网关：默认不返回任何规则，本用例只关心规划本身
+                new com.free.ai.semantic.AssetGateway(
+                        new com.free.ai.semantic.LessonSelector(
+                                org.mockito.Mockito.mock(
+                                        com.free.ai.repository.AiGenLessonRepository.class),
+                                properties),
+                        properties));
 
         when(catalogProvider.fetchCatalog()).thenReturn(aiJson.read("[{\"type\":\"line-chart\"}]"));
         when(resourceClient.snapshot()).thenReturn(new PageResourceClient.ResourceSnapshot(

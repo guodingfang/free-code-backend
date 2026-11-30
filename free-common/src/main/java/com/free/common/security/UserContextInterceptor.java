@@ -28,6 +28,8 @@ public class UserContextInterceptor implements HandlerInterceptor {
         EvalContext.set(request.getHeader(EvalContext.HEADER_EVAL_RUN_ID));
         // 上游追踪 id：Agent 传自己的 runId 过来，采用率上报靠它精确命中这一次生成
         TraceContext.set(request.getHeader(TraceContext.HEADER_TRACE_ID));
+        // 规则注入开关：X-Lessons=off 时整层不注入。用于"关掉之后行为必须回到基线"这条验收
+        LessonContext.set(request.getHeader(LessonContext.HEADER_LESSONS));
         return true;
     }
 
@@ -36,5 +38,6 @@ public class UserContextInterceptor implements HandlerInterceptor {
         UserContext.clear();
         EvalContext.clear();
         TraceContext.clear();
+        LessonContext.clear();
     }
 }

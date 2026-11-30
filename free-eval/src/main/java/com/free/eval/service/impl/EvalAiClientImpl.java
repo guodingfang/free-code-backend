@@ -54,6 +54,12 @@ public class EvalAiClientImpl implements EvalAiClient {
 
     @Override
     public Map<String, Object> generate(Map<String, Object> request, String evalRunId) {
+        return generate(request, evalRunId, null);
+    }
+
+    @Override
+    public Map<String, Object> generate(Map<String, Object> request, String evalRunId,
+                                        String lessonMode) {
         long started = System.currentTimeMillis();
         AtomicReference<JsonNode> done = new AtomicReference<>();
         AtomicReference<String> error = new AtomicReference<>();
@@ -68,6 +74,9 @@ public class EvalAiClientImpl implements EvalAiClient {
                     .header("X-Username", username)
                     // 让 free-ai 把埋点标成 source=eval：评测流量不能淹掉线上指标
                     .header("X-Eval-Run-Id", evalRunId == null ? "" : evalRunId)
+                    // 规则注入开关：两臂对照的唯一差别就在这个头
+                    .header("X-Lessons", lessonMode == null || lessonMode.isBlank()
+                            ? "auto" : lessonMode)
                     .bodyValue(request)
                     .retrieve()
                     .bodyToFlux(new ParameterizedTypeReference<ServerSentEvent<String>>() {

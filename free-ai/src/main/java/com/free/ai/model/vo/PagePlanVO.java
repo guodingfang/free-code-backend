@@ -40,4 +40,6 @@ public class PagePlanVO {
     private String mode;
     private Boolean vectorUsed;
     private Boolean fallback;
+    /** 本次规划注入的规则 id；排查"为什么这一版规划突然变了"时看它 */
+    private List<String> lessonIds;
 }

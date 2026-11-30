@@ -16,6 +16,7 @@ import com.free.ai.client.knowledge.ReferencePageClient;
 import com.free.ai.client.chat.MappedError;
 import com.free.ai.client.chat.UpstreamErrorMapper;
 import com.free.ai.config.AiProperties;
+import com.free.ai.model.document.AiGenLesson;
 import com.free.ai.model.document.AiPageDraftDoc;
 import com.free.ai.model.dto.PagePlanConfirmDTO;
 import com.free.ai.model.dto.PagePlanContextDTO;
@@ -28,7 +29,9 @@ import com.free.ai.repository.AiPageDraftRepository;
 import com.free.ai.scene.PagePlanScene;
 import com.free.ai.scene.PagePlanScene.ReplanAnswer;
 import com.free.ai.scene.PagePlanScene.ReplanContext;
+import com.free.ai.semantic.AssetGateway;
 import com.free.ai.support.AiJson;
+import com.free.common.security.LessonContext;
 import com.free.common.constant.ResultCode;
 import com.free.common.exception.BusinessException;
 import lombok.RequiredArgsConstructor;
@@ -38,8 +41,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.util.StringUtils;
 
 import java.time.LocalDateTime;
-import java.util.ArrayList;
-import java.util.LinkedHashMap;
+import java.util.ArrayList;import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
@@ -81,6 +83,7 @@ public class PagePlanServiceImpl implements PagePlanService {
     private final UpstreamErrorMapper errorMapper;
     private final PagePlanResourceBuilder resourceBuilder;
     private final com.free.ai.service.AiImageService aiImageService;
+    private final AssetGateway assetGateway;
 
     public PagePlanVO plan(PagePlanDTO dto, Long userId) {
         ensureConfigured();
@@ -169,6 +172,22 @@ public class PagePlanServiceImpl implements PagePlanService {
                 : new ReplanContext(parent.getId(), round, previousPlan, answers, feedback);
         List<ChatMessage> messages = planScene.buildMessages(dto, history, knowledgePayload,
                 catalog, resources, referencePages, replan);
+        // 规划阶段的规则注入。
+        // <b>为什么必须在 plan 阶段注入</b>：Agent 的 create 流程是 plan → confirm → generate，
+        // 组件组合与 dataBindings 在 plan 这一步就定死了，而且 plan 会被序列化进 generate 的
+        // context.plan。只在 generate 阶段注入，等于让模型去和"自己刚刚确认过的方案"较劲 ——
+        // 「排行要用 TablePro」这类规则在 generate 阶段说已经来不及了。
+        // 只收需求类规则（PROP_TYPE 之类不进 plan：规划不写 props，注入了纯属浪费预算）。
+        List<String> lessonIds = List.of();
+        if (LessonContext.enabled()) {
+            AssetGateway.Bundle assets = assetGateway.assemble(
+                    AiGenLesson.LAYER_PLAN, planScene.code(), effectiveMessage, null, null);
+            if (!assets.isEmpty()) {
+                messages = appendToLastUser(messages, assets.block());
+                lessonIds = assets.lessonIds();
+                log.info("规划注入 {} 条规则，{} 字符", lessonIds.size(), assets.chars());
+            }
+        }
         // 参考图：把最后一条 user 消息换成多模态（imageIds 为空时原样返回）
         messages = aiImageService.decorate(messages, dto.getImageIds(), userId);
         AiProperties.SceneOptions options = sceneOptions();
@@ -226,7 +245,41 @@ public class PagePlanServiceImpl implements PagePlanService {
                 .mode(retrieved.mode())
                 .vectorUsed(retrieved.vectorUsed())
                 .fallback(retrieved.fallback())
+                .lessonIds(lessonIds)
                 .build();
+    }
+
+    /**
+     * 把注入块追加到最后一条 user 消息的末尾。
+     * <p>
+     * 为什么不新起一条 user 消息：连续两条 user 消息在部分上游会被合并或截断，
+     * 而且"系统说明"夹在两条用户发言之间会让模型误以为那是用户新提的要求。
+     * 追加在同一段末尾、紧贴输出，服从度最高。
+     */
+    private static List<ChatMessage> appendToLastUser(List<ChatMessage> messages, String block) {
+        if (messages == null || messages.isEmpty() || block == null || block.isBlank()) {
+            return messages;
+        }
+        int lastUser = -1;
+        for (int i = messages.size() - 1; i >= 0; i--) {
+            if ("user".equals(messages.get(i).getRole())) {
+                lastUser = i;
+                break;
+            }
+        }
+        if (lastUser < 0) {
+            return messages;
+        }
+        ChatMessage original = messages.get(lastUser);
+        // 多模态消息不能简单拼字符串（content 是数组），只处理纯文本形态；
+        // 有图时跳过注入 —— 宁可少一次注入，也不能把图片部分弄丢。
+        if (original.hasImages()) {
+            return messages;
+        }
+        List<ChatMessage> copy = new ArrayList<>(messages);
+        copy.set(lastUser, ChatMessage.user(
+                (original.text() == null ? "" : original.text()) + "\n\n" + block));
+        return copy;
     }
 
     public PagePlanActionVO confirm(PagePlanConfirmDTO dto, Long userId) {

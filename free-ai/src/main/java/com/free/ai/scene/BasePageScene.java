@@ -56,6 +56,13 @@ public abstract class BasePageScene implements AiSceneHandler {
                     .append("。请优先只修改该元素及其必要子元素。\n\n");
         }
         user.append("用户指令：\n").append(dto.getMessage());
+        // 学到的规则 / 已知缺陷：追加在用户指令之后、作为「体系告诉模型的历史踩坑」。
+        // 位置有讲究：放在上下文 JSON 之前会被当成"数据的一部分"而不被遵守；
+        // 放在最后、紧贴输出，模型对它的服从度最高。
+        // 它**不是**新的用户需求，所以标题里必须写明这一点，否则模型会去实现它。
+        if (StringUtils.hasText(dto.getAddendum())) {
+            user.append("\n\n").append(dto.getAddendum());
+        }
         messages.add(ChatMessage.user(user.toString()));
         return messages;
     }

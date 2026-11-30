@@ -180,6 +180,49 @@ public final class EvalJudge {
     private static final Set<String> SCHEMA_CHECKS = Set.of(
             "parseOk", "schema", "validated", "errors", "truncated");
 
+    /**
+     * 需求类检查项的**名字前缀**（与 {@link ExpectAssertions#translate} 的输出一一对应）。
+     * <p>
+     * <b>为什么需要单独一个口径</b>：{@code usable} 只回答"这页能不能打开"，
+     * 它把需求类断言全划成 soft（资源名不该决定页面能不能用，这是刻意的）。
+     * 后果是「接口、变量、字段全丢掉的页面」照样算可用 —— 实测 P2-G01
+     * 丢了 10 条预期（3 个接口 + 1 个变量 + 6 个字段），{@code usable=true}。
+     * 于是"准不准"从来没被度量过，看板上的数字再准也回答不了这个问题。
+     * <p>
+     * 这里单独统计「需求符合率」：分母是 expect 派生的全部断言，分子是其中通过的条数。
+     * 它**不改变** {@code usable} / {@code schemaValid} 的语义，只是多给一个数。
+     */
+    private static final Set<String> REQUIREMENT_PREFIXES = Set.of(
+            "type:", "anyType:", "forbidden:", "child:", "series:", "forbiddenSeries:",
+            "style:", "api:", "field:", "var:", "ds:", "dict:");
+
+    /** 无前缀的需求类检查项（来自 expect 的数量与编造类断言） */
+    private static final Set<String> REQUIREMENT_EXACT = Set.of(
+            "minDataCards", "maxDataCards", "minTableColumns", "maxTableColumns",
+            "minSelectOptions", "maxChartGrids", "forbidInventedApis");
+
+    /**
+     * 这条检查项是否属于「需求符合率」。
+     * <p>
+     * 只认 {@code expect} 派生出来的断言 —— 运行时事实（parseOk/validated/errors）、
+     * 无条件绑定检查（hasDataSource/dataBinding）与渲染烟测都不算：
+     * 它们度量的是"页面合法不合法"，不是"有没有按需求做"。
+     */
+    public static boolean isRequirementCheck(String name) {
+        if (name == null || name.isBlank()) {
+            return false;
+        }
+        if (REQUIREMENT_EXACT.contains(name)) {
+            return true;
+        }
+        for (String prefix : REQUIREMENT_PREFIXES) {
+            if (name.startsWith(prefix)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
     public static String severityOf(String name, JsonNode policy) {
         return usableChecks(policy).contains(name) ? "hard" : "soft";
     }

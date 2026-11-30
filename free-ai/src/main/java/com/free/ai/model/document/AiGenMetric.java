@@ -103,6 +103,33 @@ public class AiGenMetric {
      */
     private List<String> issuePaths;
 
+    /**
+     * 跨生成稳定的问题签名，形如 {@code "PROP_TYPE|ChartPro|config.props.grids"}。
+     * <p>
+     * 与 {@link #issuePaths} 的分工：后者带元素 id（{@code /elementsMap/el_3/...}），
+     * 而 id 每次生成都变，所以它只能回答"这一次哪里错了"，无法聚簇；
+     * 这条把 id 换成组件类型、去掉路径前缀，才能回答"最近哪个组件的哪个属性总出错"。
+     * 规则挖取（{@code ai_gen_lessons}）只认这个字段 —— 没有它就没有可学的原料。
+     */
+    private List<String> issueSignatures;
+
+    /**
+     * 本次生成实际注入的规则 id（来自 {@code ai_gen_lessons}）。
+     * <p>
+     * 没有它，"注入组的错误率低于未注入组"这句话无法计算 —— 分组依据就是这一列。
+     * 空列表与 null 语义不同：{@code null}/空都表示"没注入"，但记录 null 可以区分
+     * "老数据没有这个字段"，聚合时按"未注入"处理是安全的。
+     */
+    private List<String> lessonIds;
+
+    /**
+     * 本次注入规则集的哈希（内容 + 顺序）。
+     * <p>
+     * 注入内容变化会改变生成行为，必须反映到 {@code fingerprint} 里，
+     * 否则同一条趋势线上会混进两种不同的 prompt，看起来像"质量自己波动了"。
+     */
+    private String lessonSetHash;
+
     /** 自动修复的轮数 */
     private int repairRounds;
 

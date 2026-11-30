@@ -23,7 +23,14 @@ public interface EvalAiClient {
      * @param request 生成请求（scene / message / context）
      * @param evalRunId 评测运行 id，作为 {@code X-Eval-Run-Id} 传出：
      *                  让 free-ai 的埋点标成 {@code source=eval}，不污染线上指标
+     * @param lessonMode {@code auto} / {@code off}，作为 {@code X-Lessons} 传出。
+     *                  两臂对照就是靠它：同一个题库、同一份 prompt，只有"注不注入规则"不同
      * @return {done: {...}|null, error: {code,message}|null, totalMs}
      */
-    Map<String, Object> generate(Map<String, Object> request, String evalRunId);
+    Map<String, Object> generate(Map<String, Object> request, String evalRunId, String lessonMode);
+
+    /** 不指定注入模式时按 {@code auto}：与线上行为一致 */
+    default Map<String, Object> generate(Map<String, Object> request, String evalRunId) {
+        return generate(request, evalRunId, null);
+    }
 }

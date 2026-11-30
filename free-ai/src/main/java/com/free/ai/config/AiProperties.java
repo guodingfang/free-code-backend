@@ -34,6 +34,7 @@ public class AiProperties {
     private Validation validation = new Validation();
     private Semantics semantics = new Semantics();
     private Variants variants = new Variants();
+    private Lessons lessons = new Lessons();
 
     @Data
     public static class Provider {
@@ -284,5 +285,38 @@ public class AiProperties {
         private int adoptThreshold = 1;
         /** A/B 每组跑几条用例 */
         private int abCaseCount = 3;
+    }
+
+    /**
+     * 学到的规则（{@code ai_gen_lessons}）。
+     * <p>
+     * 与变体的分工：变体是「人写整段 + A/B 验证」；规则是「机器挖单条 + 目标码度量」。
+     * 变体的 A/B 只跑 3 条题（{@code abCaseCount}），分辨不出 2pt 级别的改善；
+     * 规则走的是"线上注入组 vs 未注入组"的大样本对比，才能看出单条有没有用。
+     * <p>
+     * 两者在注入时互斥去重，所以同时开启不会出现"同一句话被说两遍"。
+     */
+    @Data
+    public static class Lessons {
+        /** 总开关：关掉后任何规则都不注入（一键回到基线行为） */
+        private boolean enabled = true;
+        /** 单层最多注入几条 */
+        private int maxLessons = 5;
+        /** act/plan 层注入内容总字符上限 */
+        private int maxInjectChars = 1200;
+        /** reason 层（ReAct 决策消息）的字符上限：决策只用 256 token 输出，不能挤占它 */
+        private int maxReasonChars = 600;
+        /** 自动启用的最少证据条数（只有 mechanical 类会自动启用） */
+        private int autoActivateMinCount = 5;
+        /** 自动启用的最少观察天数：一天的样本不足以排除偶然 */
+        private int autoActivateMinDays = 2;
+        /** 效果回写的最少样本数（注入组） */
+        private int effectMinSamples = 30;
+        /** 效果回写的显著幅度：2pt，与建议队列的 MIN_EFFECT 保持一致 */
+        private double effectThreshold = 0.02;
+        /** 规则集缓存时长：每次生成都要读，但改一条规则不该等太久才生效 */
+        private Duration cacheTtl = Duration.ofSeconds(30);
+        /** 挖取窗口（天） */
+        private int mineDays = 7;
     }
 }

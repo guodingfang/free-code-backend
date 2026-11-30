@@ -44,4 +44,16 @@ public class AiEvalRegressionController {
         }
         return R.ok(java.util.Map.of("list", evalRegressionService.cases(runId)));
     }
+
+    @Operation(summary = "两臂对照（开/关规则、或任意两次 run）",
+            description = "a=基线臂、b=候选臂；只比两次都测过的用例。"
+                    + "返回 usableDelta / requirementDelta / fixed / regressed / verdict。"
+                    + "这是唯一能证明「改动真的让生成变好」的入口 —— 其余都是相关性")
+    @GetMapping("/compare")
+    public R<?> compare(@RequestParam String a, @RequestParam String b) {
+        if (!StringUtils.hasText(a) || !StringUtils.hasText(b)) {
+            return R.fail(ResultCode.PARAM_ERROR, "a / b 都要给（两次 runId）");
+        }
+        return R.ok(evalRegressionService.compare(a, b));
+    }
 }

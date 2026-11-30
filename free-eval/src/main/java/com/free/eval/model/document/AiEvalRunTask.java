@@ -61,6 +61,19 @@ public class AiEvalRunTask {
      */
     private String variantId;
 
+    /**
+     * 规则注入模式：{@code auto}（默认，注入学到的规则）/ {@code off}（不注入）。
+     * <p>
+     * <b>为什么这是一个任务级参数</b>：要证明"规则真的改善了生成"，
+     * 唯一站得住的做法是同一批题跑两臂（开 / 关），再比差值。
+     * 把这组两臂跑成两次独立任务、靠人肉记住"哪次是开着的"，
+     * 迟早会把两组数据混在一起 —— 那样得出的结论比没有结论更糟。
+     */
+    private String lessonMode;
+
+    public static final String LESSON_AUTO = "auto";
+    public static final String LESSON_OFF = "off";
+
     /** 要跑的 caseId 列表（JSON 数组）；空数组表示全集 */
     private String caseIdsJson;
 

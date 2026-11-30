@@ -142,11 +142,26 @@ public class EvalExecutorService {
     private static boolean hasTask(Map<String, Object> claimed) {
         return claimed != null && claimed.get("task") instanceof Map<?, ?>;
     }
+
+    /**
+     * 本次任务跑的是哪一臂。
+     * <p>
+     * 默认 {@code auto} 而不是 {@code off}：漏传时按"照常注入"处理，
+     * 与线上行为一致；如果默认成 off，一个漏传就会让所有人以为"规则没生效"。
+     */
+    private static String lessonModeOf(Map<String, Object> claimed) {
+        Object raw = claimed == null ? null : claimed.get("lessonMode");
+        String value = raw == null ? "" : String.valueOf(raw).trim().toLowerCase();
+        return AiEvalRunTask.LESSON_OFF.equals(value)
+                ? AiEvalRunTask.LESSON_OFF : AiEvalRunTask.LESSON_AUTO;
+    }
     /** 跑完一个任务：逐条生成 → 判定 → 汇总 → 落库 → 报终态 */
     @SuppressWarnings("unchecked")
     private void execute(Map<String, Object> claimed) {
         String taskId = String.valueOf(claimed.get("taskId"));
         String mode = String.valueOf(claimed.getOrDefault("mode", AiEvalRunTask.MODE_STRUCT));
+        // 规则注入模式跟着任务走：两臂对照的唯一差别就是这一个值
+        String lessonMode = lessonModeOf(claimed);
         // A/B 是两臂对比，指标口径与单臂不同（累计 errors/warnings，不是"可用率"）
         if (AiEvalRunTask.MODE_AB.equals(mode)) {
             executeAb(taskId, claimed);
@@ -172,7 +187,7 @@ public class EvalExecutorService {
 
             Map<String, Object> runResult;
             try {
-                runResult = aiClient.generate(buildRequest(sample), runId);
+                runResult = aiClient.generate(buildRequest(sample), runId, lessonMode);
             } catch (RuntimeException e) {
                 runResult = new LinkedHashMap<>();
                 runResult.put("done", null);
@@ -201,7 +216,7 @@ public class EvalExecutorService {
                     "stage", EvalStage.GENERATE, "stageText", "已完成 " + caseId));
         }
 
-        ObjectNode payload = buildPayload(runId, caseResults);
+        ObjectNode payload = buildPayload(runId, caseResults, lessonMode);
         persistRun(runId, payload);
         taskService.report(taskId, runnerId, Map.of("status", "succeeded", "runId", runId,
                 "done", done, "total", samples.size(), "stage", EvalStage.DONE, "stageText", "完成"));
@@ -240,13 +255,13 @@ public class EvalExecutorService {
         try {
             taskService.report(taskId, runnerId, Map.of("stage", EvalStage.AB_BASELINE, "stageText", "臂A（基线，不注入）", "done", 0));
             variantClient.decide(variantId, "test", runId);
-            baseline = runArm(samples, runId);
+            baseline = runArm(samples, runId, lessonModeOf(claimed));
 
             taskService.report(taskId, runnerId, Map.of("stage", EvalStage.AB_CANDIDATE,
                     "stageText", "臂B（候选，注入）",
                     "done", samples.size()));
             variantClient.decide(variantId, "adopt", runId);
-            candidate = runArm(samples, runId);
+            candidate = runArm(samples, runId, lessonModeOf(claimed));
         } catch (RuntimeException e) {
             log.warn("A/B 执行中断 taskId={}: {}", taskId, e.getMessage());
             taskService.report(taskId, runnerId, Map.of("status", "failed",
@@ -278,7 +293,8 @@ public class EvalExecutorService {
     }
 
     /** 跑一臂：逐条生成并累计 errors / warnings / 未通过校验数 / 生成失败数 */
-    private Map<String, Object> runArm(List<Map<String, Object>> samples, String runId) {
+    private Map<String, Object> runArm(List<Map<String, Object>> samples, String runId,
+                                       String lessonMode) {
         int errors = 0;
         int warnings = 0;
         int invalid = 0;
@@ -286,7 +302,7 @@ public class EvalExecutorService {
         for (Map<String, Object> sample : samples) {
             Map<String, Object> result;
             try {
-                result = aiClient.generate(buildRequest(sample), runId);
+                result = aiClient.generate(buildRequest(sample), runId, lessonMode);
             } catch (RuntimeException e) {
                 failed++;
                 continue;
@@ -539,6 +555,23 @@ public class EvalExecutorService {
         row.put("usable", failedHard.isEmpty());
         row.put("failed", failed);
         row.put("observations", observations);
+        // 需求符合率：expect 派生断言里通过了几条。
+        // 与 usable 是两个完全不同的问题 —— "能不能打开" vs "有没有按需求做"。
+        Map<String, Object> requirement = new LinkedHashMap<>();
+        int requirementTotal = 0;
+        int requirementPassed = 0;
+        for (EvalJudge.Issue issue : issues) {
+            if (!EvalJudge.isRequirementCheck(issue.name())) {
+                continue;
+            }
+            requirementTotal++;
+            if (issue.ok()) {
+                requirementPassed++;
+            }
+        }
+        requirement.put("total", requirementTotal);
+        requirement.put("passed", requirementPassed);
+        row.put("requirementChecks", requirement);
         row.put("latencyMs", runResult.get("totalMs"));
         row.put("failedHardChecks", failedHard);
         // 渲染三态：前端靠它区分「没验证过」与「验证失败」。
@@ -585,12 +618,24 @@ public class EvalExecutorService {
         return "not_run";
     }
 
-    /** 汇总成与历史 publish 同构的 payload，看板与回归都按这个结构读 */
-    private ObjectNode buildPayload(String runId, List<Map<String, Object>> caseResults) {        int total = caseResults.size();
+    /**
+     * 汇总成与历史 publish 同构的 payload，看板与回归都按这个结构读。
+     * <p>
+     * 包级可见是为了单测能直接验证聚合口径（需求符合率的分母是"断言条数"而不是"用例数"）。
+     */
+    ObjectNode buildPayload(String runId, List<Map<String, Object>> caseResults,
+                            String lessonMode) {        int total = caseResults.size();
         int passed = (int) caseResults.stream().filter(c -> Boolean.TRUE.equals(c.get("schemaValid"))).count();
         int usable = (int) caseResults.stream().filter(c -> Boolean.TRUE.equals(c.get("usable"))).count();
         int observationGaps = caseResults.stream()
                 .mapToInt(c -> ((List<?>) c.getOrDefault("observations", List.of())).size()).sum();
+
+        // 需求符合率：分母是 expect 派生断言的总条数（跨用例累加），不是在"用例数"里算。
+        // 用条数而不是用例数，是因为有的题 15 条断言、有的题 1 条：
+        // 按用例平均会让只有 1 条断言的简单题和 15 条的复杂题同权，读起来偏乐观。
+        int[] requirement = requirementTotals(caseResults);
+        int requirementTotal = requirement[0];
+        int requirementPassed = requirement[1];
 
         ObjectNode root = JsonNodeFactory.instance.objectNode();
         root.put("runId", runId);
@@ -600,14 +645,51 @@ public class EvalExecutorService {
         schema.put("failed", total - passed);
         schema.put("usable", usable);
         schema.put("usableRate", total == 0 ? 0d : Math.round(usable * 1000d / total) / 1000d);
-        schema.put("metricVersion", 2);
+        schema.put("metricVersion", 4);
+        // 这次跑的是哪一臂。没有它，两次任务的结果混在一起就看不出差别来自哪里。
+        schema.put("lessonMode", lessonMode == null ? AiEvalRunTask.LESSON_AUTO : lessonMode);
         schema.put("observationGaps", observationGaps);
+        // 需求符合率：null 表示"这次没有任何需求类断言"（例如只跑了纯结构断言的历史用例集），
+        // 不能写成 0 —— 0 会被读成"需求全没满足"，而真相是"没测"。
+        if (requirementTotal == 0) {
+            schema.putNull("requirementRate");
+        } else {
+            schema.put("requirementRate",
+                    Math.round(requirementPassed * 1000d / requirementTotal) / 1000d);
+        }
+        schema.put("requirementTotal", requirementTotal);
+        schema.put("requirementPassed", requirementPassed);
         schema.put("generatedAt", LocalDateTime.now().toString());
         ArrayNode cases = schema.putArray("cases");
         for (Map<String, Object> item : caseResults) {
             cases.add(evalJson.valueToTree(item));
         }
         return root;
+    }
+
+    /**
+     * 汇总需求类断言：返回 {@code [total, passed]}。
+     * <p>
+     * 抽出来是为了能被单测直接验证「分母到底是什么」：
+     * 分母是断言条数，不是用例数 —— 11 条题里有的题 15 条断言、有的题 1 条，
+     * 按用例平均会让简单题和复杂题同权，读起来系统性偏乐观。
+     */
+    static int[] requirementTotals(List<Map<String, Object>> caseResults) {
+        int total = 0;
+        int passed = 0;
+        if (caseResults == null) {
+            return new int[]{0, 0};
+        }
+        for (Map<String, Object> item : caseResults) {
+            if (item == null) {
+                continue;
+            }
+            if (item.get("requirementChecks") instanceof Map<?, ?> map) {
+                total += map.get("total") instanceof Number n ? n.intValue() : 0;
+                passed += map.get("passed") instanceof Number n ? n.intValue() : 0;
+            }
+        }
+        return new int[]{total, passed};
     }
 
     private void persistRun(String runId, ObjectNode payload) {

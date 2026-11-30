@@ -135,6 +135,7 @@ public class EvalRunTaskServiceImpl implements EvalRunTaskService {
         task.setVariantId(variantId);
         task.setCaseIdsJson(writeIds(caseIds));
         task.setRepeat(repeat);
+        task.setLessonMode(lessonModeOf(body));
         task.setTotal(total);
         task.setDone(0);
         task.setStage(EvalStage.QUEUED);
@@ -416,6 +417,9 @@ public class EvalRunTaskServiceImpl implements EvalRunTaskService {
         result.put("variantId", task.getVariantId());
         result.put("caseIds", readIds(task.getCaseIdsJson()));
         result.put("repeat", task.getRepeat());
+        // 规则注入模式：两臂对照靠它区分"哪一次是开着的"，前端也要能显示
+        result.put("lessonMode", task.getLessonMode() == null
+                ? AiEvalRunTask.LESSON_AUTO : task.getLessonMode());
         result.put("total", task.getTotal());
         result.put("done", task.getDone());
         // stage 归一化后再返回：老数据里可能有漂移时代的死值（drift/apply/publish），
@@ -502,8 +506,22 @@ public class EvalRunTaskServiceImpl implements EvalRunTaskService {
         return requested.equals(taskMode);
     }
 
-    private static List<String> caseIdsOf(Map<String, Object> body) {
-        List<String> result = new ArrayList<>();
+    /**
+     * 规则注入模式：只接受 {@code auto} / {@code off}，其余一律按 {@code auto}。
+     * <p>
+     * 打错一个值不该让"关掉规则"这件事静默失效 —— 那会让人以为跑了对照组，
+     * 实际两臂都开着，结论直接作废。
+     */
+    private static String lessonModeOf(Map<String, Object> body) {
+        String raw = body == null ? null : text(body.get("lessonMode"));
+        if (raw == null || raw.isBlank()) {
+            return AiEvalRunTask.LESSON_AUTO;
+        }
+        return raw.trim().toLowerCase().equals(AiEvalRunTask.LESSON_OFF)
+                ? AiEvalRunTask.LESSON_OFF : AiEvalRunTask.LESSON_AUTO;
+    }
+
+    private static List<String> caseIdsOf(Map<String, Object> body) {        List<String> result = new ArrayList<>();
         if (body == null) {
             return result;
         }

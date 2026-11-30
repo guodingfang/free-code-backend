@@ -1,0 +1,31 @@
+feat(quality): 自成长注入闭环——失败签名→规则→三层注入→双跑验证
+
+把「质量信号 → 生成行为改变」这条管道修通，并用同题双跑证明它有效。
+
+观测（P0）
+- IssueSignatures：把校验问题压成 跨生成稳定 的签名（组件+属性），
+  issuePaths 带元素 id 无法聚簇，"哪个属性总错"一直做不出来
+- ai_gen_metrics 加 issueSignatures / lessonIds / lessonSetHash
+
+度量（P1）
+- 新增 requirementRate（需求符合率）：按断言条数计分，回答"准不准"
+- usableRate 语义不变；metricVersion 冻结到 4
+
+规则台账（P2）
+- ai_gen_lessons：kind/tier/status/evidence/verdict，dedupKey 唯一
+- 挖取四来源，幂等；契约查不到期望类型就不生成规则；不重置人工裁决
+
+三层注入（P3/P4）
+- act：BasePageScene 追加「已知缺陷」块，@JsonIgnore 的 addendum 承载
+- plan：PagePlanServiceImpl 单独注入（组件组合在 plan 就定了）
+- 预算超限整条丢弃，不截半句；X-Lessons: off 一键回基线
+
+效果与证明（P5/P6）
+- LessonEffectService：注入组 vs 基线组，2pt 阈值，变差自动退役
+- free-eval 任务加 lessonMode，X-Lessons 透传；新增 regression/compare
+
+顺带修掉两个污染源
+- 变体注入不再改写 dto.message：持久化消息与范例池检索键回到用户原话
+- fingerprint 加入 lessonSetHash / variantSetHash：注入变了趋势就断线
+
+测试：free-ai 254 / free-eval 104 全绿

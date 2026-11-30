@@ -32,8 +32,16 @@ public class EvalRegressionServiceImpl implements EvalRegressionService {
     private final AiEvalRunRepository runRepository;
     private final EvalJson EvalJson;
 
-    /** 当前判据口径版本；与脚本 publish 时写的 metricVersion 对齐 */
-    private static final int CURRENT_METRIC_VERSION = 2;
+    /**
+     * 当前判据口径版本；与执行器 publish 时写的 metricVersion 对齐。
+     * <p>
+     * 4：新增 {@code requirementRate}（需求符合率）。<b>usableRate 的语义没有变</b>，
+     * 但口径版本是一次性冻结的依据，凡是"新增了一个能决定结论的字段"就必须 bump ——
+     * 否则升级前后会被画在同一条线上，而旧点里根本没有这个字段。
+     * 代价是升级后第一次对比会返回 {@code crossMetricVersion=true}（不给 delta），
+     * 这一次的"无法比较"是诚实的结果，不是故障。
+     */
+    private static final int CURRENT_METRIC_VERSION = 4;
 
     @Override
     public Map<String, Object> latest(int limit) {
@@ -160,6 +168,132 @@ public class EvalRegressionServiceImpl implements EvalRegressionService {
     }
 
     @Override
+    public Map<String, Object> compare(String baselineRunId, String candidateRunId) {
+        Map<String, Object> result = new LinkedHashMap<>();
+        JsonNode baseline = schemaNode(baselineRunId);
+        JsonNode candidate = schemaNode(candidateRunId);
+        result.put("baselineRunId", baselineRunId);
+        result.put("candidateRunId", candidateRunId);
+        if (baseline == null || candidate == null) {
+            result.put("comparable", false);
+            result.put("note", baseline == null
+                    ? "基线 run 不存在或 payload 损坏" : "候选 run 不存在或 payload 损坏");
+            return result;
+        }
+        result.put("baselineLessonMode", baseline.path("lessonMode").asText("auto"));
+        result.put("candidateLessonMode", candidate.path("lessonMode").asText("auto"));
+        result.put("baselineMetricVersion", baseline.path("metricVersion").asInt(1));
+        result.put("candidateMetricVersion", candidate.path("metricVersion").asInt(1));
+
+        // 只比两次都测过的用例。只跑了一部分时，没测到的不能算退步 ——
+        // 这是上一版实现踩过的坑：跑一条调试用例，看板立刻标红"1 条用例退步"。
+        Map<String, CasePoint> baseCases = casePoints(baseline);
+        Map<String, CasePoint> candCases = casePoints(candidate);
+        Set<String> comparable = new LinkedHashSet<>(baseCases.keySet());
+        comparable.retainAll(candCases.keySet());
+        if (comparable.isEmpty()) {
+            result.put("comparable", false);
+            result.put("note", "两次 run 没有共同测过的用例，无法对照");
+            return result;
+        }
+
+        List<String> fixed = new ArrayList<>();
+        List<String> regressed = new ArrayList<>();
+        for (String id : comparable) {
+            boolean wasUsable = baseCases.get(id).usable;
+            boolean isUsable = candCases.get(id).usable;
+            if (!wasUsable && isUsable) {
+                fixed.add(id);
+            } else if (wasUsable && !isUsable) {
+                regressed.add(id);
+            }
+        }
+        fixed.sort(String::compareTo);
+        regressed.sort(String::compareTo);
+
+        int baseUsable = 0;
+        int candUsable = 0;
+        int baseReqTotal = 0;
+        int baseReqPassed = 0;
+        int candReqTotal = 0;
+        int candReqPassed = 0;
+        for (String id : comparable) {
+            if (baseCases.get(id).usable) {
+                baseUsable++;
+            }
+            if (candCases.get(id).usable) {
+                candUsable++;
+            }
+            baseReqTotal += baseCases.get(id).requirementTotal;
+            baseReqPassed += baseCases.get(id).requirementPassed;
+            candReqTotal += candCases.get(id).requirementTotal;
+            candReqPassed += candCases.get(id).requirementPassed;
+        }
+        int size = comparable.size();
+        result.put("comparable", true);
+        result.put("comparableCases", size);
+        result.put("baselineUsable", baseUsable);
+        result.put("candidateUsable", candUsable);
+        result.put("usableDelta", round((double) (candUsable - baseUsable) / size));
+        result.put("fixed", fixed);
+        result.put("regressed", regressed);
+        // 需求符合率按**断言条数**聚合（与执行器同口径），不是按用例平均
+        result.put("baselineRequirementRate",
+                baseReqTotal == 0 ? null : round((double) baseReqPassed / baseReqTotal));
+        result.put("candidateRequirementRate",
+                candReqTotal == 0 ? null : round((double) candReqPassed / candReqTotal));
+        if (baseReqTotal > 0 && candReqTotal > 0) {
+            result.put("requirementDelta", round(
+                    (double) candReqPassed / candReqTotal - (double) baseReqPassed / baseReqTotal));
+        } else {
+            result.put("requirementDelta", null);
+        }
+        result.put("verdict", verdictOf(fixed.size(), regressed.size()));
+        return result;
+    }
+
+    /**
+     * 两臂裁决。
+     * <p>
+     * 判据保守到近乎苛刻：有退步就直接判 {@code worse}，不因为"净胜"而放过 ——
+     * 一条错规则会跟随之后**每一次**生成，而"多修好一条题"在 11 条题里只有 9pt。
+     * 宁可错过一个有效改动，也不要引入一个回退。
+     */
+    private static String verdictOf(int fixed, int regressed) {
+        if (regressed > 0) {
+            return "worse";
+        }
+        if (fixed > 0) {
+            return "effective";
+        }
+        return "no_effect";
+    }
+
+    /** 逐用例的关键结果（对照只需要这几项） */
+    private record CasePoint(boolean usable, int requirementTotal, int requirementPassed) {
+    }
+
+    private static Map<String, CasePoint> casePoints(JsonNode schema) {
+        Map<String, CasePoint> points = new LinkedHashMap<>();
+        JsonNode cases = schema.path("cases");
+        if (!cases.isArray()) {
+            return points;
+        }
+        for (JsonNode item : cases) {
+            String id = item.path("id").asText(null);
+            if (!StringUtils.hasText(id)) {
+                continue;
+            }
+            JsonNode requirement = item.path("requirementChecks");
+            points.put(id, new CasePoint(
+                    item.hasNonNull("usable") && item.path("usable").asBoolean(),
+                    requirement.path("total").asInt(0),
+                    requirement.path("passed").asInt(0)));
+        }
+        return points;
+    }
+
+    @Override
     public List<Map<String, Object>> cases(String runId) {
         List<Map<String, Object>> rows = new ArrayList<>();
         JsonNode schema = schemaNode(runId);
@@ -185,6 +319,14 @@ public class EvalRegressionServiceImpl implements EvalRegressionService {
                     ? textList(item.path("failedHardChecks"))
                     : hardOnly(item));
             row.put("renderStatus", item.path("renderStatus").asText(null));
+            // 需求符合率明细：前端下钻时用"几分之几"，比一个总数更能解释"差在哪"
+            JsonNode requirement = item.path("requirementChecks");
+            if (requirement.isObject()) {
+                Map<String, Object> checks = new LinkedHashMap<>();
+                checks.put("total", requirement.path("total").asInt(0));
+                checks.put("passed", requirement.path("passed").asInt(0));
+                row.put("requirementChecks", checks);
+            }
             rows.add(row);
         }
         return rows;
@@ -239,6 +381,11 @@ public class EvalRegressionServiceImpl implements EvalRegressionService {
                 schema.hasNonNull("renderInconclusive") ? schema.path("renderInconclusive").asInt() : 0);
         point.put("observationGaps",
                 schema.hasNonNull("observationGaps") ? schema.path("observationGaps").asInt() : null);
+        // 需求符合率：null 表示这次没测需求类断言（老 run 或纯结构用例集），不是 0
+        point.put("requirementRate",
+                schema.hasNonNull("requirementRate") ? round(schema.path("requirementRate").asDouble()) : null);
+        point.put("requirementTotal",
+                schema.hasNonNull("requirementTotal") ? schema.path("requirementTotal").asInt() : null);
         return point;
     }
 

@@ -37,9 +37,12 @@ import com.free.ai.semantic.BindingNormalizer;
 import com.free.ai.semantic.SchemaTreeNormalizer;
 import com.free.ai.semantic.PageStyleNormalizer;
 import com.free.ai.semantic.PlatformResourceCatalog;
+import com.free.ai.model.document.AiGenLesson;
+import com.free.ai.semantic.AssetGateway;
 import com.free.ai.semantic.GenVariantInjector;
 import com.free.ai.semantic.SemanticContextEnricher;
 import com.free.ai.support.AiJson;
+import com.free.ai.support.IssueSignatures;
 import com.free.ai.validation.PageSchemaValidator;
 import com.free.ai.validation.RepairPolicy;
 import com.free.ai.validation.ValidationIssue;
@@ -47,6 +50,7 @@ import com.free.ai.validation.ValidationResult;
 import com.free.common.constant.ResultCode;
 import com.free.common.exception.BusinessException;
 import com.free.common.security.EvalContext;
+import com.free.common.security.LessonContext;
 import com.free.common.security.TraceContext;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -87,6 +91,7 @@ public class AiChatServiceImpl implements AiChatService {
     private static final long MIN_REPAIR_TIMEOUT_MS = 30_000L;
 
     private final GenVariantInjector variantInjector;
+    private final AssetGateway assetGateway;
     private final AiProperties properties;
     private final SceneRegistry sceneRegistry;
     private final HistoryBuilder historyBuilder;
@@ -196,6 +201,12 @@ public class AiChatServiceImpl implements AiChatService {
         JsonNode referencePages = null;
         int citationCount = 0;
         int exemplarHitCount = 0;
+        // 用户原话：注入（变体/规则）只会出现在发给模型的 messages 里，
+        // 不能回写进这里 —— 它要用于持久化消息、范例池检索键与埋点里的 userPrompt。
+        String rawMessage = dto.getMessage();
+        List<String> lessonIds = List.of();
+        String lessonSetHash = null;
+        String variantSetHash = null;
         try {
             ticket = quotaService.acquire(userId);
             if (conversationRef == null) {
@@ -231,8 +242,25 @@ public class AiChatServiceImpl implements AiChatService {
                         ? referencePages.size() : 0;
                 JsonNode citations = dto.getContext().getExtra().get("citations");
                 citationCount = citations != null && citations.isArray() ? citations.size() : 0;
-                // 已采纳的自动演进变体：无变体时原样返回，不改变既有行为
-                dto.setMessage(variantInjector.apply(dto.getMessage()));
+                // 已采纳的变体：一次读取、两处使用（注入 + 与规则互斥去重）。
+                List<String> adoptedVariants = variantInjector.contents();
+                variantSetHash = variantHash(adoptedVariants);
+                // 学到的规则：与变体互斥去重后拼成一段附加说明。
+                // LessonContext=off 时整层关闭 —— 这是"关掉必须回到基线"那条验收的实现。
+                if (LessonContext.enabled()) {
+                    AssetGateway.Bundle assets = assetGateway.assemble(
+                            AiGenLesson.LAYER_ACT, scene.code(), dto.getMessage(),
+                            dto.getContext().getPageSchema(), adoptedVariants);
+                    if (!assets.isEmpty()) {
+                        dto.setAddendum(assets.block());
+                        lessonIds = assets.lessonIds();
+                        lessonSetHash = assets.hash();
+                    }
+                }
+                // 变体拼装改为「原消息 + 变体」：不再直接改写 dto.getMessage()。
+                // 直接改写会让持久化的用户消息里凭空多出一段系统指令，
+                // 而范例池又拿那条消息当检索键 —— 于是越搜越偏（既有缺陷，一并修掉）。
+                dto.setMessage(variantInjector.apply(rawMessage, adoptedVariants));
             }
 
             // 再补齐 Plan 引用到的字典项 / 数据源契约 / 指标定义
@@ -250,7 +278,8 @@ public class AiChatServiceImpl implements AiChatService {
             // 参考图：把最后一条 user 消息换成多模态（imageIds 为空时原样返回）
             messages = aiImageService.decorate(messages, dto.getImageIds(), userId);
 
-            userMessage = buildUserMessage(conversationRef, dto, scene, userId, requestedModel, promptVersion);
+            userMessage = buildUserMessage(conversationRef, rawMessage, dto, scene,
+                    userId, requestedModel, promptVersion);
             conversationService.saveMessage(userMessage);
         } catch (RuntimeException e) {
             if (ticket != null) {
@@ -278,7 +307,14 @@ public class AiChatServiceImpl implements AiChatService {
         state.messageId = new ObjectId().toHexString();
         state.sceneCode = scene.code();
         state.pageId = pageId != null ? pageId : conversationRef.getPageId();
-        state.userPrompt = dto.getMessage();
+        // 用用户原话，不是被注入改写过的 dto.message：
+        // 范例池拿它当检索键，埋点拿它做归因，两者都不该看到系统注入的文本。
+        state.userPrompt = rawMessage;
+        state.lessonIds = lessonIds;
+        state.lessonSetHash = lessonSetHash;
+        state.variantSetHash = variantSetHash;
+        // 规则注入开关在请求线程读一次：收尾线程读 ThreadLocal 只会拿到 null
+        state.lessonsMode = LessonContext.mode();
         state.moduleId = contextPreparer.moduleId(dto);
         state.selectedElementId = dto.getContext().getSelectedElementId();
         state.scene = scene;
@@ -814,7 +850,8 @@ public class AiChatServiceImpl implements AiChatService {
         return doc;
     }
 
-    private AiMessageDoc buildUserMessage(AiConversationDoc conversation, ChatStreamDTO dto,
+    private AiMessageDoc buildUserMessage(AiConversationDoc conversation, String rawMessage,
+                                          ChatStreamDTO dto,
                                           AiSceneHandler scene, Long userId,
                                           String requestedModel, String promptVersion) {
         AiMessageDoc message = new AiMessageDoc();
@@ -823,7 +860,9 @@ public class AiChatServiceImpl implements AiChatService {
         message.setUserId(String.valueOf(userId));
         message.setRole("user");
         message.setScene(scene.code());
-        message.setContent(dto.getMessage());
+        // 存用户原话：注入的变体与规则只属于"这一次发给模型的消息"，
+        // 不是用户说过的话。写进这里会让历史回放、列表预览、范例池检索键全部失真。
+        message.setContent(rawMessage);
         // 只存 id 不存 base64：历史回放不带图（见 HistoryBuilder 注释），这里仅供前端展示「本轮用过哪张图」
         message.setImageIds(dto.getImageIds());
         message.setStatus("final");
@@ -921,6 +960,10 @@ public class AiChatServiceImpl implements AiChatService {
                     metric.setErrorCodes(codes(validation.getErrors()));
                     metric.setWarningCodes(codes(validation.getWarnings()));
                     metric.setIssuePaths(issuePaths(validation.getErrors(), validation.getWarnings()));
+                    // 跨生成稳定的签名（组件类型 + 属性路径）。这是规则挖取的唯一原料：
+                    // issuePaths 带元素 id，每次生成都不同，聚不出"哪个属性总错"。
+                    metric.setIssueSignatures(IssueSignatures.of(
+                            parsed.getSchema(), validation.getErrors(), validation.getWarnings()));
                 }
             }
             // 失败样本没有校验结果：errorCount 留 0 但 outcome != success，
@@ -928,8 +971,14 @@ public class AiChatServiceImpl implements AiChatService {
 
             // promptVersion 在 StreamState 里已有（场景 handler 提供），不必再查注册表
             metric.setPromptVersion(state.promptVersion);
+            metric.setLessonIds(state.lessonIds);
+            metric.setLessonSetHash(state.lessonSetHash);
+            // 指纹要包含"这次注入了什么"：变体与规则都会改变生成行为。
+            // 早期版本只哈希 system.md，于是"注入改了但版本号没变"，
+            // 趋势线上混着两种 prompt 却看不出来 —— 那正是趋势不可信的来源之一。
             metric.setFingerprint(fingerprint(state.requestedModel, state.promptVersion,
-                    state.sceneCode, contractHash(state.componentCatalog)));
+                    state.sceneCode, contractHash(state.componentCatalog),
+                    state.lessonSetHash, state.variantSetHash));
             metric.setCreatedAt(LocalDateTime.now());
             evalGrowthService.record(metric);
         } catch (RuntimeException e) {
@@ -975,19 +1024,28 @@ public class AiChatServiceImpl implements AiChatService {
     }
 
     /**
-     * 环境指纹：只有这**四项**都相同，两次生成的指标才可直接比较。
+     * 环境指纹：只有这几项都相同，两次生成的指标才可直接比较。
      * <p>
-     * 第四项是组件契约（{@code contractHash}）。不把它算进去会出现一个很坑的假象：
-     * 修了契约、类型问题真的从 15.85% 降到 5%，但模型 / prompt / 场景都没变，
-     * 指纹不变 → 趋势不断线 → 修前修后被混成一个平均值，看起来「修了也没用」。
-     * 契约一变就换指纹，前后两段才可比。
+     * 四项之外还有两项目前**必须**算进去：
+     * <ul>
+     *   <li>{@code contractHash}：组件契约。不把它算进去会出现一个很坑的假象 ——
+     *       修了契约、类型问题真的从 15.85% 降到 5%，但模型 / prompt / 场景都没变，
+     *       指纹不变 → 趋势不断线 → 修前修后被混成一个平均值，看起来「修了也没用」。</li>
+     *   <li>{@code lessonSetHash} / {@code variantSetHash}：注入内容。这两样会直接改变
+     *       生成行为，却都不在 system.md 里，所以 {@code promptVersion} 完全感知不到。
+     *       不把它们算进指纹，就等于允许"同一版本号下混着两种不同的 prompt" ——
+     *       这正是历史上趋势不可信的原因之一。</li>
+     * </ul>
      */
     private static String fingerprint(String model, String promptVersion, String scene,
-                                      String contractHash) {
+                                      String contractHash, String lessonSetHash,
+                                      String variantSetHash) {
         String raw = (model == null ? "-" : model)
                 + "|" + (promptVersion == null ? "-" : promptVersion)
                 + "|" + (scene == null ? "-" : scene)
-                + "|" + (contractHash == null ? "-" : contractHash);
+                + "|" + (contractHash == null ? "-" : contractHash)
+                + "|" + (lessonSetHash == null ? "-" : lessonSetHash)
+                + "|" + (variantSetHash == null ? "-" : variantSetHash);
         return Integer.toHexString(raw.hashCode());
     }
 
@@ -1002,6 +1060,19 @@ public class AiChatServiceImpl implements AiChatService {
             return "-";
         }
         return Integer.toHexString(catalog.toString().hashCode());
+    }
+
+    /**
+     * 变体集合的哈希：内容 + 顺序。
+     * <p>
+     * 空集合返回 {@code null} 而不是 {@code "-"}：{@code null} 表示"这次没有变体"，
+     * 与"有变体但内容为空串"是两件事，指纹里混为一谈会让两种情况画在同一条线上。
+     */
+    private static String variantHash(java.util.List<String> contents) {
+        if (contents == null || contents.isEmpty()) {
+            return null;
+        }
+        return Integer.toHexString(String.join("\n", contents).hashCode());
     }
 
     private static List<String> codes(List<ValidationIssue> issues) {
@@ -1190,6 +1261,17 @@ public class AiChatServiceImpl implements AiChatService {
          */
         private int citationCount;
         private int exemplarHitCount;
+        /**
+         * 本轮实际注入的规则 id 与内容哈希。
+         * <p>
+         * 必须在**生成开始前**定下来：收尾时 context 已被改写，再数就数不准
+         * （与 citationCount 同一个道理）。{@code lessonSetHash} 还要写进指纹 ——
+         * 注入内容变了，两天的指标就不能直接比。
+         */
+        private List<String> lessonIds = List.of();
+        private String lessonSetHash;
+        private String variantSetHash;
+        private String lessonsMode;
         private int contextBytes;
         private int inputSchemaBytes;
         private SseEventWriter writer;
