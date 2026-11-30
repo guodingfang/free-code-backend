@@ -400,6 +400,10 @@ public class EvalGrowthServiceImpl implements EvalGrowthService {
         int withExemplarClean = 0;
         int withoutExemplar = 0;
         int withoutExemplarClean = 0;
+        int withReference = 0;
+        int withReferenceClean = 0;
+        int withoutReference = 0;
+        int withoutReferenceClean = 0;
         for (AiGenMetric row : rows) {
             if (!AiGenMetric.OUTCOME_SUCCESS.equals(outcomeOf(row))) {
                 continue;
@@ -427,6 +431,17 @@ public class EvalGrowthServiceImpl implements EvalGrowthService {
                     withoutExemplarClean++;
                 }
             }
+            if (row.getReferencePageCount() > 0) {
+                withReference++;
+                if (clean) {
+                    withReferenceClean++;
+                }
+            } else {
+                withoutReference++;
+                if (clean) {
+                    withoutReferenceClean++;
+                }
+            }
         }
         int success = withCitation + withoutCitation;
         Map<String, Object> result = new LinkedHashMap<>();
@@ -440,6 +455,14 @@ public class EvalGrowthServiceImpl implements EvalGrowthService {
         result.put("noExemplarGroupSize", withoutExemplar);
         result.put("exemplarUplift", uplift(withExemplar, withExemplarClean,
                 withoutExemplar, withoutExemplarClean));
+        // 参考页（同模块已发布页面的骨架）单独一组。
+        // 它和范例池是两条完全不同的通道：前者现在就有数据（虽然只有 1 个已发布页面），
+        // 后者根本没有读取通道。混在一组里，会出现"范例池没接，uplift 却有值"这种自相矛盾。
+        result.put("referencePageHitRate", success == 0 ? null : ratio(withReference, success));
+        result.put("referencePageGroupSize", withReference);
+        result.put("noReferencePageGroupSize", withoutReference);
+        result.put("referencePageUplift", uplift(withReference, withReferenceClean,
+                withoutReference, withoutReferenceClean));
         return result;
     }
 

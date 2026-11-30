@@ -71,24 +71,6 @@ public class AiEvalPolicy {
     private List<String> apiUrlPrefixes;
 
     /**
-     * 漂移判定阈值（0~1）：结构变化比例超过它即判「不稳定」。
-     * <p>
-     * 原来写死在 {@code scripts/eval/drift-lib.mjs} 的 {@code DEFAULT_DRIFT_THRESHOLD}。
-     * 阈值是**判据**不是算法：改一次阈值不该走「改代码 → 提交 → 部署」。
-     * 算法（怎么算这个比例）留在代码里，因为它需要单测与 review。
-     */
-    private Double driftThreshold;
-
-    /**
-     * 允许出现破坏性变更的用例 id（已知不稳定）。
-     * <p>
-     * 原来写死在 {@code drift-lib.mjs} 的 {@code DEFAULT_ALLOWED_BREAKING}。
-     * 写死的最大问题不是"改起来麻烦"，而是**没人知道有这份名单** ——
-     * 新来的同学看到 G08 一直漂移，会以为是真的回归。放进库并在页面可见，它才会被清理。
-     */
-    private List<String> allowedBreaking;
-
-    /**
      * 用例未声明 {@code maxWarnings} 时的默认值。
      * <p>
      * 原来每条用例各写一个 12 这类魔数，改口径要改 11 处。统一在这里给默认值，

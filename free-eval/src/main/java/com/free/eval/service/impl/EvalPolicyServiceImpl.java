@@ -45,17 +45,6 @@ public class EvalPolicyServiceImpl implements EvalPolicyService {
             "DataCard", "MetricCard", "ChartPro", "BarChart", "ColumnChart",
             "LineChart", "PieChart", "TablePro", "Table", "List");
 
-    /**
-     * 漂移阈值兜底值。
-     * <p>
-     * 与 {@code scripts/eval/drift-lib.mjs} 的原常量保持一致：库里有值以库为准，
-     * 这两个数字只保证「刚部署、还没写判据」时脚本仍能跑。
-     */
-    private static final Double BOOTSTRAP_DRIFT_THRESHOLD = 0.35;
-
-    /** 允许破坏性变更的用例兜底值（历史遗留，进库后应当逐步清空） */
-    private static final List<String> BOOTSTRAP_ALLOWED_BREAKING = List.of("P2-G08", "P2-G10");
-
     @Override
     public Map<String, Object> activePolicy() {
         AiEvalPolicy stored;
@@ -83,9 +72,6 @@ public class EvalPolicyServiceImpl implements EvalPolicyService {
             row.put("usableChecks", policy.getUsableChecks());
             row.put("minUsableRate", policy.getMinUsableRate());
             row.put("allowedUnusableCases", policy.getAllowedUnusableCases());
-            // 漂移口径也进版本列表：改阈值会改变历史 run 的可比性，必须能追溯
-            row.put("driftThreshold", policy.getDriftThreshold());
-            row.put("allowedBreaking", policy.getAllowedBreaking());
             row.put("updatedBy", policy.getUpdatedBy());
             row.put("createdAt", policy.getCreatedAt());
             row.put("updatedAt", policy.getUpdatedAt());
@@ -120,12 +106,7 @@ public class EvalPolicyServiceImpl implements EvalPolicyService {
         policy.setMinUsableRate(number(body.get("minUsableRate")));
         policy.setAllowedUnusableCases(stringList(body.get("allowedUnusableCases")));
         policy.setApiUrlPrefixes(stringList(body.get("apiUrlPrefixes")));
-        // 漂移阈值 / 豁免名单 / 默认告警上限：传了就覆盖，没传保留原值（null 表示用兜底）
-        Double driftThreshold = number(body.get("driftThreshold"));
-        policy.setDriftThreshold(driftThreshold == null ? null : clampThreshold(driftThreshold));
-        if (body.containsKey("allowedBreaking")) {
-            policy.setAllowedBreaking(stringList(body.get("allowedBreaking")));
-        }
+        // 默认告警上限：传了就覆盖，没传保留原值（null 表示用兜底）
         Integer maxWarnings = intOrNull(body.get("defaultMaxWarnings"));
         policy.setDefaultMaxWarnings(maxWarnings);
         policy.setUpdatedBy(username);
@@ -178,9 +159,6 @@ public class EvalPolicyServiceImpl implements EvalPolicyService {
         view.put("minUsableRate", null);
         view.put("allowedUnusableCases", List.of());
         view.put("apiUrlPrefixes", List.of());
-        // 兜底也要把这三项给出来，否则脚本读不到就得各写一份常量，等于又散回代码里
-        view.put("driftThreshold", BOOTSTRAP_DRIFT_THRESHOLD);
-        view.put("allowedBreaking", BOOTSTRAP_ALLOWED_BREAKING);
         view.put("defaultMaxWarnings", null);
         view.put("source", "bootstrap");
         view.put("note", reason + "，当前用的是内置默认判据；改库后立即以库为准");
@@ -197,10 +175,6 @@ public class EvalPolicyServiceImpl implements EvalPolicyService {
         view.put("minUsableRate", policy.getMinUsableRate());
         view.put("allowedUnusableCases", policy.getAllowedUnusableCases());
         view.put("apiUrlPrefixes", policy.getApiUrlPrefixes());
-        view.put("driftThreshold", policy.getDriftThreshold() == null
-                ? BOOTSTRAP_DRIFT_THRESHOLD : policy.getDriftThreshold());
-        view.put("allowedBreaking", policy.getAllowedBreaking() == null
-                ? BOOTSTRAP_ALLOWED_BREAKING : policy.getAllowedBreaking());
         view.put("defaultMaxWarnings", policy.getDefaultMaxWarnings());
         view.put("updatedBy", policy.getUpdatedBy());
         view.put("updatedAt", policy.getUpdatedAt());
@@ -241,14 +215,6 @@ public class EvalPolicyServiceImpl implements EvalPolicyService {
             }
         }
         return null;
-    }
-
-    /** 阈值必须落在 0~1：越界不是"更严格"，是算错（负阈值会把一切都判成稳定） */
-    private static Double clampThreshold(Double value) {
-        if (value == null) {
-            return null;
-        }
-        return Math.max(0d, Math.min(1d, value));
     }
 
     private static Integer intOrNull(Object value) {

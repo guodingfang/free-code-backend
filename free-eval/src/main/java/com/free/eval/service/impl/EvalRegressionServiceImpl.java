@@ -180,8 +180,10 @@ public class EvalRegressionServiceImpl implements EvalRegressionService {
                     ? "基线 run 不存在或 payload 损坏" : "候选 run 不存在或 payload 损坏");
             return result;
         }
-        result.put("baselineLessonMode", baseline.path("lessonMode").asText("auto"));
-        result.put("candidateLessonMode", candidate.path("lessonMode").asText("auto"));
+        // 老 payload 没有 lessonMode：给 null 而不是 "auto"。
+        // 那些 run 跑的时候还没有规则可注入，标成 auto 会让"两臂对比"看起来已经做过。
+        result.put("baselineLessonMode", textOrNull(baseline, "lessonMode"));
+        result.put("candidateLessonMode", textOrNull(candidate, "lessonMode"));
         result.put("baselineMetricVersion", baseline.path("metricVersion").asInt(1));
         result.put("candidateMetricVersion", candidate.path("metricVersion").asInt(1));
 
@@ -271,6 +273,15 @@ public class EvalRegressionServiceImpl implements EvalRegressionService {
 
     /** 逐用例的关键结果（对照只需要这几项） */
     private record CasePoint(boolean usable, int requirementTotal, int requirementPassed) {
+    }
+
+    /** 取一个字符串字段；缺失/空白返回 null（不要用默认值冒充事实） */
+    private static String textOrNull(JsonNode node, String field) {
+        if (node == null || !node.hasNonNull(field)) {
+            return null;
+        }
+        String value = node.path(field).asText("");
+        return value.isBlank() ? null : value;
     }
 
     private static Map<String, CasePoint> casePoints(JsonNode schema) {
@@ -372,8 +383,15 @@ public class EvalRegressionServiceImpl implements EvalRegressionService {
         Integer usable = schema.hasNonNull("usable") ? schema.path("usable").asInt() : null;
         point.put("usable", usable);
         point.put("totalCases", total);
-        point.put("usableRate", usable == null || total == 0
-                ? null : round((double) usable / total));
+        // 分母优先用执行器算好的 usableBase（已剔除「已知问题豁免」的用例）。
+        // 老 run 没有这个字段才退回归 total —— 而 total 含豁免用例，会让旧点的
+        // 可用率偏低，趋势上出现一次"凭空变好"。这种断点是数据造成的，
+        // 所以显式给出 usableBase 让前端能解释，而不是偷偷用 total 算出一个可比的假象。
+        Integer usableBase = schema.hasNonNull("usableBase") ? schema.path("usableBase").asInt() : null;
+        int divisor = usableBase == null ? total : usableBase;
+        point.put("usableBase", usableBase);
+        point.put("usableRate", usable == null || divisor == 0
+                ? null : round((double) usable / divisor));
         point.put("schemaValid", schema.path("passed").asInt(0));
         point.put("metricVersion", schema.hasNonNull("metricVersion")
                 ? schema.path("metricVersion").asInt() : 1);

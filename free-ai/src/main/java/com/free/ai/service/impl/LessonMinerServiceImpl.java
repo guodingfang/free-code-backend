@@ -84,10 +84,17 @@ public class LessonMinerServiceImpl implements LessonMinerService {
     // ------------------------------------------------------------------ 来源一：线上错误签名
 
     /**
-     * 近 N 天真实用户生成的问题签名 → 契约类规则。
+     * 近 N 天的问题签名 → 契约类规则。
      * <p>
-     * 只读 {@code source=user}：评测流量的失败率与真实流量不同（评测跑的是固定题库，
-     * 且环境没有业务后端），混进来会学出"评测环境专属"的规则。
+     * <b>为什么这里能吃评测流量</b>：契约类错误（{@code PROP_TYPE} / {@code UNKNOWN_PROP}）
+     * 由组件契约决定，与数据后端、环境都没有关系 —— 评测跑的是同一份 prompt、同一份契约，
+     * 所以它产生的这类错误是**真实的模型行为**，不是"评测环境专属"。
+     * 而资源类失败（接口取不到数据）才是环境相关的，那类签名根本不会走到这里
+     * （{@link Signature#parse} 只认这两个码）。
+     * <p>
+     * 早期实现一律只读 {@code source=user}，结果是：评测一口气跑 11 条题产生的
+     * 真实契约错误全部被丢掉，而真实用户量又不够，证据永远攒不到 ——
+     * 系统看起来"在学"，其实什么都没学到。
      */
     private void mineMetrics(int days, Stats stats) {
         LocalDateTime since = LocalDateTime.now().minusDays(days);
@@ -98,9 +105,6 @@ public class LessonMinerServiceImpl implements LessonMinerService {
         }
         Map<String, Cluster> clusters = new LinkedHashMap<>();
         for (AiGenMetric row : rows) {
-            if (!AiGenMetric.SOURCE_USER.equals(row.getSource())) {
-                continue;
-            }
             if (row.getIssueSignatures() == null || row.getIssueSignatures().isEmpty()) {
                 continue;
             }
@@ -116,7 +120,8 @@ public class LessonMinerServiceImpl implements LessonMinerService {
                     cluster.days.add(day);
                 }
                 if (cluster.samples.size() < MAX_SAMPLES) {
-                    cluster.samples.add(row.getScene() + "@"
+                    String source = AiGenMetric.SOURCE_EVAL.equals(row.getSource()) ? "eval" : "user";
+                    cluster.samples.add(source + "@" + row.getScene() + "@"
                             + (row.getCreatedAt() == null ? "-" : row.getCreatedAt().toLocalDate()));
                 }
             }
@@ -359,14 +364,15 @@ public class LessonMinerServiceImpl implements LessonMinerService {
         draft.setDedupKey("eval:" + checkName);
         draft.setKind(cluster.signature.code);
         draft.setTier(AiGenLesson.TIER_JUDGMENT);
-        // 正文刻意留成"可读的事实 + 让人补充判断"的形式：机器只说"哪条断言没过"，
-        // "该怎么满足"必须人来定 —— 让机器猜需求写法就是这一版最想避免的事。
-        draft.setText(clip("评测断言「" + checkName + "」反复不通过（"
-                + String.join("、", cluster.samples) + "），生成时必须满足该约束。"));
+        // 正文必须写成「模型该怎么做」，不能写成「哪条题没通过」。
+        // 第一版直接拼了用例 id（"评测断言「hasDataSource」反复不通过（P2-G03 · …）"），
+        // 那样注入给模型是一句它无法执行的话 —— 模型不知道 P2-G03 是什么，
+        // 也不知道"满足该约束"具体要写什么。这类规则的唯一价值是告诉模型已知的坑，
+        // 所以正文必须是可执行的约束；用例 id 留在 evidence 里，那是给人看的。
+        draft.setText(clip(evalHint(checkName)));
         draft.setTargetCodes(List.of());
         draft.setWhenKeywords(List.of());
-        draft.setAppliesTo(List.of("page_generate", "page_modify",
-                "page_generate_from_plan", "page_plan"));
+        draft.setAppliesTo(appliesToForEval(checkName));
         Map<String, Object> evidence = new LinkedHashMap<>();
         evidence.put("count", cluster.count);
         evidence.put("runId", cluster.runId);
@@ -382,6 +388,100 @@ public class LessonMinerServiceImpl implements LessonMinerService {
         persist(draft, stats);
     }
 
+    /**
+     * 断言名 → 给模型看的一句话约束。
+     * <p>
+     * 覆盖常见断言；认不出的名字退回一句**仍然可执行**的通用话，而不是把断言名原样塞进去。
+     * 断言名（{@code maxChartGrids}）对模型没有意义，而"按这条断言的要求做"它也无从下手。
+     */
+    static String evalHint(String checkName) {
+        if (checkName == null) {
+            return UNKNOWN_HINT;
+        }
+        if (checkName.equals("hasDataSource") || checkName.equals("dataBinding")) {
+            return "图表、表格、指标卡这类数据组件必须绑定数据来源"
+                    + "（config.api.apiId / dataSourceCode / dictType），"
+                    + "否则用户打开是空壳页面。";
+        }
+        if (checkName.equals("forbidInventedApis")) {
+            return "只能引用 platformResources / referencePages 里真实存在的接口与字段，"
+                    + "不要编造接口地址。";
+        }
+        if (checkName.startsWith("type:")) {
+            return "页面必须包含 " + checkName.substring("type:".length()) + " 组件。";
+        }
+        if (checkName.startsWith("anyType:")) {
+            return "页面必须包含以下组件之一：" + checkName.substring("anyType:".length())
+                    .replace("|", " / ") + "。";
+        }
+        if (checkName.startsWith("forbidden:")) {
+            return "页面里不要出现 " + checkName.substring("forbidden:".length()) + " 组件。";
+        }
+        if (checkName.startsWith("child:")) {
+            String body = checkName.substring("child:".length());
+            return "子元素必须放进正确的父级（" + body.replace(">", " > ")
+                    + "），不要把子元素摊平到顶层。";
+        }
+        if (checkName.startsWith("series:")) {
+            return "图表的 series 必须包含 " + checkName.substring("series:".length()) + "。";
+        }
+        if (checkName.startsWith("forbiddenSeries:")) {
+            return "图表的 series 不要用 " + checkName.substring("forbiddenSeries:".length()) + "。";
+        }
+        if (checkName.startsWith("api:")) {
+            return "页面要引用真实接口 " + checkName.substring("api:".length())
+                    + "（从平台资源目录取，不要自己拼）。";
+        }
+        if (checkName.startsWith("field:")) {
+            return "绑定的字段名要从接口契约/参考页面里复制（如 "
+                    + checkName.substring("field:".length())
+                    + "），不要自造字段名。";
+        }
+        if (checkName.startsWith("var:")) {
+            return "页面变量要包含 " + checkName.substring("var:".length())
+                    + "，并在 API 的 variableWrites 里写回。";
+        }
+        if (checkName.startsWith("ds:")) {
+            return "数据源只能引用已发布的 " + checkName.substring("ds:".length()) + "。";
+        }
+        if (checkName.startsWith("dict:")) {
+            return "字典只能引用已存在的 " + checkName.substring("dict:".length()) + "。";
+        }
+        if (checkName.startsWith("style:")) {
+            return "组件样式里要给出 " + checkName.substring("style:".length()) + "。";
+        }
+        if ("minTableColumns".equals(checkName)) {
+            return "表格至少要有题目要求的列数，列要能承载明细字段，不要只用一列。";
+        }
+        if ("maxChartGrids".equals(checkName)) {
+            return "一个页面只保留一个图表网格；多个图表用 Tabs 切换承载。";
+        }
+        if ("forbidInventedApis".equals(checkName) || checkName.startsWith("metrics")) {
+            return "指标与接口必须来自平台资源目录，不要自造 code。";
+        }
+        return UNKNOWN_HINT;
+    }
+
+    /** 认不出的断言：仍然给一句模型能执行的话，而不是把断言名原样吐出去 */
+    private static final String UNKNOWN_HINT =
+            "严格按用户需求的组件范围与数据绑定生成，不要多也不要少。";
+
+    /**
+     * 评测类规则投递到哪一层。
+     * <p>
+     * 需求/组件类的规则要同时进 plan：Agent 的 create 流程里，
+     * 组件组合与 dataBindings 在 plan 那一步就定了，只在 generate 阶段说已经来不及。
+     */
+    static List<String> appliesToForEval(String checkName) {
+        String kind = kindOfCheck(checkName);
+        if (AiGenLesson.KIND_REQUIREMENT.equals(kind)
+                || AiGenLesson.KIND_CHILD_TYPE.equals(kind)) {
+            return List.of("page_generate", "page_modify",
+                    "page_generate_from_plan", "page_plan");
+        }
+        return List.of("page_generate", "page_modify", "page_generate_from_plan");
+    }
+
     /** 断言名 → 规则类型（决定它投递到哪一层） */
     static String kindOfCheck(String checkName) {
         if (checkName == null) {
@@ -389,6 +489,11 @@ public class LessonMinerServiceImpl implements LessonMinerService {
         }
         if (checkName.startsWith("child:")) {
             return AiGenLesson.KIND_CHILD_TYPE;
+        }
+        // 绑定缺失是"有数据组件却没接来源"，与结构类错误不同：
+        // 它单列一个 kind，才能让效果回写按 DATA_BINDING 这个码去度量。
+        if ("hasDataSource".equals(checkName) || "dataBinding".equals(checkName)) {
+            return AiGenLesson.KIND_DATA_BINDING;
         }
         if (checkName.startsWith("type:") || checkName.startsWith("anyType:")
                 || checkName.startsWith("forbidden:") || checkName.startsWith("series:")
@@ -420,6 +525,12 @@ public class LessonMinerServiceImpl implements LessonMinerService {
         existing.setEvidenceJson(draft.getEvidenceJson());
         existing.setEvidenceCount(draft.getEvidenceCount());
         existing.setEvidenceDays(draft.getEvidenceDays());
+        // 分类与投递目标跟着模板走：模板升级会把 {@code hasDataSource} 从
+        // EVAL_CHECK 细化成 DATA_BINDING，投递层也随之从"含 plan"变成"不含 plan"。
+        // 这些是**机器判断**，不是人的决定，所以随模板刷新。
+        existing.setKind(draft.getKind());
+        existing.setTier(draft.getTier());
+        existing.setAppliesTo(draft.getAppliesTo());
         // 正文允许被刷新：模板变了（比如契约补充了期望类型）应该同步过去；
         // 但人工改过的正文不该被覆盖 —— decidedBy 非空且不是 auto，说明有人碰过。
         boolean humanEdited = StringUtils.hasText(existing.getDecidedBy())

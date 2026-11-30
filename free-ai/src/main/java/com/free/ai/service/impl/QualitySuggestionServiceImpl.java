@@ -252,7 +252,13 @@ public class QualitySuggestionServiceImpl implements QualitySuggestionService {
                 "确认数据源/字典是否已发布并同步到知识域；这类失败通常不是模型写错，"
                         + "而是资源还没同步或已下线",
                 "{\"action\":\"sync-resources\"}",
-                "dataBindingRate",
+                // 目标维度必须是 growth summary 里**真实存在**的字段。
+                // 这里原来写的是 dataBindingRate —— 而 summary 从来没有这个字段，
+                // 于是 currentDimensionValue 永远返回 null，这条建议的效果永远判 unknown。
+                // 那等于"采纳后永远不知道有没有用"，比不写目标维度更糟：它会让人以为
+                // 闭环在转。资源不可解析产生的校验错误会直接抬高零错率的分母，
+                // 所以用 structureRate 是当时就能算出来的最接近的口径。
+                "structureRate",
                 scoreOf(counts, hit)));
         return result;
     }

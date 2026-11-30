@@ -117,8 +117,7 @@ class EvalCheckAttributionTest {
 
     /** 老数据没有 failedHardChecks：退回 failedChecks，但要先过"真的失败"这一关 */
     @Test
-    void legacyPayloadFallsBackToFailedChecks() {
-        Map<String, Object> result = EvalCheckAttribution.aggregate(json("""
+    void legacyPayloadFallsBackToFailedChecks() {        Map<String, Object> result = EvalCheckAttribution.aggregate(json("""
                 [
                   { "id": "P2-G03", "failedChecks": ["type:ChartPro"] }
                 ]
@@ -151,5 +150,50 @@ class EvalCheckAttributionTest {
                 (Map<String, List<Map<String, Object>>>) result.get("evidence");
         assertThat(evidence.get(GenMetricAttribution.STRUCTURE).get(0).get("item"))
                 .isEqualTo("P2-G11 · parseOk");
+    }
+
+    /**
+     * 「页面能用、但需求没做全」必须单独看见。
+     * <p>
+     * 真实反例：P2-G01 丢了 10 条断言（3 个接口 + 1 个变量 + 6 个字段），
+     * usable=true。按旧实现它一条归因都没有 —— 于是"答错题"从来没进过改进队列，
+     * 看板上永远是"结构 96%、一切正常"。
+     */
+    @Test
+    void requirementGapIsCountedSeparatelyFromFailures() {
+        Map<String, Object> result = EvalCheckAttribution.aggregate(json("""
+                [
+                  { "id": "P2-G01", "passed": true, "usable": true,
+                    "requirementChecks": { "total": 15, "passed": 5 },
+                    "observations": ["api:/neMediumLongPositionOverview/sum",
+                                     "field:allElectricityCharge", "var:overviewData"] },
+                  { "id": "P2-G04", "passed": true, "usable": true,
+                    "requirementChecks": { "total": 6, "passed": 6 }, "observations": [] }
+                ]
+                """));
+
+        // 不是失败：页面确实能用
+        assertThat(result.get("failedCases")).isEqualTo(0);
+        // 但要单独计数
+        assertThat(result.get("requirementGapCases")).isEqualTo(1);
+
+        @SuppressWarnings("unchecked")
+        Map<String, Integer> counts = (Map<String, Integer>) result.get("counts");
+        // 接口 / 字段 / 变量都归到"资源"桶，与失败归因共用同一套桶名
+        assertThat(counts.get(GenMetricAttribution.RESOURCE)).isEqualTo(3);
+    }
+
+    /** 没有 requirementChecks 的老数据不能被算成"需求有缺口" */
+    @Test
+    void missingRequirementBlockIsNotAGap() {
+        Map<String, Object> result = EvalCheckAttribution.aggregate(json("""
+                [ { "id": "P2-G07", "passed": true, "usable": true,
+                    "observations": ["api:/whatever"] } ]
+                """));
+
+        assertThat(result.get("requirementGapCases")).isEqualTo(0);
+        @SuppressWarnings("unchecked")
+        Map<String, Integer> counts = (Map<String, Integer>) result.get("counts");
+        assertThat(counts.get(GenMetricAttribution.RESOURCE)).isEqualTo(0);
     }
 }

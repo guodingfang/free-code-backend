@@ -34,7 +34,6 @@ public class AiEvalPolicyController {
     @Operation(summary = "当前生效判据",
             description = "返回 usableChecks（决定可用）、schemaChecks（决定结构合法）、"
                     + "dataComponentTypes、minUsableRate、allowedUnusableCases、"
-                    + "driftThreshold（漂移阈值，默认 0.35）、allowedBreaking（允许破坏性变更的用例）、"
                     + "defaultMaxWarnings，以及 source=mongo|bootstrap。"
                     + "库为空时给内置默认值，保证冷启动可跑 —— 但页面要显示 source，"
                     + "否则「为什么改库不生效」会变成排查噩梦")
@@ -51,7 +50,7 @@ public class AiEvalPolicyController {
 
     @Operation(summary = "保存判据",
             description = "body: {version, usableChecks, schemaChecks?, dataComponentTypes?, "
-                    + "minUsableRate?, allowedUnusableCases?, driftThreshold?, allowedBreaking?, "
+                    + "minUsableRate?, allowedUnusableCases?, "
                     + "defaultMaxWarnings?}；activate 缺省 true。"
                     + "usableChecks 不能为空 —— 空表意味着任何结果都算可用，比没有判据更危险")
     @RequirePerm("ai:eval:manage")

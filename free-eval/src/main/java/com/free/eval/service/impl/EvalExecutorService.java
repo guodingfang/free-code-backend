@@ -14,6 +14,7 @@ import com.free.eval.service.EvalCaseService;
 import com.free.eval.service.EvalPolicyService;
 import com.free.eval.service.EvalRunTaskService;
 import com.free.eval.support.EvalStage;
+import com.free.eval.support.PolicyChecks;
 import com.free.eval.support.EvalJudge;
 import com.free.eval.support.EvalJson;
 import lombok.extern.slf4j.Slf4j;
@@ -216,7 +217,7 @@ public class EvalExecutorService {
                     "stage", EvalStage.GENERATE, "stageText", "已完成 " + caseId));
         }
 
-        ObjectNode payload = buildPayload(runId, caseResults, lessonMode);
+        ObjectNode payload = buildPayload(runId, caseResults, lessonMode, policyNode);
         persistRun(runId, payload);
         taskService.report(taskId, runnerId, Map.of("status", "succeeded", "runId", runId,
                 "done", done, "total", samples.size(), "stage", EvalStage.DONE, "stageText", "完成"));
@@ -545,12 +546,15 @@ public class EvalExecutorService {
             }
             failed.add(issue.name());
         }
+        // 结构合法只看向运行时那几项；这一组从判据读（库里有就用库里的），
+        // 过去代码里写死，导致改库里的 schemaChecks 完全没有效果。
+        Set<String> schemaChecks = PolicyChecks.schemaChecks(policy);
 
         Map<String, Object> row = new LinkedHashMap<>();
         row.put("id", caseId);
         row.put("name", sample.get("name"));
         // 结构合法 = 只看向运行时那几项，与历史 schemaValid 的口径一致
-        row.put("schemaValid", failedHard.stream().noneMatch(EvalJudge::isSchemaCheck));
+        row.put("schemaValid", failedHard.stream().noneMatch(schemaChecks::contains));
         row.put("passed", failedHard.isEmpty());
         row.put("usable", failedHard.isEmpty());
         row.put("failed", failed);
@@ -624,11 +628,42 @@ public class EvalExecutorService {
      * 包级可见是为了单测能直接验证聚合口径（需求符合率的分母是"断言条数"而不是"用例数"）。
      */
     ObjectNode buildPayload(String runId, List<Map<String, Object>> caseResults,
-                            String lessonMode) {        int total = caseResults.size();
+                            String lessonMode, JsonNode policy) {
+        int total = caseResults.size();
         int passed = (int) caseResults.stream().filter(c -> Boolean.TRUE.equals(c.get("schemaValid"))).count();
-        int usable = (int) caseResults.stream().filter(c -> Boolean.TRUE.equals(c.get("usable"))).count();
         int observationGaps = caseResults.stream()
                 .mapToInt(c -> ((List<?>) c.getOrDefault("observations", List.of())).size()).sum();
+
+        // 已知问题豁免：这些用例**从可用率分母里剔除**，而不是判成可用。
+        // 两者差别很大：剔除是"这次不算数"，判成可用是"假装它好了" ——
+        // 后者会让趋势永久性地好看，而且以后修好了也看不出来。
+        Set<String> exempt = PolicyChecks.allowedUnusableCases(policy);
+        int counted = 0;
+        int usable = 0;
+        int exempted = 0;
+        for (Map<String, Object> item : caseResults) {
+            String id = String.valueOf(item.get("id"));
+            if (exempt.contains(id)) {
+                exempted++;
+                continue;
+            }
+            counted++;
+            if (Boolean.TRUE.equals(item.get("usable"))) {
+                usable++;
+            }
+        }
+
+        // 渲染三态的真实计数。过去这个字段恒为 0（执行器从不写），
+        // 前端据此无法区分"没开渲染"与"渲染有结论" —— 那就等于没有这个字段。
+        int renderInconclusive = (int) caseResults.stream()
+                .filter(c -> "inconclusive".equals(c.get("renderStatus")))
+                .count();
+        int renderPassed = (int) caseResults.stream()
+                .filter(c -> "passed".equals(c.get("renderStatus")))
+                .count();
+        int renderFailed = (int) caseResults.stream()
+                .filter(c -> "failed".equals(c.get("renderStatus")))
+                .count();
 
         // 需求符合率：分母是 expect 派生断言的总条数（跨用例累加），不是在"用例数"里算。
         // 用条数而不是用例数，是因为有的题 15 条断言、有的题 1 条：
@@ -644,11 +679,17 @@ public class EvalExecutorService {
         schema.put("passed", passed);
         schema.put("failed", total - passed);
         schema.put("usable", usable);
-        schema.put("usableRate", total == 0 ? 0d : Math.round(usable * 1000d / total) / 1000d);
+        schema.put("usableRate", counted == 0 ? 0d : Math.round(usable * 1000d / counted) / 1000d);
+        // 分母与豁免都显式给出：只给一个比率，没人知道它是 8/11 还是 8/9
+        schema.put("usableBase", counted);
+        schema.put("exemptedCases", exempted);
         schema.put("metricVersion", 4);
         // 这次跑的是哪一臂。没有它，两次任务的结果混在一起就看不出差别来自哪里。
         schema.put("lessonMode", lessonMode == null ? AiEvalRunTask.LESSON_AUTO : lessonMode);
         schema.put("observationGaps", observationGaps);
+        schema.put("renderInconclusive", renderInconclusive);
+        schema.put("renderPassed", renderPassed);
+        schema.put("renderFailed", renderFailed);
         // 需求符合率：null 表示"这次没有任何需求类断言"（例如只跑了纯结构断言的历史用例集），
         // 不能写成 0 —— 0 会被读成"需求全没满足"，而真相是"没测"。
         if (requirementTotal == 0) {

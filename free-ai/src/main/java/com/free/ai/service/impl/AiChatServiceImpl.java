@@ -201,6 +201,7 @@ public class AiChatServiceImpl implements AiChatService {
         JsonNode referencePages = null;
         int citationCount = 0;
         int exemplarHitCount = 0;
+        int referencePageCount = 0;
         // 用户原话：注入（变体/规则）只会出现在发给模型的 messages 里，
         // 不能回写进这里 —— 它要用于持久化消息、范例池检索键与埋点里的 userPrompt。
         String rawMessage = dto.getMessage();
@@ -238,8 +239,13 @@ public class AiChatServiceImpl implements AiChatService {
                 }
                 // 知识传导链的两个分组依据，必须在生成**开始前**定下来：
                 // 收尾时 context 已经改过（还注入了变体、语义补全），再数就数不准。
-                exemplarHitCount = referencePages != null && referencePages.isArray()
+                // 参考页条数单列：它以前被写进 exemplarHitCount，
+                // 于是 exemplarUplift 一直在度量"参考页有没有用"，而名字说的是范例池。
+                referencePageCount = referencePages != null && referencePages.isArray()
                         ? referencePages.size() : 0;
+                // 范例池还没有读取通道（search 无调用、markHit 零调用），所以恒 0。
+                // 这里刻意不去猜：宁可在看板上显示"没有数据"，也不要把别的指标借过来充数。
+                exemplarHitCount = 0;
                 JsonNode citations = dto.getContext().getExtra().get("citations");
                 citationCount = citations != null && citations.isArray() ? citations.size() : 0;
                 // 已采纳的变体：一次读取、两处使用（注入 + 与规则互斥去重）。
@@ -337,6 +343,7 @@ public class AiChatServiceImpl implements AiChatService {
         state.referencePages = referencePages;
         state.citationCount = citationCount;
         state.exemplarHitCount = exemplarHitCount;
+        state.referencePageCount = referencePageCount;
         state.componentCatalog = dto.getContext() == null ? null : dto.getContext().getComponentCatalog();
         state.requestMessages = messages;
         AiProperties.Stream streamOptions = properties.getStream();
@@ -945,6 +952,7 @@ public class AiChatServiceImpl implements AiChatService {
             // 知识传导链：没有这两个数，"知识库提升了质量"永远只是信仰
             metric.setCitationCount(state.citationCount);
             metric.setExemplarHitCount(state.exemplarHitCount);
+            metric.setReferencePageCount(state.referencePageCount);
             metric.setRepairRounds(state.repairRounds);
             metric.setParseRepaired(state.parseRepairRounds > 0);
             metric.setTruncated(truncated);
@@ -1261,6 +1269,7 @@ public class AiChatServiceImpl implements AiChatService {
          */
         private int citationCount;
         private int exemplarHitCount;
+        private int referencePageCount;
         /**
          * 本轮实际注入的规则 id 与内容哈希。
          * <p>

@@ -242,6 +242,24 @@ ai:
     adopt-threshold: 1
     ab-case-count: 3
 
+  # 学到的规则（ai_gen_lessons）：从失败里挖出的单条约束，分层注入 act / plan / reason。
+  # enabled=false 一键回基线；运行期还可用请求头 X-Lessons: off 单次关闭。
+  lessons:
+    enabled: ${AI_LESSONS_ENABLED:true}
+    max-lessons: ${AI_LESSONS_MAX:5}
+    # act/plan 层字符预算
+    max-inject-chars: ${AI_LESSONS_MAX_CHARS:1200}
+    # reason 层（ReAct 决策）预算更小：决策只输出 256 token，不能被规则挤占
+    max-reason-chars: ${AI_LESSONS_MAX_REASON_CHARS:600}
+    # 只有「契约可判定」的机械类规则会自动启用，且要证据够
+    auto-activate-min-count: ${AI_LESSONS_MIN_COUNT:5}
+    auto-activate-min-days: ${AI_LESSONS_MIN_DAYS:2}
+    # 效果回写：注入组样本够 30 条才下结论，2pt 才算显著
+    effect-min-samples: ${AI_LESSONS_EFFECT_MIN_SAMPLES:30}
+    effect-threshold: ${AI_LESSONS_EFFECT_THRESHOLD:0.02}
+    cache-ttl: 30s
+    mine-days: 7
+
 logging:
   level:
     com.free.ai: INFO

@@ -185,11 +185,28 @@ public class AiGenMetric {
     private int citationCount;
 
     /**
-     * 本轮命中的范例数（参考页面里来自范例池的条数）。
+     * 本轮真正作为 few-shot 注入的范例数。
      * <p>
-     * 与 {@link #citationCount} 同理，用来算 {@code exemplarUplift}。
+     * <b>现在是恒 0，而且这是诚实的</b>：范例池只有写入（{@code ExemplarReporter}），
+     * 从来没有读取（{@code /api/knowledge/exemplars/search} 全仓无调用、{@code markHit} 零调用）。
+     * 这个字段以前取的是 {@code referencePages.size()} —— 那是"同模块已发布页面的骨架"，
+     * 不是范例。两者语义完全不同：前者是结构参考，后者是 few-shot 语料。
+     * 混用导致 {@code exemplarUplift} 一直在度量"参考页有没有用"，
+     * 而名字和页面文案都在说"范例池有没有用"。
+     * <p>
+     * 参考页的数量改用 {@link #referencePageCount} 单独记。
      */
     private int exemplarHitCount;
+
+    /**
+     * 本轮注入的同模块参考页条数（{@code referencePages}）。
+     * <p>
+     * 这是真实在用的通道：{@code ReferencePageClient.fetch} 会返回同模块已发布页面的骨架，
+     * 其中的 API / 变量字段 / requestArgs 可以直接复用。
+     * 单列出来，是为了让"参考页有没有用"和"范例池有没有用"各算各的 ——
+     * 前者现在有数据（虽然只有 1 个已发布页面），后者还没有。
+     */
+    private int referencePageCount;
 
     /** 解析修复是否发生过（JSON 不合法被再次要求修复） */
     private boolean parseRepaired;

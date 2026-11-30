@@ -82,12 +82,22 @@ public final class EvalCheckAttribution {
         }
         Map<String, Map<String, Integer>> evidence = new LinkedHashMap<>();
         int failedCases = 0;
+        int requirementGapCases = 0;
         if (cases != null && cases.isArray()) {
             for (JsonNode item : cases) {
                 // **只归因真正失败的用例**。
                 // failedChecks 里混着 soft 观察项（api: / field: / metric: 这类"有则更好"的信号），
                 // 拿它判断成败会出现「schema 2/2 全过、归因却说 2 条失败」的自相矛盾。
                 if (isPassed(item)) {
+                    // 但「可用且结构合法、需求却没做全」必须单独看见。
+                    // 这类用例过去完全隐身：P2-G01 丢了 10 条断言（3 个接口 + 1 个变量 + 6 个字段），
+                    // usable=true、归因里一条都没有 —— 于是"答错题"从来没进过改进队列。
+                    // 它不叫"失败"（页面确实能用），叫"需求缺口"，两者处理方式不同。
+                    if (requirementGap(item)) {
+                        requirementGapCases++;
+                        JsonNode observations = item.get("observations");
+                        collectGap(item.path("id").asText(""), observations, counts, evidence);
+                    }
                     continue;
                 }
                 JsonNode failed = item.has("failedHardChecks")
@@ -112,11 +122,47 @@ public final class EvalCheckAttribution {
         }
         Map<String, Object> result = new LinkedHashMap<>();
         result.put("failedCases", failedCases);
+        // 需求缺口：页面通过门槛、但 expect 派生的断言没全过。
+        // 与前两个数字并列，是因为"能用"与"做对"是两个问题，混成一个数就都答不清。
+        result.put("requirementGapCases", requirementGapCases);
         result.put("counts", counts);
         Map<String, Object> topEvidence = new LinkedHashMap<>();
         evidence.forEach((bucket, items) -> topEvidence.put(bucket, topN(items, 5)));
         result.put("evidence", topEvidence);
         return result;
+    }
+
+    /** 该用例是否有需求缺口：有需求断言，且没全过 */
+    private static boolean requirementGap(JsonNode item) {
+        JsonNode requirement = item.path("requirementChecks");
+        if (!requirement.isObject()) {
+            return false;
+        }
+        int total = requirement.path("total").asInt(0);
+        int passed = requirement.path("passed").asInt(0);
+        return total > 0 && passed < total;
+    }
+
+    /** 把缺口断言按桶累计（与失败归因共用同一套桶名，才能放进同一张图） */
+    private static void collectGap(String caseId, JsonNode observations,
+                                   Map<String, Integer> counts,
+                                   Map<String, Map<String, Integer>> evidence) {
+        if (observations == null || !observations.isArray()) {
+            return;
+        }
+        for (JsonNode check : observations) {
+            String name = check.asText("");
+            if (name.isBlank()) {
+                continue;
+            }
+            String bucket = of(name);
+            if (bucket == null) {
+                continue;
+            }
+            counts.merge(bucket, 1, Integer::sum);
+            evidence.computeIfAbsent(bucket, key -> new LinkedHashMap<>())
+                    .merge(caseId + " · " + name, 1, Integer::sum);
+        }
     }
 
     /**

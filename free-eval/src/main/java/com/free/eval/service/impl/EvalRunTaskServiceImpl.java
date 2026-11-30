@@ -417,9 +417,10 @@ public class EvalRunTaskServiceImpl implements EvalRunTaskService {
         result.put("variantId", task.getVariantId());
         result.put("caseIds", readIds(task.getCaseIdsJson()));
         result.put("repeat", task.getRepeat());
-        // 规则注入模式：两臂对照靠它区分"哪一次是开着的"，前端也要能显示
-        result.put("lessonMode", task.getLessonMode() == null
-                ? AiEvalRunTask.LESSON_AUTO : task.getLessonMode());
+        // 规则注入模式：两臂对照靠它区分"哪一次是开着的"。
+        // 老任务没有这一列 → 返回 null 而不是兜底成 auto：
+        // 那些 run 当时根本没有规则可注入，标成 auto 会让人以为对照组跑过了。
+        result.put("lessonMode", task.getLessonMode());
         result.put("total", task.getTotal());
         result.put("done", task.getDone());
         // stage 归一化后再返回：老数据里可能有漂移时代的死值（drift/apply/publish），

@@ -153,18 +153,38 @@ class LessonMinerTest {
         assertThat(saved.get(0).getDecidedBy()).isEqualTo("auto");
     }
 
-    /** 评测流量不能进挖取：它跑的是固定题库，学出来的是"评测环境专属"规则 */
+    /**
+     * 评测流量里的契约类签名要能学。
+     * <p>
+     * 真实场景：评测一口气跑 11 条题，产生了一批真实的 {@code UNKNOWN_PROP}；
+     * 如果一律只读 {@code source=user}，这些证据全被丢掉，
+     * 而真实用户量又远远不够 —— 系统看起来"在学"，其实永远攒不到 5 条证据。
+     * 契约类错误与环境无关（不依赖业务后端），所以吃评测流量是安全的。
+     */
     @Test
-    void ignoresEvalSourcedMetrics() throws Exception {
+    void learnsContractSignaturesFromEvalTraffic() throws Exception {
         givenContract("ChartPro", "{\"grids\": {\"type\": \"array\"}}");
-        givenMetrics(metric(AiGenMetric.SOURCE_EVAL, "PROP_TYPE|ChartPro|config.props.grids",
-                LocalDateTime.now()));
+        givenMetrics(
+                metric(AiGenMetric.SOURCE_EVAL, "PROP_TYPE|ChartPro|config.props.grids",
+                        LocalDateTime.now().minusDays(1)),
+                metric(AiGenMetric.SOURCE_EVAL, "PROP_TYPE|ChartPro|config.props.grids",
+                        LocalDateTime.now().minusDays(1)),
+                metric(AiGenMetric.SOURCE_EVAL, "PROP_TYPE|ChartPro|config.props.grids",
+                        LocalDateTime.now().minusDays(1)),
+                metric(AiGenMetric.SOURCE_EVAL, "PROP_TYPE|ChartPro|config.props.grids",
+                        LocalDateTime.now()),
+                metric(AiGenMetric.SOURCE_EVAL, "PROP_TYPE|ChartPro|config.props.grids",
+                        LocalDateTime.now()));
         List<AiGenLesson> saved = new ArrayList<>();
         captureSaved(saved);
 
-        miner().mine(7);
+        Map<String, Object> result = miner().mine(7);
 
-        assertThat(saved).isEmpty();
+        assertThat(result.get("created")).isEqualTo(1);
+        assertThat(saved.get(0).getEvidenceCount()).isEqualTo(5);
+        assertThat(saved.get(0).getStatus()).isEqualTo(AiGenLesson.STATUS_ACTIVE);
+        // 证据里要能看出这是评测样本还是真实样本
+        assertThat(saved.get(0).getEvidenceJson().toString()).contains("eval@");
     }
 
     @Test
@@ -212,9 +232,34 @@ class LessonMinerTest {
         AiGenLesson lesson = saved.get(0);
         assertThat(lesson.getTier()).isEqualTo(AiGenLesson.TIER_JUDGMENT);
         assertThat(lesson.getStatus()).isEqualTo(AiGenLesson.STATUS_DRAFT);
-        assertThat(lesson.getText()).contains("hasDataSource");
-        assertThat(lesson.getAppliesTo()).contains("page_plan");
+        assertThat(lesson.getKind()).isEqualTo(AiGenLesson.KIND_DATA_BINDING);
+        // 正文必须是「模型该怎么做」，不能是「哪条题没过」：
+        // 模型不知道 P2-G03 是什么，把用例 id 拼进 prompt 等于没说
+        assertThat(lesson.getText()).contains("必须绑定数据来源");
+        assertThat(lesson.getText()).doesNotContain("P2-G03");
+        // 用例 id 留在 evidence 里给人看
+        assertThat(lesson.getEvidenceJson().toString()).contains("P2-G03");
         assertThat(lesson.getEvidenceCount()).isEqualTo(2);
+    }
+
+    /** 需求类规则必须同时投递到 plan：组件组合在 plan 就定死了 */
+    @Test
+    void requirementLessonsAlsoTargetPlanLayer() {
+        assertThat(LessonMinerServiceImpl.appliesToForEval("type:TablePro"))
+                .contains("page_plan");
+        assertThat(LessonMinerServiceImpl.appliesToForEval("child:Tabs>TabPanelPage"))
+                .contains("page_plan");
+        // 绑定类不进 plan：规划阶段还没有元素，说了也无从下手
+        assertThat(LessonMinerServiceImpl.appliesToForEval("hasDataSource"))
+                .doesNotContain("page_plan");
+    }
+
+    /** 认不出的断言名也要给一句可执行的话，不能把断言名原样吐给模型 */
+    @Test
+    void unknownCheckGetsExecutableHint() {
+        String hint = LessonMinerServiceImpl.evalHint("someFutureCheck");
+        assertThat(hint).isNotBlank();
+        assertThat(hint).doesNotContain("someFutureCheck");
     }
 
     @Test
@@ -226,6 +271,8 @@ class LessonMinerTest {
         assertThat(LessonMinerServiceImpl.kindOfCheck("maxChartGrids"))
                 .isEqualTo(AiGenLesson.KIND_REQUIREMENT);
         assertThat(LessonMinerServiceImpl.kindOfCheck("hasDataSource"))
+                .isEqualTo(AiGenLesson.KIND_DATA_BINDING);
+        assertThat(LessonMinerServiceImpl.kindOfCheck("somethingElse"))
                 .isEqualTo(AiGenLesson.KIND_EVAL_CHECK);
     }
 
