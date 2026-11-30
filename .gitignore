@@ -53,3 +53,7 @@ logs/
 scripts/eval/*.json
 !scripts/eval/p2-generation-golden-set.json
 
+
+# 提交信息临时文件（WriteAllText 用，别用 git add -A 把它带进去）
+.m.txt
+.git-commit-msg.txt
