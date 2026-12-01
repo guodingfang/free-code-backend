@@ -340,7 +340,17 @@ avgWarnings     = 平均每条有几个（会被"少数样本一堆警告"拉高
 | `adoption` | 采用率（分母是 `reported`，不是全部生成） |
 | `knowledge` | 知识传导链（变体/规则/范例的命中与提升） |
 | `topIssuePaths` | 最高频的属性错误路径 Top10 |
-| `fingerprintChanged` | 窗口内换过指纹 → 趋势不可比，必须提示 |
+| `fingerprintHash`（**每个 point**） | 当天的主指纹（众数）。相邻点相同才算是同一段 |
+| `mixedCondition`（**每个 point**） | 当天内部出现了多个指纹（典型是一天里混着多个场景） |
+| `fingerprintChanged`（顶层） | **跨天**主指纹变过 → 前后不可比。口径 12-01 变更：以前按"每一行"比，几乎永远为 true |
+| `mixedCondition`（顶层） | 窗口内存在混合了多个指纹的日期。与 `fingerprintChanged` 是两个信号 |
+
+> ⚠️ `fingerprintChanged` 的口径 2026-12-01 改过：从"窗口内出现过几个不同指纹（按行）"
+> 改成"每天的主指纹有几个不同"。按行比时一天里就有 9 个不同指纹，这句话天天出现，
+> 人就会学会忽略它。
+>
+> 另外：**趋势图的 tooltip 出现多组重复行**是前端已知问题，补丁见
+> `docs/frontend-patches/GrowthTrendPanel-tooltip-dedupe.md`。
 
 `quality/summary` 的评测段另有：`usableRate` / `requirementRate` / `requirementTotal` /
 `coverage` / `regressed` / `fixed` / `crossMetricVersion`。其中：

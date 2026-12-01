@@ -192,8 +192,19 @@ public class EvalGrowthServiceImpl implements EvalGrowthService {
             // 没有它，统计只能告诉你「有 PROP_TYPE 问题」，说不出改哪里。
             result.put("topIssuePaths", topIssuePaths(rows, 10));
         }
-        result.put("fingerprint", rows.get(rows.size() - 1).getFingerprint());
-        result.put("fingerprintChanged", distinctFingerprints(rows) > 1);
+        // 指纹取「主指纹」而不是"最后一条"：同一天里通常混着多个场景
+        // （page_generate / page_modify / page_generate_from_plan），
+        // 取最后一条等于让"当天最后跑的是哪个场景"决定这一天的指纹 ——
+        // 结果是每天指纹都不同，趋势图被迫每天切段，画出来只剩孤立的点。
+        Condition condition = dominantCondition(rows);
+        result.put("fingerprint", condition.fingerprint());
+        // 「条件变过」只按**每天的指纹**比较，不按每一行：
+        // 按行比几乎永远为 true（一天里就有 9 个不同指纹），
+        // 于是这句提示天天出现，人就会学会忽略它。
+        result.put("fingerprintChanged", dominantTrail(rows).size() > 1);
+        // 单独给出：「窗口内存在混合了多个指纹的日期」。
+        // 与上面是两个信号 —— 前者是"跨天条件变了"，后者是"某天内部就不统一"。
+        result.put("mixedCondition", mixedAnyDay(rows));
         return result;
     }
 
@@ -254,7 +265,12 @@ public class EvalGrowthServiceImpl implements EvalGrowthService {
             // 警示率与 avgWarnings 回答两个问题：一个是"多少条带着警告"，一个是"平均几条"
             point.put("warningRate", success == 0 ? null : ratio(samplesWithWarning, success));
             point.put("propTypeRate", success == 0 ? null : ratio(propTypeHits, success));
-            point.put("fingerprintHash", dayRows.get(dayRows.size() - 1).getFingerprint());
+            // 主指纹 + 当天是否混合：前端据此断线。
+            // 早先是"取当天最后一条的指纹"，而一天里通常混着多个场景，
+            // 于是每天指纹都不一样 → 每天切成一段 → 折线退化成一堆孤立的点。
+            Condition condition = dominantCondition(dayRows);
+            point.put("fingerprintHash", condition.fingerprint());
+            point.put("mixedCondition", condition.mixed());
             points.add(point);
         }
 
@@ -264,8 +280,9 @@ public class EvalGrowthServiceImpl implements EvalGrowthService {
         result.put("includeEval", includeEval);
         result.put("sampleCount", rows.size());
         result.put("points", points);
-        // 窗口内出现过几个不同指纹：>1 说明中间有环境变更，前端需断线
-        result.put("fingerprintChanged", distinctFingerprints(rows) > 1);
+        // 「跨天条件变过」按每天的**主指纹**比较：按行比几乎永远为 true
+        result.put("fingerprintChanged", dominantTrail(rows).size() > 1);
+        result.put("mixedCondition", mixedAnyDay(rows));
         return result;
     }
 
@@ -497,6 +514,87 @@ public class EvalGrowthServiceImpl implements EvalGrowthService {
                 .filter(fp -> fp != null && !fp.isBlank())
                 .distinct()
                 .count();
+    }
+
+    /**
+     * 一组样本的「主指纹」。
+     *
+     * @param fingerprint 出现次数最多的指纹；全为空时返回 {@code null}
+     * @param mixed       这一组里出现了多于一个指纹
+     */
+    private record Condition(String fingerprint, boolean mixed) {
+    }
+
+    /**
+     * 取主指纹（众数），平票时取字典序最小的。
+     * <p>
+     * <b>为什么需要它</b>：同一天通常混着多个场景（{@code page_generate} /
+     * {@code page_modify} / {@code page_generate_from_plan}），而指纹里含场景。
+     * 早先取"当天最后一条"，等于让"那天最后跑的是哪个场景"决定这天的指纹 ——
+     * 实测 5 天窗口出现 5 个不同指纹，趋势图被迫每天切一段，
+     * 折线退化成一堆孤立的点（屏幕上只有点、没有线）。
+     * <p>
+     * 平票取字典序最小是为了**结果可重复**：同样的数据每次算出来的分段必须一样，
+     * 否则图表会在两次刷新之间莫名其妙地跳。
+     */
+    private static Condition dominantCondition(List<AiGenMetric> rows) {
+        Map<String, Integer> counts = new LinkedHashMap<>();
+        for (AiGenMetric row : rows) {
+            String fp = row.getFingerprint();
+            if (fp == null || fp.isBlank()) {
+                continue;
+            }
+            counts.merge(fp, 1, Integer::sum);
+        }
+        if (counts.isEmpty()) {
+            return new Condition(null, false);
+        }
+        String best = null;
+        int bestCount = -1;
+        for (Map.Entry<String, Integer> entry : counts.entrySet()) {
+            int count = entry.getValue();
+            boolean better = count > bestCount
+                    || (count == bestCount && (best == null || entry.getKey().compareTo(best) < 0));
+            if (better) {
+                best = entry.getKey();
+                bestCount = count;
+            }
+        }
+        return new Condition(best, counts.size() > 1);
+    }
+
+    /** 按天取主指纹后的序列（正序、去重）：长度 >1 才说明「跨天条件变过」 */
+    private static java.util.LinkedHashSet<String> dominantTrail(List<AiGenMetric> rows) {
+        Map<LocalDate, List<AiGenMetric>> byDay = new TreeMap<>();
+        for (AiGenMetric row : rows) {
+            LocalDate day = row.getCreatedAt() == null
+                    ? LocalDate.now() : row.getCreatedAt().toLocalDate();
+            byDay.computeIfAbsent(day, key -> new ArrayList<>()).add(row);
+        }
+        java.util.LinkedHashSet<String> trail = new java.util.LinkedHashSet<>();
+        for (List<AiGenMetric> dayRows : byDay.values()) {
+            String fp = dominantCondition(dayRows).fingerprint();
+            if (fp != null) {
+                trail.add(fp);
+            }
+        }
+        return trail;
+    }
+
+    /** 窗口内是否有任何一天混合了多个指纹 */
+    private static boolean mixedAnyDay(List<AiGenMetric> rows) {
+        Map<LocalDate, List<AiGenMetric>> byDay = new TreeMap<>();
+        for (AiGenMetric row : rows) {
+            LocalDate day = row.getCreatedAt() == null
+                    ? LocalDate.now() : row.getCreatedAt().toLocalDate();
+            byDay.computeIfAbsent(day, key -> new ArrayList<>()).add(row);
+        }
+        for (List<AiGenMetric> dayRows : byDay.values()) {
+            if (dominantCondition(dayRows).mixed()) {
+                return true;
+            }
+        }
+        return false;
     }
 
     private static boolean containsCode(List<String> codes, String target) {

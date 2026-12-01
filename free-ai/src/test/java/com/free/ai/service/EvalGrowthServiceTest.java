@@ -260,4 +260,114 @@ class EvalGrowthServiceTest {
         // 成功样本 1 条且零错 → 100%，不是 1/2
         assertThat(points.get(0).get("errorFreeRate")).isEqualTo(1.0);
     }
+
+    // ------------------------------------------------------------------ 指纹分段
+
+    private AiGenMetric at(LocalDateTime when, String fingerprint) {
+        AiGenMetric metric = row("page_generate", 0, null);
+        metric.setFingerprint(fingerprint);
+        metric.setCreatedAt(when);
+        return metric;
+    }
+
+    /**
+     * ★ 一天的指纹取「众数」，不是「最后一条」。
+     * <p>
+     * 真实数据里一天通常混着多个场景（page_generate / page_modify /
+     * page_generate_from_plan），而指纹含场景。取最后一条等于让"那天最后跑的是哪个场景"
+     * 决定这一天的指纹 —— 实测 5 天出现 5 个不同指纹，趋势被迫每天切段，
+     * 折线退化成一堆孤立的点。
+     */
+    @Test
+    void dailyFingerprintIsTheDominantOneNotTheLastRow() {
+        LocalDateTime day = LocalDateTime.now().withHour(10);
+        given(List.of(
+                at(day, "fp-page-generate"),
+                at(day.plusMinutes(1), "fp-page-generate"),
+                // 当天最后一条是 modify：按"取最后一条"就会把这一天标成 modify 的指纹
+                at(day.plusMinutes(2), "fp-page-modify")));
+
+        Map<String, Object> trend = service.trend(7);
+
+        @SuppressWarnings("unchecked")
+        List<Map<String, Object>> points = (List<Map<String, Object>>) trend.get("points");
+        assertThat(points).hasSize(1);
+        assertThat(points.get(0).get("fingerprintHash")).isEqualTo("fp-page-generate");
+        // 当天混合了多个指纹：单独标出来，与"跨天条件变了"是两个信号
+        assertThat(points.get(0).get("mixedCondition")).isEqualTo(true);
+        assertThat(trend.get("mixedCondition")).isEqualTo(true);
+    }
+
+    /**
+     * 「条件变过」按每天的指纹比较，不按每一行。
+     * <p>
+     * 按行比几乎永远为 true（实测一天里就有 9 个不同指纹），
+     * 于是提示天天出现，人就会学会忽略它。
+     */
+    @Test
+    void fingerprintChangedComparesDaysNotRows() {
+        LocalDateTime day = LocalDateTime.now().withHour(9);
+        given(List.of(
+                // 同一天里指纹不同，但当天众数一致 → 不算"跨天变化"
+                at(day, "fp-a"),
+                at(day.plusMinutes(1), "fp-a"),
+                at(day.plusMinutes(2), "fp-b")));
+
+        Map<String, Object> trend = service.trend(7);
+        assertThat(trend.get("fingerprintChanged")).isEqualTo(false);
+        assertThat(trend.get("mixedCondition")).isEqualTo(true);
+
+        // 摘要用同一套口径，否则指标卡和折线会给出互相矛盾的结论
+        given(List.of(
+                at(day, "fp-a"),
+                at(day.plusMinutes(1), "fp-a"),
+                at(day.plusMinutes(2), "fp-b")));
+        Map<String, Object> summary = service.summary(7);
+        assertThat(summary.get("fingerprintChanged")).isEqualTo(false);
+        assertThat(summary.get("fingerprint")).isEqualTo("fp-a");
+        assertThat(summary.get("mixedCondition")).isEqualTo(true);
+    }
+
+    /** 真的跨天换了指纹 → 这句话必须出现（否则等于把真实变更藏起来） */
+    @Test
+    void crossDayFingerprintChangeIsStillReported() {
+        LocalDateTime day = LocalDateTime.now().withHour(9);
+        given(List.of(
+                at(day.minusDays(1), "fp-old"),
+                at(day, "fp-new")));
+
+        Map<String, Object> trend = service.trend(7);
+        assertThat(trend.get("fingerprintChanged")).isEqualTo(true);
+    }
+
+    /** 平票时取字典序最小的：否则同样数据两次刷新可能给出不同分段 */
+    @Test
+    void tieBreaksDeterministically() {
+        LocalDateTime day = LocalDateTime.now().withHour(9);
+        given(List.of(at(day, "fp-b"), at(day.plusMinutes(1), "fp-a")));
+
+        Map<String, Object> first = service.trend(7);
+        Map<String, Object> second = service.trend(7);
+        @SuppressWarnings("unchecked")
+        List<Map<String, Object>> points = (List<Map<String, Object>>) first.get("points");
+        assertThat(points.get(0).get("fingerprintHash")).isEqualTo("fp-a");
+        @SuppressWarnings("unchecked")
+        List<Map<String, Object>> again = (List<Map<String, Object>>) second.get("points");
+        assertThat(again.get(0).get("fingerprintHash")).isEqualTo("fp-a");
+    }
+
+    /** 指纹全空时不能编造一个值：返回 null，前端会当成"未知条件" */
+    @Test
+    void nullFingerprintsStayNull() {
+        AiGenMetric metric = row("page_generate", 0, null);
+        metric.setFingerprint(null);
+        given(List.of(metric));
+
+        Map<String, Object> trend = service.trend(7);
+        @SuppressWarnings("unchecked")
+        List<Map<String, Object>> points = (List<Map<String, Object>>) trend.get("points");
+        assertThat(points.get(0).get("fingerprintHash")).isNull();
+        assertThat(points.get(0).get("mixedCondition")).isEqualTo(false);
+        assertThat(trend.get("fingerprintChanged")).isEqualTo(false);
+    }
 }
