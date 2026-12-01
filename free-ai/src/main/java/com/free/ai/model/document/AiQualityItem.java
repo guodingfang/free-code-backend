@@ -25,11 +25,26 @@ import java.util.Map;
  *
  * <h3>三态</h3>
  * <pre>
- * pending  →  active  →  retired
+ * pending  →  active  ⇄  retired
  * </pre>
  * 只有这三态。变体原本多一个 {@code testing}（生效但 A/B 验证中），
  * A/B 已移除（判不出来：11 条题时 1 条 = 9pt，而同题三轮会 4/11、9/11、7/11 波动），
  * 所以那个状态不再有意义 —— 变体的"验证"就是人看。
+ * <p>
+ * <b>{@code retired} 可以复活</b>（唯一例外是 {@code graduated}，见
+ * {@code ItemServiceImpl.decide}）。一开始我把复活禁掉了，理由是"要留下为什么退役的记录"，
+ * 但这理由站不住脚，两个反例：
+ * <ul>
+ *   <li><b>机器判错时人无法纠正</b>：{@code effect-regression} 是按 30 个样本的
+ *       相关性自动停用的，完全可能是噪声或一次上游抖动。人认为是误判，却没有入口改回来 ——
+ *       这违背了"最终由人决定"这条最基本的分工。</li>
+ *   <li><b>"重新挖取"根本不复活</b>：{@code dedupKey} 是稳定的
+ *       （{@code item:metric:PROP_TYPE|ChartPro|…}），挖掘器再次命中同一条时
+ *       只刷新证据、不动 {@code status}。所以原来那句"请重新挖取或新建一条"
+ *       对自动项是错的指引；而"新建一条"会造出 dedupKey 不同、正文相同的重复项。</li>
+ * </ul>
+ * 正确做法是：允许复活，但**重置观测窗口**（否则旧基线会让它立刻被再判一次"变差"），
+ * 并把每次停用/复活写进 {@link #history}。审计性靠记录保证，不靠禁功能保证。
  *
  * <h3>四来源</h3>
  * {@code auto-metric}（线上签名挖的）/ {@code auto-eval}（评测失败挖的）/
@@ -267,8 +282,26 @@ public class AiQualityItem {
 
     private LocalDateTime retiredAt;
 
-    /** manual / effect-regression / graduated */
+    /** manual / ignored / effect-regression / graduated / rejected-on-propose */
     private String retiredReason;
+
+    /**
+     * 生命周期事件流：{@code [{event, at, by, reason}]}，最多保留最近 20 条。
+     * <p>
+     * <b>为什么需要它</b>：项会经历 启用 → 停用 → 复活 → 再停用。
+     * 只看 {@code retiredReason} 这一个字段，每轮都会把上一轮的覆盖掉，
+     * 于是"这条为什么被停过两次"就永远查不到了 ——
+     * 而"留下为什么退役的记录"正是当初不允许复活的唯一理由。
+     * 记录留下来，就不必再用"禁止复活"来保住审计性。
+     */
+    private List<Map<String, Object>> history;
+
+    /** 被复活的次数；页面用它提示"这条反复停用/复活过，值得看一眼" */
+    private int revivedCount;
+
+    private LocalDateTime lastRevivedAt;
+
+    private String lastRevivedBy;
 
     // ---------------------------------------------------------------- 便利方法
 

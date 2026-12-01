@@ -153,6 +153,39 @@ public class GlobalExceptionHandler {
         return R.fail(ResultCode.PARAM_ERROR, message);
     }
 
+    /**
+     * 路径不存在：**必须返回 1100，不能落到 5000**。
+     * <p>
+     * <b>为什么这条很重要</b>：接口被删掉之后，前端还在调旧路径时，
+     * 5000「服务端未知异常」会让排查方向完全错 —— 人会去翻后端日志找堆栈，
+     * 而真相只是"这个接口没了"。实测：`/api/ai/quality/suggestions` 删除后
+     * 网关返回 5000，前端把它当成服务故障去重试/告警。
+     * <p>
+     * Spring 6.1+ 静态资源未命中抛 {@code NoResourceFoundException}；
+     * 老的 {@code NoHandlerFoundException} 也可能出现（取决于
+     * {@code throwExceptionIfNoHandlerFound} 配置），两个都接。
+     */
+    @ExceptionHandler({
+            org.springframework.web.servlet.resource.NoResourceFoundException.class,
+            org.springframework.web.servlet.NoHandlerFoundException.class})
+    @ResponseStatus(HttpStatus.OK)
+    public R<Void> handleNotFound(Exception e) {
+        // 用 warn 而不是 error：调错路径是调用方的问题，不该触发告警
+        log.warn("接口不存在: {}", e.getMessage());
+        return R.fail(ResultCode.NOT_FOUND, "接口不存在或已下线：" + pathOf(e));
+    }
+
+    /** 从异常信息里抠出被请求的路径，回给前端便于定位（异常信息格式不是契约，取不到就算了） */
+    private static String pathOf(Exception e) {
+        String message = e.getMessage();
+        if (message == null) {
+            return "(未知路径)";
+        }
+        java.util.regex.Matcher matcher =
+                java.util.regex.Pattern.compile("\"([^\"]+)\"").matcher(message);
+        return matcher.find() ? matcher.group(1) : "(未知路径)";
+    }
+
     @ExceptionHandler(Exception.class)
     @ResponseStatus(HttpStatus.OK)
     public R<Void> handleException(Exception e) {

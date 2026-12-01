@@ -147,9 +147,12 @@ public class AiQualityItemController {
                 UserContext.getUsername()));
     }
 
-    @Operation(summary = "预览本次会注入哪几条",
-            description = "body: {layer: act|plan|reason, scene?, message?, pageSchema?}。"
-                    + "返回条数、总字符数、逐条正文、以及**冲突对**。不写库、不计数")
+    @Operation(summary = "预览本次会注入哪几条（走真实装配流程）",
+            description = "body: {layer: act|plan|reason, scene?, message?, pageSchema?, itemId?}。"
+                    + "与真实注入**同一套装配代码**（含段内配额与总预算），只不写库、不计数。"
+                    + "返回 count/chars/**block（模型真正会读到的原文）**/逐条正文/冲突对；"
+                    + "给了 itemId 时额外返回 target.gates —— 逐闸门回答「这一条为什么没进」"
+                    + "（不是 active / 层不对 / 场景不在白名单 / 关键词没命中 / 页面没那个组件 / 被预算挤掉）")
     @RequirePerm("ai:eval:manage")
     @PostMapping("/preview")
     public R<?> preview(@RequestBody(required = false) Map<String, Object> body) {
@@ -157,7 +160,8 @@ public class AiQualityItemController {
         String scene = body == null ? null : asText(body.get("scene"));
         String message = body == null ? null : asText(body.get("message"));
         Object schema = body == null ? null : body.get("pageSchema");
-        return R.ok(itemService.preview(layer, scene, message, schema));
+        String itemId = body == null ? null : asText(body.get("itemId"));
+        return R.ok(itemService.preview(layer, scene, message, schema, itemId));
     }
 
     @Operation(summary = "立即挖掘一轮",

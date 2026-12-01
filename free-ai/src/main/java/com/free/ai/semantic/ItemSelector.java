@@ -143,6 +143,86 @@ public class ItemSelector {
         snapshot = null;
     }
 
+    /**
+     * 回答「这一条为什么没进这次注入」。
+     * <p>
+     * <b>为什么需要它</b>：项显示"生效中"却没进 prompt 时，页面没有任何解释 ——
+     * 用户只能猜。而真正的原因有六种，猜是猜不出来的：
+     * 不是 active、层不对、场景不在白名单、关键词没命中、页面里没有那个组件、
+     * 或者最后被字符预算挤掉。
+     * <p>
+     * 逐闸门按**实际注入时的顺序**返回，第一个不通过的就是答案。
+     *
+     * @return 每条闸门的结果；全部通过时最后一条 {@code name=selected} 为 true
+     */
+    public List<Gate> explain(AiQualityItem item, String layer, String scene, String message,
+                              JsonNode pageSchema) {
+        List<Gate> gates = new ArrayList<>();
+        if (item == null) {
+            gates.add(new Gate("exists", false, "项不存在"));
+            return gates;
+        }
+        boolean active = item.injectable();
+        gates.add(new Gate("active", active, active ? "生效中"
+                : (AiQualityItem.STATUS_ACTIVE.equals(item.getStatus())
+                ? "状态是 active 但没有可注入正文" : "状态是 " + item.getStatus() + "，不参与注入")));
+
+        boolean layerHit = injectsToLayer(item, layer);
+        gates.add(new Gate("layer", layerHit, layerHit
+                ? "投递层包含 " + layer
+                : "投递层是 " + (item.getLayers() == null ? "[]" : item.getLayers())
+                + "，不含 " + layer));
+
+        boolean sceneHit = appliesTo(item, layer, scene);
+        gates.add(new Gate("scene", sceneHit, sceneHit
+                ? "场景白名单包含 " + scene
+                : "场景白名单是 " + (item.getAppliesTo() == null ? "[]" : item.getAppliesTo())
+                + "，不含 " + scene));
+
+        boolean keywordHit = keywordHit(item, message);
+        gates.add(new Gate("keyword", keywordHit, keywordHit
+                ? "关键词闸门通过"
+                : "需要用户消息命中其一：" + item.getWhenKeywords()));
+
+        Set<String> types = componentTypes(pageSchema);
+        boolean componentHit = componentHit(item, types);
+        gates.add(new Gate("component", componentHit, componentHit
+                ? "组件闸门通过"
+                : "这条只对 " + item.getComponent() + " 生效，但当前页面里没有它"));
+
+        // 前五道闸门里只要有一道没过，就不该再声称"前五道都通过" ——
+        // 那句话会让人以为问题出在排序上，从而去调 maxLessons 而不是修闸门。
+        boolean passedAllGates = active && layerHit && sceneHit && keywordHit && componentHit;
+        if (!passedAllGates) {
+            String firstFailed = gates.stream()
+                    .filter(gate -> !gate.passed())
+                    .map(Gate::name)
+                    .findFirst().orElse("unknown");
+            gates.add(new Gate("selected", false,
+                    "前面有闸门没过（最先失败的是 " + firstFailed + "），本次不会注入"));
+            return gates;
+        }
+
+        boolean selected = select(layer, scene, message, pageSchema, Math.max(1, maxLessons()))
+                .stream()
+                .anyMatch(candidate -> item.getId() != null
+                        && item.getId().equals(candidate.getId()));
+        gates.add(new Gate("selected", selected, selected
+                ? "本次会注入"
+                : "五道闸门都过了，但没排进前 " + maxLessons()
+                + " 条（被条数上限或字符预算挤掉）"));
+        return gates;
+    }
+
+    private int maxLessons() {
+        AiProperties.Lessons config = properties.getLessons();
+        return config == null ? 5 : config.getMaxLessons();
+    }
+
+    /** 一次闸门判定的结果 */
+    public record Gate(String name, boolean passed, String detail) {
+    }
+
     // ---------------------------------------------------------------- 闸门
 
     /**

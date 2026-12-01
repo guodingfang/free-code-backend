@@ -3,7 +3,7 @@ package com.free.ai.service;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.free.ai.client.eval.EvalRemoteClient;
-import com.free.ai.repository.AiQualitySuggestionRepository;
+import com.free.ai.repository.AiQualityItemRepository;
 import com.free.ai.service.impl.QualityOverviewServiceImpl;
 import org.junit.jupiter.api.Test;
 
@@ -36,11 +36,11 @@ class QualityUsableThresholdTest {
 
     private final EvalGrowthService growthService = mock(EvalGrowthService.class);
     private final EvalRemoteClient remoteClient = mock(EvalRemoteClient.class);
-    private final AiQualitySuggestionRepository suggestionRepository =
-            mock(AiQualitySuggestionRepository.class);
+    private final AiQualityItemRepository itemRepository =
+            mock(AiQualityItemRepository.class);
 
     private QualityOverviewServiceImpl service() {
-        return new QualityOverviewServiceImpl(growthService, remoteClient, suggestionRepository);
+        return new QualityOverviewServiceImpl(growthService, remoteClient, itemRepository);
     }
 
     /** 一次可用率 0.85 的评测结果（regression/latest 响应的形状） */
@@ -77,7 +77,7 @@ class QualityUsableThresholdTest {
                 .thenReturn(Map.of("sampleCount", 100, "structureRate", 1.0));
         when(growthService.trend(anyInt(), anyString(), org.mockito.ArgumentMatchers.anyBoolean()))
                 .thenReturn(Map.of("points", List.of()));
-        when(suggestionRepository.countByStatus(anyString())).thenReturn(0L);
+        when(itemRepository.countByStatus(anyString())).thenReturn(0L);
         when(remoteClient.recentTasks(anyInt())).thenReturn(List.of());
         when(remoteClient.runCases(anyString())).thenReturn(null);
         when(remoteClient.activeCaseCount()).thenReturn(20);

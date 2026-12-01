@@ -42,8 +42,17 @@ public interface ItemService {
     /** 批量裁决：**不整体回滚**，逐条返回结果，单条失败不影响其余 */
     Map<String, Object> decideBatch(List<String> ids, String action, String username);
 
-    /** 预览：给定场景与需求，返回"这次会注入哪几条"以及冲突 */
-    Map<String, Object> preview(String layer, String scene, String message, Object pageSchema);
+    /**
+     * 预览：给定场景与需求，返回「这次真的会注入什么」。
+     * <p>
+     * 与真实注入走**同一套装配代码**（含段内配额与总预算），只是不写库、不计数。
+     * 早先预览是自己算的，会说"3 条 166 字"而实际只进 2 条 ——
+     * 一个会说谎的预览比没有预览更糟：人会按它判断"我这条到底进没进"。
+     *
+     * @param itemId 可选：给了就额外返回「这一条为什么进/没进」的逐闸门解释
+     */
+    Map<String, Object> preview(String layer, String scene, String message,
+                                Object pageSchema, String itemId);
 
     /** 某一层当前生效的项（只给 id 与正文）；供 Agent 拉 reason 层用 */
     List<Map<String, Object>> activeForLayer(String layer);

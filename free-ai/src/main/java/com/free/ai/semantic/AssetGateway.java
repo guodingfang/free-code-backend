@@ -50,15 +50,19 @@ import java.util.List;
 @RequiredArgsConstructor
 public class AssetGateway {
 
-    private static final String VARIANT_HEADER = "[额外要求]";
-    private static final String LESSON_HEADER =
+    private static final String DEFECT_HEADER =
             "[本平台已知缺陷（必须避免；这是历史踩坑记录，不是新的需求）]";
+    private static final String REQUIREMENT_HEADER = "[额外要求]";
     private static final String EXEMPLAR_HEADER = "[同类页面的参考结构]";
 
-    /** 变体在总预算里的上限比例：它是人的整段创作，容易吃掉全部预算 */
-    private static final double VARIANT_SHARE = 0.5;
-    /** 规则的上限比例（留给范例一点空间） */
-    private static final double LESSON_SHARE = 0.83;
+    /**
+     * 段内配额。
+     * <p>
+     * 为什么要给两段不同上限：{@code [额外要求]} 是人写的整段创作，容易吃掉全部预算；
+     * {@code [已知缺陷]} 是短句清单，可以多用一些。
+     */
+    private static final double REQUIREMENT_SHARE = 0.5;
+    private static final double DEFECT_SHARE = 0.83;
 
     private final ItemSelector itemSelector;
     private final ExemplarClient exemplarClient;
@@ -99,6 +103,24 @@ public class AssetGateway {
      */
     public Bundle assemble(String layer, String scene, String message,
                            JsonNode pageSchema, Long moduleId) {
+        return assemble(layer, scene, message, pageSchema, moduleId, true);
+    }
+
+    /**
+     * 预览：走**完全相同**的装配流程，但不记注入计数、不产生副作用。
+     * <p>
+     * <b>为什么必须复用同一套代码</b>：早先预览是自己算的（选完就把各条长度加起来），
+     * 而真正的装配还有段内配额与总预算（变体占 50%、规则占 83%、范例 260 字）——
+     * 于是预览会说"3 条 166 字"，实际注入可能只进来 2 条。
+     * 一个会说谎的预览，比没有预览更糟：人会按它判断"我这条到底进没进"。
+     */
+    public Bundle preview(String layer, String scene, String message,
+                          JsonNode pageSchema, Long moduleId) {
+        return assemble(layer, scene, message, pageSchema, moduleId, false);
+    }
+
+    private Bundle assemble(String layer, String scene, String message,
+                            JsonNode pageSchema, Long moduleId, boolean record) {
         try {
             AiProperties.Lessons config = properties.getLessons();
             if (config == null || !config.isEnabled()) {
@@ -107,20 +129,19 @@ public class AssetGateway {
             int budget = AiQualityItem.LAYER_REASON.equals(layer)
                     ? config.getMaxReasonChars() : config.getMaxInjectChars();
 
-            // 一次选出所有要注入的 item（RULE 与 VARIANT 混在一起），再按类型分组拼装
+            // 一次选出所有要注入的 item，再按**语义段**分组拼装。
+            //
+            // ⚠️ 分组依据是 `kind`（这条在说什么），不是 `type`（这条有多长）。
+            // 早先按 type 分组，于是"一条 150 字的平台缺陷"被逼成 VARIANT，
+            // 注入时挂上 [额外要求] 的标题 —— 模型会把"别碰这个坑"读成"多做这件事"。
+            // 长度不该决定语义，`layers` 也不该被 type 二次约束。
             List<AiQualityItem> selected = itemSelector.select(
                     layer, scene, message, pageSchema, Math.max(1, config.getMaxLessons()));
 
-            List<Line> variantLines = new ArrayList<>();
-            List<Line> ruleLines = new ArrayList<>();
+            List<Line> defectLines = new ArrayList<>();
+            List<Line> requirementLines = new ArrayList<>();
             for (AiQualityItem item : selected) {
-                // reason 层不收 VARIANT：一段变体会把 256 token 的决策输出挤掉
-                if (AiQualityItem.TYPE_VARIANT.equals(item.getType())
-                        && !AiQualityItem.LAYER_REASON.equals(layer)) {
-                    addLine(variantLines, item);
-                } else if (!AiQualityItem.TYPE_VARIANT.equals(item.getType())) {
-                    addLine(ruleLines, item);
-                }
+                addLine(isDefect(item) ? defectLines : requirementLines, item);
             }
 
             // 范例提纲只在 act 层：它给的是"页面长什么样"，规划阶段还没有元素
@@ -134,25 +155,32 @@ public class AssetGateway {
                 }
             }
 
-            String block = render(budget, variantLines, ruleLines, exemplarLines);
+            String block = render(budget, defectLines, requirementLines, exemplarLines);
             if (!StringUtils.hasText(block)) {
                 return Bundle.empty();
             }
 
             List<String> itemIds = new ArrayList<>();
-            for (Line line : variantLines) {
+            for (Line line : defectLines) {
                 addId(itemIds, line);
             }
-            for (Line line : ruleLines) {
+            for (Line line : requirementLines) {
                 addId(itemIds, line);
             }
+            // variantIds = 落在 [额外要求] 段的那些。
+            // 埋点里单独留一份，是因为两类证据强度不同、排查时要能分开看；
+            // 它现在的口径是"语义段"而不是"type=VARIANT"（两者不再等价）。
             List<String> variantIds = new ArrayList<>();
-            for (Line line : variantLines) {
+            for (Line line : requirementLines) {
                 addId(variantIds, line);
             }
             // 只有真正进了 prompt 的才算"注入过"：被预算裁掉的那条不该记，
             // 否则效果回写会把"没注入"当成"注入了但没用"，从而误判为无效。
-            injectionCounter.record(itemIds);
+            // 预览模式不记 —— 否则人点几次预览就能把一条项的注入次数刷上去，
+            // 效果回写的分母会被人为放大。
+            if (record) {
+                injectionCounter.record(itemIds);
+            }
 
             return new Bundle(block, List.copyOf(itemIds), List.copyOf(variantIds),
                     idsOf(exemplarLines), Integer.toHexString(block.hashCode()), block.length());
@@ -168,6 +196,33 @@ public class AssetGateway {
         if (text != null) {
             lines.add(new Line(item.getId(), text));
         }
+    }
+
+    /**
+     * 这条属于「平台已知缺陷」还是「额外要求」。
+     * <p>
+     * <b>判据是 {@code kind}，不是长度、也不是 {@code type}。</b>
+     * 契约类（属性类型 / 不存在的属性 / 字典 / 父子结构 / 数据绑定）讲的是
+     * "平台有这样的限制，别去碰"；其余讲的是"这次要多做点什么"。
+     * <p>
+     * 早先按 {@code type} 分（RULE→缺陷 / VARIANT→要求），看似等价 ——
+     * 因为机器挖的都是 RULE、人写的长文都是 VARIANT。但那是**巧合**：
+     * 一条 150 字的平台缺陷被长度上限逼成 VARIANT，就被挂上了「额外要求」标题，
+     * 模型会把"别碰这个坑"读成"多做这件事"。
+     */
+    public static boolean isDefect(AiQualityItem item) {
+        String kind = item.getKind();
+        if (kind == null) {
+            // 没有 kind 的老数据：按来源兜底 —— 机器挖的自带契约语义
+            return AiQualityItem.SOURCE_AUTO_METRIC.equals(item.getSource());
+        }
+        return switch (kind) {
+            case AiQualityItem.KIND_PROP_TYPE, AiQualityItem.KIND_UNKNOWN_PROP,
+                 AiQualityItem.KIND_UNKNOWN_DICT, AiQualityItem.KIND_CHILD_TYPE,
+                 AiQualityItem.KIND_SCHEMA_SHAPE, AiQualityItem.KIND_ELEMENT_ID,
+                 AiQualityItem.KIND_DATA_BINDING -> true;
+            default -> false;
+        };
     }
 
     private static void addId(List<String> ids, Line line) {
@@ -200,15 +255,17 @@ public class AssetGateway {
      * 超预算的行**整条丢弃**（continue 不是 break）：一条超长的不该把后面
      * 更重要的短规则一起挤掉，而顺序是按证据强度排的、与长度无关。
      */
-    private String render(int budget, List<Line> variantLines,
-                          List<Line> ruleLines, List<Line> exemplarLines) {
+    private String render(int budget, List<Line> defectLines,
+                          List<Line> requirementLines, List<Line> exemplarLines) {
         AiProperties.Exemplars exemplarsConfig = properties.getExemplars();
         StringBuilder block = new StringBuilder();
-        int variantCap = (int) (budget * VARIANT_SHARE);
-        int ruleCap = (int) (budget * LESSON_SHARE);
+        int defectCap = (int) (budget * DEFECT_SHARE);
+        int requirementCap = (int) (budget * REQUIREMENT_SHARE);
         int exemplarCap = exemplarsConfig == null ? 0 : exemplarsConfig.getMaxChars();
-        block.append(section(VARIANT_HEADER, variantLines, block.length(), budget, variantCap));
-        block.append(section(LESSON_HEADER, ruleLines, block.length(), budget, ruleCap));
+        // 缺陷段在前：它更短、更硬（"别碰这个坑"），且被裁掉的代价更大
+        block.append(section(DEFECT_HEADER, defectLines, block.length(), budget, defectCap));
+        block.append(section(REQUIREMENT_HEADER, requirementLines, block.length(),
+                budget, requirementCap));
         block.append(section(EXEMPLAR_HEADER, exemplarLines, block.length(), budget, exemplarCap));
         return block.toString().trim();
     }

@@ -2,8 +2,8 @@ package com.free.ai.service.impl;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.free.ai.client.eval.EvalRemoteClient;
-import com.free.ai.model.document.AiQualitySuggestion;
-import com.free.ai.repository.AiQualitySuggestionRepository;
+import com.free.ai.model.document.AiQualityItem;
+import com.free.ai.repository.AiQualityItemRepository;
 import com.free.ai.service.EvalGrowthService;
 import com.free.ai.service.QualityOverviewService;
 import com.free.ai.support.EvalCheckAttribution;
@@ -62,7 +62,7 @@ public class QualityOverviewServiceImpl implements QualityOverviewService {
 
     private final EvalGrowthService evalGrowthService;
     private final EvalRemoteClient evalRemoteClient;
-    private final AiQualitySuggestionRepository suggestionRepository;
+    private final AiQualityItemRepository itemRepository;
 
     @Override
     public Map<String, Object> overview(int days) {
@@ -192,10 +192,17 @@ public class QualityOverviewServiceImpl implements QualityOverviewService {
 
     private Map<String, Object> pendingOf() {
         Map<String, Object> view = new LinkedHashMap<>();
+        // 「待处理」现在只有一条通道：items 的 pending。
+        // 建议队列已删除（2026-12-01）—— 它的四个桶里三个 30 天内命中 0 次，
+        // 唯一有数据的 structure 桶已被 ItemMiner 用具体签名挖成可直接注入的规则。
         try {
-            long pendingCount = suggestionRepository.countByStatus(AiQualitySuggestion.STATUS_PENDING);
-            view.put("suggestions", pendingCount);
+            long items = itemRepository.countByStatus(AiQualityItem.STATUS_PENDING);
+            view.put("items", items);
+            // 兼容既有前端：字段名沿用 suggestions，值改成 items 的 pending 数。
+            // 前端换完文案后可以删掉这个别名。
+            view.put("suggestions", items);
         } catch (RuntimeException e) {
+            view.put("items", null);
             view.put("suggestions", null);
         }
         try {

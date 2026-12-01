@@ -49,7 +49,10 @@ function upsert(key, doc) {
 
 // ---------------------------------------------------------------- lessons
 ai.ai_gen_lessons.find({}).forEach(function (l) {
-  const key = 'item:lesson:' + (l.dedupKey || l._id);
+  // ⚠️ 键必须与 ItemMinerServiceImpl 生成的一致，否则挖掘器第一次跑就会插重复项。
+  // 原稿写成 'item:lesson:' + dedupKey（多了一层 lesson:），已实测插出过一条重复，
+  // 修复见 scripts/fix-item-dedupkey.js。这里统一成 'item:' + 原dedupKey。
+  const key = 'item:' + (l.dedupKey || l._id);
   upsert(key, {
     type: 'RULE',
     kind: l.kind,

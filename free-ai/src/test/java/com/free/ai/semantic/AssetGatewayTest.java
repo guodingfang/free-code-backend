@@ -40,23 +40,34 @@ class AssetGatewayTest {
         return new AssetGateway(itemSelector, exemplarClient, injectionCounter, properties);
     }
 
-    private AiQualityItem rule(String id, String text) {
+    /** 契约类（讲"平台有这限制，别碰"）→ 缺陷段 */
+    private AiQualityItem defect(String id, String text) {
         AiQualityItem item = new AiQualityItem();
         item.setId(id);
         item.setText(text);
         item.setType(AiQualityItem.TYPE_RULE);
+        item.setKind(AiQualityItem.KIND_UNKNOWN_PROP);
         item.setStatus(AiQualityItem.STATUS_ACTIVE);
         item.setSource(AiQualityItem.SOURCE_AUTO_METRIC);
         return item;
     }
 
-    private AiQualityItem variant(String id, String text) {
+    /** 需求类（讲"这次要多做点什么"）→ 额外要求段 */
+    private AiQualityItem requirement(String id, String text) {
         AiQualityItem item = new AiQualityItem();
         item.setId(id);
         item.setText(text);
-        item.setType(AiQualityItem.TYPE_VARIANT);
+        item.setType(AiQualityItem.TYPE_RULE);
+        item.setKind(AiQualityItem.KIND_REQUIREMENT);
         item.setStatus(AiQualityItem.STATUS_ACTIVE);
         item.setSource(AiQualityItem.SOURCE_MANUAL);
+        return item;
+    }
+
+    /** 长度跨过 200 字 → type 会自动变 VARIANT，但**段落仍由 kind 决定** */
+    private AiQualityItem requirementLong(String id, String text) {
+        AiQualityItem item = requirement(id, text);
+        item.setType(AiQualityItem.TYPE_VARIANT);
         return item;
     }
 
@@ -81,7 +92,7 @@ class AssetGatewayTest {
 
     @Test
     void emptyWhenSwitchOff() {
-        given(rule("l1", "ChartPro 的 grids 必须是 array。"));
+        given(defect("l1", "ChartPro 的 grids 必须是 array。"));
         properties.getLessons().setEnabled(false);
         assertThat(gateway().assemble(AiQualityItem.LAYER_ACT, "page_generate", "x", null, null)
                 .isEmpty()).isTrue();
@@ -89,8 +100,8 @@ class AssetGatewayTest {
 
     @Test
     void rendersRulesWithHeader() {
-        given(rule("l1", "ChartPro 的 grids 必须是 array。"),
-                rule("l2", "TablePro 没有 showPagination 这个属性。"));
+        given(defect("l1", "ChartPro 的 grids 必须是 array。"),
+                defect("l2", "TablePro 没有 showPagination 这个属性。"));
         AssetGateway.Bundle bundle = gateway().assemble(
                 AiQualityItem.LAYER_ACT, "page_generate", "做一个页面", null, null);
 
@@ -103,40 +114,93 @@ class AssetGatewayTest {
         verify(injectionCounter).record(List.of("l1", "l2"));
     }
 
-    /** 变体进 act 与 plan，但**不进 reason**：决策只输出 256 token */
+    /**
+     * ★ 段落由 {@code kind} 决定，**与长度、与 type 都无关**。
+     * <p>
+     * 这是这次设计变更的核心：一条 150 字的平台缺陷，长度上跨档会变成
+     * {@code type=VARIANT}，但它讲的仍是"别碰这个坑"，必须留在缺陷段；
+     * 反过来一条 60 字的额外要求也必须进「额外要求」段。
+     * <p>
+     * 早先按 type 分段，这两个都会错位 —— 而错误的方向恰好是最糟的：
+     * 模型会把"别碰坑"读成"多做这件事"。
+     */
     @Test
-    void variantsGoToActAndPlanButNotReason() {
-        given(variant("v-1", "页面只保留一个图表网格，多个图表用 Tabs 承载。"));
+    void sectionIsDecidedByKindNotByLengthOrType() {
+        String longDefect = "ChartPro 的 legendPosition 这个属性在组件契约里不存在，不要写；"
+                + "需要同类效果请用契约里已声明的属性，比如 title / subtext。"
+                + "如果你确实需要控制图例位置，请先反馈给平台维护方补充契约，而不是自行发明属性名。";
+        given(
+                // 长度跨档 → type 会是 VARIANT，但 kind 是契约类 → 缺陷段
+                withType(defect("d-long", longDefect), AiQualityItem.TYPE_VARIANT),
+                // 很短，但 kind 是需求类 → 要求段
+                withType(requirement("r-short", "指标卡最多四张。"), AiQualityItem.TYPE_RULE));
 
-        AssetGateway.Bundle act = gateway().assemble(
+        AssetGateway.Bundle bundle = gateway().assemble(
                 AiQualityItem.LAYER_ACT, "page_generate", "x", null, null);
-        assertThat(act.block()).startsWith("[额外要求]");
-        assertThat(act.variantIds()).containsExactly("v-1");
 
-        AssetGateway.Bundle plan = gateway().assemble(
-                AiQualityItem.LAYER_PLAN, "page_plan", "x", null, null);
-        assertThat(plan.variantIds()).containsExactly("v-1");
+        int defectAt = bundle.block().indexOf("[本平台已知缺陷");
+        int requirementAt = bundle.block().indexOf("[额外要求]");
+        assertThat(defectAt).isGreaterThanOrEqualTo(0);
+        assertThat(requirementAt).isGreaterThanOrEqualTo(0);
 
-        AssetGateway.Bundle reason = gateway().assemble(
-                AiQualityItem.LAYER_REASON, "agent", "x", null, null);
-        assertThat(reason.isEmpty()).isTrue();
-        assertThat(reason.variantIds()).isEmpty();
+        // 长的那条在缺陷段里，短的那条在要求段里
+        assertThat(bundle.block().indexOf(longDefect)).isBetween(
+                defectAt, requirementAt > defectAt ? requirementAt : bundle.block().length());
+        assertThat(bundle.block().indexOf("指标卡最多四张。")).isGreaterThan(requirementAt);
     }
 
-    /** 两个来源都要在时：变体在前、规则在后，各带各的标题 */
+    private static AiQualityItem withType(AiQualityItem item, String type) {
+        item.setType(type);
+        return item;
+    }
+
+    /** 两块都在时，缺陷段在前：它更短更硬，被裁掉的代价更大 */
     @Test
-    void variantSectionComesBeforeRuleSection() {
-        given(variant("v-1", "页面只保留一个图表网格。"),
-                rule("l1", "ChartPro 的 grids 必须是 array。"));
+    void defectSectionComesBeforeRequirementSection() {
+        given(requirement("v-1", "页面只保留一个图表网格。"),
+                defect("l1", "ChartPro 的 grids 必须是 array。"));
         AssetGateway.Bundle bundle = gateway().assemble(
                 AiQualityItem.LAYER_ACT, "page_generate", "x", null, null);
 
         assertThat(bundle.block()).contains("[额外要求]");
         assertThat(bundle.block()).contains("[本平台已知缺陷");
-        assertThat(bundle.block().indexOf("[额外要求]"))
-                .isLessThan(bundle.block().indexOf("[本平台已知缺陷"));
+        assertThat(bundle.block().indexOf("[本平台已知缺陷"))
+                .isLessThan(bundle.block().indexOf("[额外要求]"));
         assertThat(bundle.itemIds()).containsExactlyInAnyOrder("v-1", "l1");
+        // variantIds 现在的口径是"落在额外要求段的那批"，不再等价于 type=VARIANT
         assertThat(bundle.variantIds()).containsExactly("v-1");
+    }
+
+    /**
+     * 网关**不再按 type 二次拦截** reason 层 —— {@code layers} 是唯一真源。
+     * <p>
+     * 早先代码里硬写「VARIANT 不进 reason」，而 {@code layers} 已经表达过同一件事。
+     * 两处规则迟早打架：人手动给一条变体加上 reason 层，会出现
+     * "字段说进、代码不让进"，而且没有任何提示。
+     */
+    @Test
+    void gatewayTrustsLayersAndDoesNotBlockVariantOnReason() {
+        given(requirement("q-1", "新建页面必须先 confirm_plan。"));
+        // selector 已经按 layers 过滤过了；网关不该再判一次类型
+        AssetGateway.Bundle reason = gateway().assemble(
+                AiQualityItem.LAYER_REASON, "agent", "x", null, null);
+        assertThat(reason.itemIds()).containsExactly("q-1");
+    }
+
+    /** 没有 kind 的老数据：按来源兜底，机器挖的自带契约语义 */
+    @Test
+    void legacyItemWithoutKindFallsBackToSource() {
+        AiQualityItem legacy = new AiQualityItem();
+        legacy.setId("old-1");
+        legacy.setText("ChartPro 的 grids 必须是 array。");
+        legacy.setStatus(AiQualityItem.STATUS_ACTIVE);
+        legacy.setSource(AiQualityItem.SOURCE_AUTO_METRIC);
+        // kind 为 null
+        assertThat(AssetGateway.isDefect(legacy)).isTrue();
+
+        AiQualityItem manualLegacy = new AiQualityItem();
+        manualLegacy.setSource(AiQualityItem.SOURCE_MANUAL);
+        assertThat(AssetGateway.isDefect(manualLegacy)).isFalse();
     }
 
     /** 范例只在 act 层，且带 id 才能 markHit、才能算 exemplarHitCount */
@@ -162,7 +226,7 @@ class AssetGatewayTest {
     void dropsLinesThatWouldExceedBudget() {
         properties.getLessons().setMaxInjectChars(60);
         String longText = "这是一条非常长的规则".repeat(6) + "。";
-        given(rule("l1", longText), rule("l2", "短规则必须遵守。"));
+        given(defect("l1", longText), defect("l2", "短规则必须遵守。"));
         AssetGateway.Bundle bundle = gateway().assemble(
                 AiQualityItem.LAYER_ACT, "page_generate", "x", null, null);
 
@@ -175,14 +239,14 @@ class AssetGatewayTest {
     @Test
     void reasonLayerUsesSmallerBudget() {
         properties.getLessons().setMaxReasonChars(20);
-        given(rule("l1", "新建页面必须先 confirm_plan 再 generate_page，否则返回 1200。"));
+        given(requirement("l1", "新建页面必须先 confirm_plan 再 generate_page，否则返回 1200。"));
         assertThat(gateway().assemble(AiQualityItem.LAYER_REASON, "agent", "做个页面", null, null)
                 .isEmpty()).isTrue();
     }
 
     @Test
     void newlinesAreFlattenedToOneLine() {
-        given(rule("l1", "第一行\n第二行必须合并成一行。"));
+        given(defect("l1", "第一行\n第二行必须合并成一行。"));
         AssetGateway.Bundle bundle = gateway().assemble(
                 AiQualityItem.LAYER_ACT, "page_generate", "x", null, null);
         assertThat(bundle.block()).contains("- 第一行 第二行必须合并成一行。");
@@ -210,12 +274,12 @@ class AssetGatewayTest {
 
     @Test
     void hashChangesWhenContentChanges() {
-        given(rule("l1", "规则内容甲的正文。"));
+        given(defect("l1", "规则内容甲的正文。"));
         String first = gateway().assemble(AiQualityItem.LAYER_ACT, "page_generate", "x", null, null)
                 .hash();
 
         AssetGateway other = gateway();
-        given(rule("l1", "规则内容乙的正文。"));
+        given(defect("l1", "规则内容乙的正文。"));
         String second = other.assemble(AiQualityItem.LAYER_ACT, "page_generate", "x", null, null)
                 .hash();
 

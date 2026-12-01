@@ -3,7 +3,6 @@ package com.free.ai.config;
 import com.free.ai.model.document.AiConversationDoc;
 import com.free.ai.model.document.AiGenMetric;
 import com.free.ai.model.document.AiQualityItem;
-import com.free.ai.model.document.AiQualitySuggestion;
 import com.free.ai.model.document.AiImageDoc;
 import com.free.ai.model.document.AiMessageDoc;
 import com.free.ai.model.document.AiPageDraftDoc;
@@ -81,12 +80,6 @@ public class AiMongoIndexInitializer implements ApplicationRunner {
             mongoTemplate.indexOps(AiGenMetric.class).ensureIndex(
                     new Index().on("lessonIds", Sort.Direction.ASC)
                             .named("idx_metric_lesson"));
-
-            // 建议队列：按 dedupKey 去重、按 status 过滤
-            mongoTemplate.indexOps(AiQualitySuggestion.class).ensureIndex(
-                    new Index().on("dedupKey", Sort.Direction.ASC).named("idx_suggestion_dedup"));
-            mongoTemplate.indexOps(AiQualitySuggestion.class).ensureIndex(
-                    new Index().on("status", Sort.Direction.ASC).named("idx_suggestion_status"));
 
             // 质量项台账：dedupKey 必须唯一（重复插入会让队列变噪音，且人去重比写一条贵）
             mongoTemplate.indexOps(AiQualityItem.class).ensureIndex(
