@@ -177,15 +177,21 @@ public class PagePlanServiceImpl implements PagePlanService {
         // 组件组合与 dataBindings 在 plan 这一步就定死了，而且 plan 会被序列化进 generate 的
         // context.plan。只在 generate 阶段注入，等于让模型去和"自己刚刚确认过的方案"较劲 ——
         // 「排行要用 TablePro」这类规则在 generate 阶段说已经来不及了。
-        // 只收需求类规则（PROP_TYPE 之类不进 plan：规划不写 props，注入了纯属浪费预算）。
+        // <p>
+        // 注入内容由 {@code AssetGateway} 统一编排（变体 + 规则），所以变体也自动覆盖到规划层；
+        // 范例不注入规划（它给的是"页面长什么样"，规划阶段还没有元素）。
         List<String> lessonIds = List.of();
+        List<String> variantIds = List.of();
         if (LessonContext.enabled()) {
             AssetGateway.Bundle assets = assetGateway.assemble(
-                    AiGenLesson.LAYER_PLAN, planScene.code(), effectiveMessage, null, null);
+                    AiGenLesson.LAYER_PLAN, planScene.code(), effectiveMessage, null,
+                    parseLongOrNull(context.getModuleId()));
             if (!assets.isEmpty()) {
                 messages = appendToLastUser(messages, assets.block());
                 lessonIds = assets.lessonIds();
-                log.info("规划注入 {} 条规则，{} 字符", lessonIds.size(), assets.chars());
+                variantIds = assets.variantIds();
+                log.info("规划注入 {} 条规则 / {} 条变体，{} 字符",
+                        lessonIds.size(), variantIds.size(), assets.chars());
             }
         }
         // 参考图：把最后一条 user 消息换成多模态（imageIds 为空时原样返回）
@@ -246,6 +252,7 @@ public class PagePlanServiceImpl implements PagePlanService {
                 .vectorUsed(retrieved.vectorUsed())
                 .fallback(retrieved.fallback())
                 .lessonIds(lessonIds)
+                .variantIds(variantIds)
                 .build();
     }
 

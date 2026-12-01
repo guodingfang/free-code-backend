@@ -1,7 +1,6 @@
 package com.free.ai.service;
 
 import com.free.ai.config.AiProperties;
-import com.free.ai.client.eval.EvalRemoteClient;
 import com.free.ai.model.document.AiGenVariant;
 import com.free.ai.repository.AiGenVariantRepository;
 import com.free.ai.service.impl.GenVariantServiceImpl;
@@ -29,10 +28,9 @@ import static org.mockito.Mockito.when;
 class GenVariantContentGuardTest {
 
     private final AiGenVariantRepository repository = mock(AiGenVariantRepository.class);
-    private final EvalRemoteClient evalRemoteClient = mock(EvalRemoteClient.class);
     private final AiProperties properties = new AiProperties();
     private final GenVariantServiceImpl service =
-            new GenVariantServiceImpl(repository, properties, evalRemoteClient);
+            new GenVariantServiceImpl(repository, properties);
 
     private void saveEchoes() {
         when(repository.save(any(AiGenVariant.class))).thenAnswer(inv -> inv.getArgument(0));
@@ -90,7 +88,7 @@ class GenVariantContentGuardTest {
         AiGenVariant garbage = new AiGenVariant();
         garbage.setId("v-bad");
         garbage.setContent("??????????????????");
-        garbage.setStatus(GenVariantServiceImpl.STATUS_TESTING);
+        garbage.setStatus(GenVariantServiceImpl.STATUS_DRAFT);
         when(repository.findById("v-bad")).thenReturn(Optional.of(garbage));
 
         assertThatThrownBy(() -> service.decide("v-bad", "adopt", "admin"))
@@ -98,13 +96,13 @@ class GenVariantContentGuardTest {
                 .hasMessageContaining("可读字符");
     }
 
-    /** 非采纳动作不受影响：淘汰/下架/测试中 都不注入，没理由拦 */
+    /** 非采纳动作不受影响：淘汰 / 下架都不注入，没理由拦 */
     @Test
     void otherActionsStillWorkOnGarbageContent() {
         AiGenVariant garbage = new AiGenVariant();
         garbage.setId("v-bad2");
         garbage.setContent("??????");
-        garbage.setStatus(GenVariantServiceImpl.STATUS_TESTING);
+        garbage.setStatus(GenVariantServiceImpl.STATUS_DRAFT);
         when(repository.findById("v-bad2")).thenReturn(Optional.of(garbage));
         when(repository.save(any(AiGenVariant.class))).thenAnswer(inv -> inv.getArgument(0));
 
@@ -118,7 +116,7 @@ class GenVariantContentGuardTest {
         AiGenVariant good = new AiGenVariant();
         good.setId("v-good");
         good.setContent("页面只保留一个图表网格");
-        good.setStatus(GenVariantServiceImpl.STATUS_TESTING);
+        good.setStatus(GenVariantServiceImpl.STATUS_DRAFT);
         when(repository.findById("v-good")).thenReturn(Optional.of(good));
         when(repository.save(any(AiGenVariant.class))).thenAnswer(inv -> inv.getArgument(0));
 
@@ -128,37 +126,36 @@ class GenVariantContentGuardTest {
     }
 
     /**
-     * 自动裁决同样要拦：指标达标但内容不可读 → 判 rejected 并说明原因。
+     * 自动裁决路径已移除（A/B 下线），但"内容不可读也不能进 adopted"这条约束必须在
+     * **人工采纳**这条路径上锁住 —— 它才是现在唯一的采纳入口。
      * <p>
-     * 这正是实际发生的路径：垃圾变体因为"问号不影响校验错误数"通过了 A/B。
+     * 真实背景：垃圾变体（33 个 `?`）曾因为"问号不影响校验错误数"被自动采纳，
+     * 之后注入每一次生成，而页面上只显示一串问号。
      */
     @Test
-    void autoDecideRejectsUnreadableContentEvenWhenMetricsImprove() {
+    void adoptRejectsUnreadableContent() {
         AiGenVariant garbage = new AiGenVariant();
         garbage.setId("v-bad3");
         garbage.setContent("??????????????????");
-        garbage.setStatus(GenVariantServiceImpl.STATUS_TESTING);
+        garbage.setStatus(GenVariantServiceImpl.STATUS_DRAFT);
         when(repository.findById("v-bad3")).thenReturn(Optional.of(garbage));
-        when(repository.save(any(AiGenVariant.class))).thenAnswer(inv -> inv.getArgument(0));
 
-        var result = service.recordAbResult("v-bad3",
-                java.util.Map.of("errorCount", 1, "warningCount", 2, "caseCount", 5),
-                java.util.Map.of("errorCount", 0, "warningCount", 0, "caseCount", 5),
-                true);
-
-        assertThat(result.get("decision")).isEqualTo(GenVariantServiceImpl.STATUS_REJECTED);
-        assertThat(String.valueOf(result.get("why"))).contains("可读字符");
+        assertThatThrownBy(() -> service.decide("v-bad3", "adopt", "admin"))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("可读字符");
     }
 
+    /** 未知动作要说清支持哪些，而不是抛一句"未知动作: xxx"让人去翻代码 */
     @Test
-    void isAbRunningReturnsFalseWithoutTasks() {
-        when(evalRemoteClient.isAbRunning(any())).thenReturn(false);
-        assertThat(service.isAbRunning("v-1")).isFalse();
-    }
+    void unknownActionListsSupportedOnes() {
+        AiGenVariant variant = new AiGenVariant();
+        variant.setId("v-x");
+        variant.setContent("内容");
+        variant.setStatus(GenVariantServiceImpl.STATUS_DRAFT);
+        when(repository.findById("v-x")).thenReturn(Optional.of(variant));
 
-    @Test
-    void isAbRunningIsBlankSafe() {
-        assertThat(service.isAbRunning(null)).isFalse();
-        assertThat(service.isAbRunning("  ")).isFalse();
+        assertThatThrownBy(() -> service.decide("v-x", "test", "admin"))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("adopt / reject / retire");
     }
 }

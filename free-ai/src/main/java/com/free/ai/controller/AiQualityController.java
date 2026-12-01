@@ -49,6 +49,8 @@ public class AiQualityController {
             description = "用户在编辑器保存/应用 AI 生成结果时调用。action ∈ asIs / edited / discarded。"
                     + "这是唯一能回答「质量行不行」的信号——结构合法只说明能编译，"
                     + "只有人真的用了才说明有用。幂等：以最后一次为准。"
+                    + "pageId 可选：填了就能把「人最终保存的那一版页面」与这次生成对上，"
+                    + "是用例飞轮的原料（现在只记录，暂不消费）。"
                     + "匹配不到观测点时返回 updated=false 而不是报错（埋点不能打扰保存流程）")
     @PostMapping("/adoption")
     public R<?> adoption(@RequestBody Map<String, Object> body) {

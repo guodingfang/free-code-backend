@@ -23,12 +23,15 @@ import java.util.List;
 import java.util.Map;
 
 /**
- * 自动演进变体：候选 / 测试 / 采纳 / 淘汰。
+ * 演进变体：候选 / 采纳 / 淘汰，全部人工。
  * <p>
- * 这是「越跑越强」的执行器：候选被采纳后会真的注入后续 prompt，
- * 用真实生成指标 A/B 裁决，不再靠人凭直觉改 prompt。
+ * 采纳后会真的注入后续 prompt —— 这是它和「规则台账」唯一的共同点，
+ * 区别在于变体是**人写的一整段指令**（≤2000 字），规则是机器挖的单句约束（≤120 字）。
+ * <p>
+ * <b>A/B 自动裁决已移除</b>（2026-11-30）：11 条题时 1 条 = 9pt，而模型同题三轮会
+ * 4/11、9/11、7/11 波动，两臂差值落在噪声里。现在没有"自动验证中"这种状态。
  */
-@Tag(name = "AI 评测-变体", description = "自动演进候选的提出、A/B 裁决与人工覆盖")
+@Tag(name = "AI 评测-变体", description = "人工创作的整段指令：提出 / 采纳 / 淘汰")
 @RestController
 @RequestMapping("/api/ai/eval/variant")
 @RequiredArgsConstructor
@@ -85,10 +88,8 @@ public class AiEvalVariantController {
         }
     }
 
-    @Operation(summary = "人工裁决", description = "action: adopt / reject / retire / test；覆盖自动结果。"
-            + "**A/B 进行中会被拒（1200）**：候选臂期间变体状态本来就是 adopted（注入所需），"
-            + "此时人工裁决会被 A/B 结束后的自动裁决覆盖，所以直接拦住。"
-            + "响应里 abRunning=true 表示该变体正在跑 A/B，前端应置灰按钮")
+    @Operation(summary = "人工裁决", description = "action: adopt / reject / retire。"
+            + "采纳前会校验正文可读（它会被拼进每一次生成）；不可读返回 1001")
     @RequirePerm("ai:eval:manage")
     @PostMapping("/decide")
     public R<?> decide(@RequestBody Map<String, Object> body) {
@@ -99,41 +100,9 @@ public class AiEvalVariantController {
         } catch (IllegalArgumentException e) {
             return R.fail(com.free.common.constant.ResultCode.PARAM_ERROR, e.getMessage());
         } catch (IllegalStateException e) {
-            // 正在 A/B：用 1200 而不是 1001 —— 这不是参数错，是"时机不对"，前端据此提示等待
+            // 状态不对（已退役等）：用 1200 而不是 1001 —— 这不是参数错，是"时机不对"
             return R.fail(com.free.common.constant.ResultCode.BUSINESS_ERROR, e.getMessage());
         }
-    }
-
-    @Operation(summary = "记录 A/B 结果并自动裁决",
-            description = "baseline/candidate 各传 {errorCount, warningCount, caseCount}。"
-                    + "判据保守：只有错误数或警告数确实变少才采纳，任一指标变差一律淘汰")
-    @RequirePerm("ai:eval:manage")
-    @PostMapping("/ab-result")
-    public R<?> abResult(@RequestBody Map<String, Object> body) {
-        String id = body == null ? null : String.valueOf(body.get("id"));
-        Map<String, Integer> baseline = asMetricMap(body == null ? null : body.get("baseline"));
-        Map<String, Integer> candidate = asMetricMap(body == null ? null : body.get("candidate"));
-        boolean autoDecide = body == null || !"false".equals(String.valueOf(body.get("autoDecide")));
-        try {
-            return R.ok(genVariantService.recordAbResult(id, baseline, candidate, autoDecide));
-        } catch (IllegalArgumentException e) {
-            return R.fail(com.free.common.constant.ResultCode.PARAM_ERROR, e.getMessage());
-        }
-    }
-
-    @SuppressWarnings("unchecked")
-    private static Map<String, Integer> asMetricMap(Object raw) {
-        Map<String, Integer> result = new LinkedHashMap<>();
-        if (raw instanceof Map<?, ?> map) {
-            map.forEach((key, value) -> {
-                try {
-                    result.put(String.valueOf(key), value == null ? 0 : Integer.parseInt(String.valueOf(value)));
-                } catch (NumberFormatException e) {
-                    result.put(String.valueOf(key), 0);
-                }
-            });
-        }
-        return result;
     }
 
     /**
@@ -143,6 +112,10 @@ public class AiEvalVariantController {
      * 但直接返回字符串会让前端拿到 {@code "{\"errorCount\":0,...}"} 这种转义文本 ——
      * {@code detail.baselineMetric.errorCount} 是 {@code undefined}，页面上只能显示一坨原始 JSON。
      * 这是存储细节泄漏到 API，不是前端该处理的复杂度。
+     * <p>
+     * <b>metric 现在是只读的历史数据</b>：A/B 自动裁决已移除（2026-11-30），
+     * 这几个字段不会再被写入新值，只用于回顾「当初这条变体是靠什么被采纳的」。
+     * 迁移到 items 时它们会转存进 items 的 evidence，届时可以整个去掉。
      * <p>
      * <b>三个接口的字段集是刻意不同的</b>（前端要知道，否则会以为数据丢了）：
      * <ul>
@@ -164,9 +137,6 @@ public class AiEvalVariantController {
         row.put("createdAt", variant.getCreatedAt());
         row.put("decidedAt", variant.getDecidedAt());
         row.put("lastEvaluatedAt", variant.getLastEvaluatedAt());
-        // 正在 A/B 中：前端据此置灰「采纳/淘汰」并把状态显示成「A/B 进行中」，
-        // 而不是照实显示 adopted（候选臂必须 injected，状态会是 adopted）
-        row.put("abRunning", genVariantService.isAbRunning(variant.getId()));
         if (withMetrics) {
             row.put("baselineMetric", metricNode(variant.getBaselineMetricJson()));
             row.put("candidateMetric", metricNode(variant.getCandidateMetricJson()));

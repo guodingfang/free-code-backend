@@ -32,12 +32,18 @@ public class EvalRemoteClient {
 
     private final RestTemplate restTemplate;
     private final AiJson aiJson;
+    private final long userId;
+    private final String username;
 
     public EvalRemoteClient(
             @Qualifier("evalRemoteRestTemplate") RestTemplate restTemplate,
-            AiJson aiJson) {
+            AiJson aiJson,
+            @Value("${ai.eval.remote-user-id:1}") long userId,
+            @Value("${ai.eval.remote-username:admin}") String username) {
         this.restTemplate = restTemplate;
         this.aiJson = aiJson;
+        this.userId = userId;
+        this.username = username;
     }
 
     /**
@@ -68,35 +74,6 @@ public class EvalRemoteClient {
             rows.add(row);
         }
         return rows;
-    }
-
-    /**
-     * 该变体是否有排队/运行中的 A/B 任务。
-     * <p>
-     * 用途：A/B 期间置灰人工裁决按钮（提示性，不是安全边界）。任务队列已迁到 free-eval，
-     * 所以这里走 HTTP 而不是读库 —— free-ai 不再保留任何评测集合的副本。
-     * <p>
-     * 查不到一律返回 false：宁可让人工裁决生效，也不要因为一次查询失败把按钮变成永远不可用。
-     */
-    public boolean isAbRunning(String variantId) {
-        if (variantId == null || variantId.isBlank()) {
-            return false;
-        }
-        JsonNode list = taskList(50);
-        if (list == null) {
-            return false;
-        }
-        for (JsonNode item : list) {
-            String status = item.path("status").asText("");
-            if (!"queued".equals(status) && !"running".equals(status)) {
-                continue;
-            }
-            if ("ab".equals(item.path("mode").asText(""))
-                    && variantId.equals(item.path("variantId").asText(null))) {
-                return true;
-            }
-        }
-        return false;
     }
 
     private JsonNode taskList(int limit) {
@@ -156,8 +133,77 @@ public class EvalRemoteClient {
         return data.isObject() ? data : null;
     }
 
-    private JsonNode get(String path) {
+    // ---------------------------------------------------------------- 写入类（两臂对照用）
+
+    /**
+     * 起一次评测任务（`/api/ai/eval/runs/start`）。
+     * <p>
+     * <b>为什么 free-ai 可以直接起评测</b>：这些端点在 free-eval 上带 {@code @RequirePerm}，
+     * 而权限码来自 Redis 里该用户的快照。这里用内部的 {@code X-User-Id / X-Username}
+     * 传身份 —— 与 free-eval 反向调 free-ai 生成时用的是同一套约定（服务间不维护服务账号 JWT，
+     * 历史上为此踩过"跑到一半 401"）。
+     * <p>
+     * 不是 fail-open：起不了任务就没有两臂，调用方必须收到 null 并如实告诉用户，
+     * 而不是假装"已经在跑了"。
+     *
+     * @return 新任务 taskId；失败返回 null
+     */
+    public String startRun(Map<String, Object> body) {
+        JsonNode payload = post("/api/ai/eval/runs/start", body);
+        if (payload == null) {
+            return null;
+        }
+        String taskId = payload.path("data").path("taskId").asText("");
+        return taskId.isBlank() ? null : taskId;
+    }
+
+    /** 任务状态（`/api/ai/eval/runs/{taskId}`）；失败返回 null */
+    public JsonNode taskStatus(String taskId) {
+        if (taskId == null || taskId.isBlank()) {
+            return null;
+        }
+        JsonNode body = get("/api/ai/eval/runs/" + taskId);
+        JsonNode data = body == null ? null : body.path("data");
+        return data != null && data.isObject() ? data : null;
+    }
+
+    /** 两臂对照（`/api/ai/eval/regression/compare`）；失败返回 null */
+    public JsonNode compare(String baselineRunId, String candidateRunId) {
+        if (baselineRunId == null || baselineRunId.isBlank()
+                || candidateRunId == null || candidateRunId.isBlank()) {
+            return null;
+        }
+        JsonNode body = get("/api/ai/eval/regression/compare?a=" + baselineRunId
+                + "&b=" + candidateRunId);
+        JsonNode data = body == null ? null : body.path("data");
+        return data != null && data.isObject() ? data : null;
+    }
+
+    private JsonNode post(String path, Map<String, Object> body) {
         try {
+            org.springframework.http.HttpHeaders headers = new org.springframework.http.HttpHeaders();
+            headers.setContentType(org.springframework.http.MediaType.APPLICATION_JSON);
+            // 内部身份头：与 free-eval → free-ai 方向用的是同一套约定
+            headers.set("X-User-Id", String.valueOf(userId));
+            headers.set("X-Username", username);
+            String raw = restTemplate.postForObject("http://free-eval" + path,
+                    new org.springframework.http.HttpEntity<>(body, headers), String.class);
+            JsonNode parsed = aiJson.tryRead(raw);
+            if (parsed == null || parsed.path("code").asInt(-1) != 0) {
+                // 业务码非 0 要记下来：最常见的是 1200「已有运行中的评测任务」（互斥），
+                // 不记录的话调用方只能看到"起不来"，不知道是被前一臂挡住的。
+                log.warn("调用 free-eval {} 返回非成功码: {}",
+                        path, parsed == null ? "无响应" : parsed.path("message").asText(""));
+                return null;
+            }
+            return parsed;
+        } catch (RuntimeException e) {
+            log.warn("调用 free-eval {} 失败: {}", path, e.getMessage());
+            return null;
+        }
+    }
+
+    private JsonNode get(String path) {        try {
             String raw = restTemplate.getForObject("http://free-eval" + path, String.class);
             JsonNode body = aiJson.tryRead(raw);
             if (body == null) {

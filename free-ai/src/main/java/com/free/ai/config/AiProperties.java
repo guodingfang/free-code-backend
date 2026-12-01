@@ -35,6 +35,7 @@ public class AiProperties {
     private Semantics semantics = new Semantics();
     private Variants variants = new Variants();
     private Lessons lessons = new Lessons();
+    private Exemplars exemplars = new Exemplars();
 
     @Data
     public static class Provider {
@@ -318,5 +319,30 @@ public class AiProperties {
         private Duration cacheTtl = Duration.ofSeconds(30);
         /** 挖取窗口（天） */
         private int mineDays = 7;
+        /**
+         * 注入计数落库间隔。
+         * <p>
+         * 每次生成都 {@code $inc} 一次会把写压力放到最热路径；这里在内存累加、
+         * 每 60 秒批量落库一次。代价是页面上的"已注入 N 次"最多滞后 1 分钟。
+         */
+        private long injectFlushMs = 60_000L;
+        /** 首次落库延迟：避开启动瞬间的索引初始化 */
+        private long injectFlushInitialDelayMs = 30_000L;
+    }
+
+    /**
+     * 范例池注入（few-shot 的结构提纲）。
+     * <p>
+     * 只注入**提纲**不注入完整 schema：一条范例是一整份 PageSchema（几万字），
+     * 塞进上下文会把一次生成吃掉一大半，而模型真正需要的只是"这类页面长什么样"。
+     */
+    @Data
+    public static class Exemplars {
+        /** 总开关：关掉后不检索范例池（池子里的数据保留） */
+        private boolean enabled = true;
+        /** 最多注入几条提纲 */
+        private int max = 2;
+        /** 提纲段的字符上限（含标题）：几十个字符一条，超过说明拼接出了问题 */
+        private int maxChars = 260;
     }
 }

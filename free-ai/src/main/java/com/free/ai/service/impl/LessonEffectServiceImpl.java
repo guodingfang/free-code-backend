@@ -99,10 +99,10 @@ public class LessonEffectServiceImpl implements LessonEffectService {
                     null, lesson.getTargetCodes());
             Window injected = window(rows, activatedAt, now, lesson.getId(), lesson.getTargetCodes());
 
-            // 样本量 = 注入了这条规则的**样本数**，不是命中的错误数。
-            // 早先这里写的是 injected.hit，于是"40 次注入里 4 次出错"会被当成
-            // 只有 4 个样本 → 永远 pending。这个错误很难发现：数字看起来很小但很合理。
-            lesson.setInjectionCount(injected.total);
+            // ⚠️ 这里**不能**再写 injectionCount：它的语义是「累计注入次数」，
+            // 由 LessonInjectionCounter 用 $inc 维护。早先这里用窗口内样本数覆盖它，
+            // 结果是这个数永远在几十上下，而"毕业"门槛是累计 500 次 —— 永远达不到。
+            // 窗口内的样本数单独放进 effectSamples，两者语义不同，不能混。
             if (injected.total < minSamples || baseline.total == 0) {
                 lesson.setVerdict(AiGenLesson.VERDICT_PENDING);
                 lesson.setVerdictAt(now);

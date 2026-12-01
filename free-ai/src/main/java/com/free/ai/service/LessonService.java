@@ -32,6 +32,17 @@ public interface LessonService {
     Map<String, Object> refresh(int days);
 
     /**
+     * 批量裁决。
+     * <p>
+     * 为什么需要：一条一条点在人机协作里不成立 —— 一次挖取常常产出 5-10 条草稿，
+     * 逐条调用意味着 10 个来回。而批量必然出现部分失败（某条状态已变、某条正文不可读），
+     * 所以这里**不整体回滚**：返回逐条结果，让人看到哪几条没成、为什么。
+     *
+     * @return {total, succeeded, failed, results:[{id, ok, status, message}]}
+     */
+    Map<String, Object> decideBatch(List<String> ids, String action, String username);
+
+    /**
      * 某一层当前生效的规则（只给 id 与正文）。
      * <p>
      * 供 Agent 拉取 reason 层规则用：ReAct 的决策是一次独立的 LLM 调用，

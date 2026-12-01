@@ -101,6 +101,7 @@ public class AiMongoIndexInitializer implements ApplicationRunner {
                     new Index().on("status", Sort.Direction.ASC).named("idx_lesson_status"));
             mongoTemplate.indexOps(AiGenLesson.class).ensureIndex(
                     new Index().on("kind", Sort.Direction.ASC).named("idx_lesson_kind"));
+
             log.info("free-ai Mongo 索引检查完成");
         } catch (Exception e) {
             log.warn("free-ai Mongo 索引初始化失败，服务继续启动: {}", e.getMessage());

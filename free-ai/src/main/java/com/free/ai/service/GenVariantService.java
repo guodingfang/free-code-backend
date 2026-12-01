@@ -6,10 +6,14 @@ import java.util.List;
 import java.util.Map;
 
 /**
- * 变体管理与自动裁决（P5 自治闭环）。
+ * 变体管理（人工创作通道）。
  * <p>
- * 闭环：人工/脚本提出候选 → A/B 真实生成对比 → 达标自动采纳、不达标自动淘汰 →
- * 采纳的变体由 {@link GenVariantInjector} 注入 prompt → 后续生成真的变了。
+ * 闭环：人提出候选 → 人看 → 人裁决 → 采纳的变体注入 prompt → 后续生成真的变了。
+ * <p>
+ * <b>A/B 自动裁决已移除</b>（2026-11-30）。原设计是跑两臂按错误数自动采纳，
+ * 实测判不出来：11 条题时 1 条 = 9pt，而模型同题三轮会 4/11、9/11、7/11 波动，
+ * 两臂差值落在噪声里。现在判断有效性靠「注入组 vs 基线组」的大样本相关性，
+ * 决策由人做。
  */
 public interface GenVariantService {
 
@@ -20,32 +24,24 @@ public interface GenVariantService {
 
     AiGenVariant detail(String id);
 
-    /** 人工裁决（覆盖自动结果；A/B 进行中会被拒，见 {@link #isAbRunning}） */
+    /**
+     * 人工裁决。
+     * <p>
+     * {@code action} 只支持 {@code adopt} / {@code reject} / {@code retire}。
+     * 采纳前会校验正文可读 —— 采纳是真正会拼进每一次生成的动作。
+     */
     AiGenVariant decide(String id, String action, String by);
 
     /**
-     * 该变体是否正在 A/B（有 queued / running 的 ab 任务指向它）。
+     * 当前已采纳、应注入 prompt 的变体（按版本升序，受 {@code maxAdopted} 与字符上限约束）。
      * <p>
-     * 前端据此把「采纳 / 淘汰」按钮置灰并显示「正在 A/B 中」：
-     * 候选臂期间变体状态本来就是 `adopted`（注入所需），不标出来人会误以为已经采纳，
-     * 而 A/B 跑完的自动裁决会覆盖人的决定。后端 {@code decide} 也已拒绝，
-     * 这里是让界面提前说清楚，而不是点了才报错。
+     * 返回实体而不是纯文本：注入时要记下**注入了哪几条**（写进埋点），
+     * 否则"变体有没有用"只能靠人回忆，连相关性都算不出来。
      */
-    boolean isAbRunning(String variantId);
+    List<AiGenVariant> adoptedVariants();
 
-    /** 当前已采纳、应注入 prompt 的变体内容（按版本升序，受上限约束） */
+    /** 已采纳变体的正文（{@link #adoptedVariants()} 的文本投影，保持既有调用方不变） */
     List<String> adoptedContents();
-
-    /**
-     * 记录一次 A/B 结果并按阈值自动裁决。
-     *
-     * @param id          变体 id
-     * @param baseline    基线指标 {errorCount, warningCount, caseCount}
-     * @param candidate   候选指标（同上）
-     * @param autoDecide  是否自动采纳/淘汰
-     */
-    Map<String, Object> recordAbResult(String id, Map<String, Integer> baseline,
-                                       Map<String, Integer> candidate, boolean autoDecide);
 
     /** 统计：各状态数量，供看板显示自治进度 */
     Map<String, Object> stats();

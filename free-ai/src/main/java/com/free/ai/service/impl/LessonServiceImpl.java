@@ -4,6 +4,7 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.free.ai.config.AiProperties;
 import com.free.ai.model.document.AiGenLesson;
 import com.free.ai.repository.AiGenLessonRepository;
+import com.free.ai.semantic.LessonConflictDetector;
 import com.free.ai.semantic.LessonSelector;
 import com.free.ai.service.LessonMinerService;
 import com.free.ai.service.LessonService;
@@ -170,6 +171,18 @@ public class LessonServiceImpl implements LessonService {
         result.put("count", rows.size());
         result.put("chars", chars);
         result.put("lessons", rows);
+        // 冲突检测：同时注入两条互相矛盾的规则时，模型会二选一（不可预测），
+        // 而页面上两条都显示"生效中"。这里只报告，不阻止 —— 判定一定有误报，
+        // 自动阻止会让人学会关掉这个功能。
+        List<Map<String, Object>> conflicts = new ArrayList<>();
+        for (LessonConflictDetector.Conflict conflict : LessonConflictDetector.detect(selected)) {
+            Map<String, Object> row = new LinkedHashMap<>();
+            row.put("aId", conflict.aId());
+            row.put("bId", conflict.bId());
+            row.put("reason", conflict.reason());
+            conflicts.add(row);
+        }
+        result.put("conflicts", conflicts);
         // 预览不写库、不计数：它是"看一下"，如果它自己也消耗注入次数，
         // 效果回写的分母就会被人为放大。
         return result;
@@ -179,6 +192,38 @@ public class LessonServiceImpl implements LessonService {
     public Map<String, Object> refresh(int days) {
         Map<String, Object> result = miner.mine(days);
         selector.invalidate();
+        return result;
+    }
+
+    @Override
+    public Map<String, Object> decideBatch(List<String> ids, String action, String username) {
+        List<Map<String, Object>> results = new ArrayList<>();
+        int succeeded = 0;
+        int failed = 0;
+        List<String> targets = ids == null ? List.of() : ids;
+        for (String id : targets) {
+            Map<String, Object> row = new LinkedHashMap<>();
+            row.put("id", id);
+            try {
+                AiGenLesson lesson = decide(id, action, null, username);
+                row.put("ok", true);
+                row.put("status", lesson.getStatus());
+                results.add(row);
+                succeeded++;
+            } catch (IllegalArgumentException | IllegalStateException e) {
+                // 单条失败不影响其余：这是批量操作，不是事务。
+                // 整体回滚会让人"点一次全没了"，而失败原因往往只是状态已变。
+                row.put("ok", false);
+                row.put("message", e.getMessage());
+                results.add(row);
+                failed++;
+            }
+        }
+        Map<String, Object> result = new LinkedHashMap<>();
+        result.put("total", targets.size());
+        result.put("succeeded", succeeded);
+        result.put("failed", failed);
+        result.put("results", results);
         return result;
     }
 

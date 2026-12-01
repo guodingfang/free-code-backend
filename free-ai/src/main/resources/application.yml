@@ -272,6 +272,9 @@ ai:
     effect-threshold: ${AI_LESSONS_EFFECT_THRESHOLD:0.02}
     cache-ttl: 30s
     mine-days: 7
+    # 注入计数落库间隔：内存累加 + 批量 $inc，避免每次生成写 Mongo
+    inject-flush-ms: ${AI_LESSONS_INJECT_FLUSH_MS:60000}
+    inject-flush-initial-delay-ms: ${AI_LESSONS_INJECT_FLUSH_DELAY_MS:30000}
 
 logging:
   level:

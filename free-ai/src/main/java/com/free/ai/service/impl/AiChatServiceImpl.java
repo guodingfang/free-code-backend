@@ -39,7 +39,6 @@ import com.free.ai.semantic.PageStyleNormalizer;
 import com.free.ai.semantic.PlatformResourceCatalog;
 import com.free.ai.model.document.AiGenLesson;
 import com.free.ai.semantic.AssetGateway;
-import com.free.ai.semantic.GenVariantInjector;
 import com.free.ai.semantic.SemanticContextEnricher;
 import com.free.ai.support.AiJson;
 import com.free.ai.support.IssueSignatures;
@@ -90,7 +89,6 @@ public class AiChatServiceImpl implements AiChatService {
      */
     private static final long MIN_REPAIR_TIMEOUT_MS = 30_000L;
 
-    private final GenVariantInjector variantInjector;
     private final AssetGateway assetGateway;
     private final AiProperties properties;
     private final SceneRegistry sceneRegistry;
@@ -206,6 +204,7 @@ public class AiChatServiceImpl implements AiChatService {
         // 不能回写进这里 —— 它要用于持久化消息、范例池检索键与埋点里的 userPrompt。
         String rawMessage = dto.getMessage();
         List<String> lessonIds = List.of();
+        List<String> variantIds = List.of();
         String lessonSetHash = null;
         String variantSetHash = null;
         try {
@@ -243,30 +242,31 @@ public class AiChatServiceImpl implements AiChatService {
                 // 于是 exemplarUplift 一直在度量"参考页有没有用"，而名字说的是范例池。
                 referencePageCount = referencePages != null && referencePages.isArray()
                         ? referencePages.size() : 0;
-                // 范例池还没有读取通道（search 无调用、markHit 零调用），所以恒 0。
-                // 这里刻意不去猜：宁可在看板上显示"没有数据"，也不要把别的指标借过来充数。
-                exemplarHitCount = 0;
                 JsonNode citations = dto.getContext().getExtra().get("citations");
                 citationCount = citations != null && citations.isArray() ? citations.size() : 0;
-                // 已采纳的变体：一次读取、两处使用（注入 + 与规则互斥去重）。
-                List<String> adoptedVariants = variantInjector.contents();
-                variantSetHash = variantHash(adoptedVariants);
-                // 学到的规则：与变体互斥去重后拼成一段附加说明。
-                // LessonContext=off 时整层关闭 —— 这是"关掉必须回到基线"那条验收的实现。
+                // 所有"学到的知识"统一从 AssetGateway 出：变体 + 规则 + 范例提纲。
+                // 这样只有一份预算、一个开关、一处去重 —— 而在此之前，
+                // 变体绕过 LessonContext 单独拼进 message，导致"关掉注入后行为回到基线"
+                // 这条验收永远不成立（关掉规则，变体还在）。
                 if (LessonContext.enabled()) {
                     AssetGateway.Bundle assets = assetGateway.assemble(
                             AiGenLesson.LAYER_ACT, scene.code(), dto.getMessage(),
-                            dto.getContext().getPageSchema(), adoptedVariants);
+                            dto.getContext().getPageSchema(), contextPreparer.moduleId(dto));
                     if (!assets.isEmpty()) {
                         dto.setAddendum(assets.block());
                         lessonIds = assets.lessonIds();
+                        variantIds = assets.variantIds();
+                        exemplarHitCount = assets.exemplarIds().size();
                         lessonSetHash = assets.hash();
+                        // 指纹里单独留一项变体哈希：整块哈希已经包含它，但变体状态是
+                        // 独立变化的（人随时可能采纳/停用），分开记才能解释"指纹为什么变了"。
+                        variantSetHash = variantIds.isEmpty() ? null : variantHash(variantIds);
                     }
                 }
-                // 变体拼装改为「原消息 + 变体」：不再直接改写 dto.getMessage()。
-                // 直接改写会让持久化的用户消息里凭空多出一段系统指令，
+                // 用户消息保持原话：注入只出现在 addendum 里。
+                // 直接改写 message 会让持久化的用户消息里凭空多出一段系统指令，
                 // 而范例池又拿那条消息当检索键 —— 于是越搜越偏（既有缺陷，一并修掉）。
-                dto.setMessage(variantInjector.apply(rawMessage, adoptedVariants));
+                dto.setMessage(rawMessage);
             }
 
             // 再补齐 Plan 引用到的字典项 / 数据源契约 / 指标定义
@@ -317,6 +317,7 @@ public class AiChatServiceImpl implements AiChatService {
         // 范例池拿它当检索键，埋点拿它做归因，两者都不该看到系统注入的文本。
         state.userPrompt = rawMessage;
         state.lessonIds = lessonIds;
+        state.variantIds = variantIds;
         state.lessonSetHash = lessonSetHash;
         state.variantSetHash = variantSetHash;
         // 规则注入开关在请求线程读一次：收尾线程读 ThreadLocal 只会拿到 null
@@ -980,6 +981,7 @@ public class AiChatServiceImpl implements AiChatService {
             // promptVersion 在 StreamState 里已有（场景 handler 提供），不必再查注册表
             metric.setPromptVersion(state.promptVersion);
             metric.setLessonIds(state.lessonIds);
+            metric.setVariantIds(state.variantIds);
             metric.setLessonSetHash(state.lessonSetHash);
             // 指纹要包含"这次注入了什么"：变体与规则都会改变生成行为。
             // 早期版本只哈希 system.md，于是"注入改了但版本号没变"，
@@ -1278,6 +1280,14 @@ public class AiChatServiceImpl implements AiChatService {
          * 注入内容变了，两天的指标就不能直接比。
          */
         private List<String> lessonIds = List.of();
+        /**
+         * 本轮实际注入的变体 id。
+         * <p>
+         * 为什么必须落库：变体的有效性以前只能靠 A/B 那 3 条题判断，样本太小；
+         * A/B 已移除，现在只能和规则一样按「注入组 vs 基线组」的大样本对比。
+         * 没有这一列，这条通道就完全无法度量。
+         */
+        private List<String> variantIds = List.of();
         private String lessonSetHash;
         private String variantSetHash;
         private String lessonsMode;

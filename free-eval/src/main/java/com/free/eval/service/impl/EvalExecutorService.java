@@ -9,7 +9,6 @@ import com.free.eval.model.document.AiEvalRunTask;
 import com.free.eval.repository.AiEvalRunRepository;
 import com.free.eval.service.EvalAiClient;
 import com.free.eval.service.EvalRenderService;
-import com.free.eval.service.EvalVariantClient;
 import com.free.eval.service.EvalCaseService;
 import com.free.eval.service.EvalPolicyService;
 import com.free.eval.service.EvalRunTaskService;
@@ -48,16 +47,12 @@ import java.util.concurrent.atomic.AtomicBoolean;
 @Service
 public class EvalExecutorService {
 
-    /** A/B 最少用例数：少于 5 条两臂差异是模型随机性，实测过 */
-    private static final int MIN_AB_CASES = 5;
-
     private static final DateTimeFormatter RUN_ID_FORMAT = DateTimeFormatter.ofPattern("yyyy-MM-dd-HHmmss");
 
     private final EvalRunTaskService taskService;
     private final EvalCaseService caseService;
     private final EvalPolicyService policyService;
     private final EvalAiClient aiClient;
-    private final EvalVariantClient variantClient;
     private final EvalRenderService renderService;
     private final boolean renderEnabled;
     private final AiEvalRunRepository runRepository;
@@ -73,7 +68,6 @@ public class EvalExecutorService {
             EvalCaseService caseService,
             EvalPolicyService policyService,
             EvalAiClient aiClient,
-            EvalVariantClient variantClient,
             EvalRenderService renderService,
             @Value("${eval.render.enabled:false}") boolean renderEnabled,
             AiEvalRunRepository runRepository,
@@ -83,7 +77,6 @@ public class EvalExecutorService {
         this.caseService = caseService;
         this.policyService = policyService;
         this.aiClient = aiClient;
-        this.variantClient = variantClient;
         this.renderService = renderService;
         this.renderEnabled = renderEnabled;
         this.runRepository = runRepository;
@@ -160,14 +153,8 @@ public class EvalExecutorService {
     @SuppressWarnings("unchecked")
     private void execute(Map<String, Object> claimed) {
         String taskId = String.valueOf(claimed.get("taskId"));
-        String mode = String.valueOf(claimed.getOrDefault("mode", AiEvalRunTask.MODE_STRUCT));
-        // 规则注入模式跟着任务走：两臂对照的唯一差别就是这一个值
+        // 规则注入模式跟着任务走：人工做前后对比时，两边的差别就是这一个值
         String lessonMode = lessonModeOf(claimed);
-        // A/B 是两臂对比，指标口径与单臂不同（累计 errors/warnings，不是"可用率"）
-        if (AiEvalRunTask.MODE_AB.equals(mode)) {
-            executeAb(taskId, claimed);
-            return;
-        }
 
         String runId = LocalDateTime.now().format(RUN_ID_FORMAT);
         List<Map<String, Object>> samples = resolveSamples(claimed);
@@ -222,111 +209,6 @@ public class EvalExecutorService {
         taskService.report(taskId, runnerId, Map.of("status", "succeeded", "runId", runId,
                 "done", done, "total", samples.size(), "stage", EvalStage.DONE, "stageText", "完成"));
         log.info("评测完成 runId={} 用例 {} 条，结果已落库", runId, caseResults.size());
-    }
-
-    /**
-     * A/B 双臂：同一批用例跑两遍，一遍不注入变体、一遍注入，然后按阈值自动裁决。
-     * <p>
-     * ⚠️ **恢复 testing 必须无条件执行**（finally）：{@code adopted} 会立即注入
-     * 所有生产生成。一旦流程中断而变体停在 adopted，一条没验证过的要求会永久生效，
-     * 而且没人知道它是怎么来的。这是原脚本里最重要的一条约束，迁移时不能丢。
-     */
-    @SuppressWarnings("unchecked")
-    private void executeAb(String taskId, Map<String, Object> claimed) {
-        Object variantIdRaw = claimed.get("variantId");
-        String variantId = variantIdRaw == null ? null : String.valueOf(variantIdRaw);
-        if (variantId == null || variantId.isBlank() || "null".equals(variantId)) {
-            taskService.report(taskId, runnerId, Map.of("status", "failed",
-                    "error", "A/B 模式必须指定 variantId"));
-            return;
-        }
-        String runId = LocalDateTime.now().format(RUN_ID_FORMAT);
-        List<Map<String, Object>> samples = resolveSamples(claimed);
-        if (samples.size() < MIN_AB_CASES) {
-            taskService.report(taskId, runnerId, Map.of("status", "failed",
-                    "error", "用例数 " + samples.size() + " 少于 " + MIN_AB_CASES
-                            + "：少数用例的差异是模型随机性，不能据此裁决变体"));
-            return;
-        }
-
-        taskService.report(taskId, runnerId, Map.of("status", "running", "runId", runId,
-                "total", samples.size() * 2, "done", 0, "stage", EvalStage.AB_BASELINE, "stageText", "A/B 开始"));
-        Map<String, Object> baseline = null;
-        Map<String, Object> candidate = null;
-        try {
-            taskService.report(taskId, runnerId, Map.of("stage", EvalStage.AB_BASELINE, "stageText", "臂A（基线，不注入）", "done", 0));
-            variantClient.decide(variantId, "test", runId);
-            baseline = runArm(samples, runId, lessonModeOf(claimed));
-
-            taskService.report(taskId, runnerId, Map.of("stage", EvalStage.AB_CANDIDATE,
-                    "stageText", "臂B（候选，注入）",
-                    "done", samples.size()));
-            variantClient.decide(variantId, "adopt", runId);
-            candidate = runArm(samples, runId, lessonModeOf(claimed));
-        } catch (RuntimeException e) {
-            log.warn("A/B 执行中断 taskId={}: {}", taskId, e.getMessage());
-            taskService.report(taskId, runnerId, Map.of("status", "failed",
-                    "error", "A/B 执行中断：" + e.getMessage()));
-            return;
-        } finally {
-            // 无条件回退：宁可让变体停在 testing，也不能让它停在 adopted
-            try {
-                variantClient.decide(variantId, "test", runId);
-            } catch (RuntimeException e) {
-                log.error("⚠️ 恢复变体 {} 为 testing 失败，请手工处理：{}", variantId, e.getMessage());
-            }
-        }
-
-        try {
-            Map<String, Object> body = new LinkedHashMap<>();
-            body.put("id", variantId);
-            body.put("baseline", baseline);
-            body.put("candidate", candidate);
-            body.put("autoDecide", true);
-            Map<String, Object> decided = variantClient.abResult(body, runId);
-            taskService.report(taskId, runnerId, Map.of("status", "succeeded", "runId", runId,
-                    "done", samples.size() * 2, "total", samples.size() * 2,
-                    "stage", EvalStage.AB_DECIDE, "stageText", "裁决：" + decided.getOrDefault("decision", "未知")));
-        } catch (RuntimeException e) {
-            taskService.report(taskId, runnerId, Map.of("status", "failed",
-                    "error", "A/B 裁决失败：" + e.getMessage()));
-        }
-    }
-
-    /** 跑一臂：逐条生成并累计 errors / warnings / 未通过校验数 / 生成失败数 */
-    private Map<String, Object> runArm(List<Map<String, Object>> samples, String runId,
-                                       String lessonMode) {
-        int errors = 0;
-        int warnings = 0;
-        int invalid = 0;
-        int failed = 0;
-        for (Map<String, Object> sample : samples) {
-            Map<String, Object> result;
-            try {
-                result = aiClient.generate(buildRequest(sample), runId, lessonMode);
-            } catch (RuntimeException e) {
-                failed++;
-                continue;
-            }
-            JsonNode done = (JsonNode) result.get("done");
-            if (done == null) {
-                failed++;
-                continue;
-            }
-            JsonNode validation = done.path("result").path("validation");
-            errors += validation.path("errors").isArray() ? validation.path("errors").size() : 0;
-            warnings += validation.path("warnings").isArray() ? validation.path("warnings").size() : 0;
-            if (!done.path("result").path("validated").asBoolean(false)) {
-                invalid++;
-            }
-        }
-        Map<String, Object> arm = new LinkedHashMap<>();
-        arm.put("errorCount", errors);
-        arm.put("warningCount", warnings);
-        arm.put("caseCount", samples.size());
-        arm.put("invalid", invalid);
-        arm.put("failed", failed);
-        return arm;
     }
 
     /**

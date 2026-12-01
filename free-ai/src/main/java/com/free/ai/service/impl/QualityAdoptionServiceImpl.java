@@ -76,9 +76,16 @@ public class QualityAdoptionServiceImpl implements QualityAdoptionService {
             // 非 edited 时清掉：用户先改后原样保存，留着旧比例会让"平均改动比例"失真
             metric.setEditedRatio(null);
         }
+        // 人最终保存到哪个页面：用例飞轮的原料。
+        // 只记不消费 —— 没有它，以后取不回"人认可过的那一版 schema"，样本永久丢失。
+        String pageId = text(body.get("pageId"));
+        if (StringUtils.hasText(pageId)) {
+            metric.setPageId(pageId);
+        }
         repository.save(metric);
-        log.info("采用结果已回写 traceId={}, messageId={}, action={}, editedRatio={}",
-                metric.getTraceId(), metric.getMessageId(), action, metric.getEditedRatio());
+        log.info("采用结果已回写 traceId={}, messageId={}, action={}, editedRatio={}, pageId={}",
+                metric.getTraceId(), metric.getMessageId(), action, metric.getEditedRatio(),
+                metric.getPageId());
         result.put("updated", true);
         result.put("adoption", action);
         result.put("messageId", metric.getMessageId());

@@ -42,4 +42,6 @@ public class PagePlanVO {
     private Boolean fallback;
     /** 本次规划注入的规则 id；排查"为什么这一版规划突然变了"时看它 */
     private List<String> lessonIds;
+    /** 本次规划注入的变体 id；与规则分开记，两类证据强度不同 */
+    private List<String> variantIds;
 }

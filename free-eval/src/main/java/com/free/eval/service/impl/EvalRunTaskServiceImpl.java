@@ -62,14 +62,6 @@ public class EvalRunTaskServiceImpl implements EvalRunTaskService {
     private static final int LEASE_MINUTES = 8;
 
     /**
-     * A/B 最少用例数。
-     * <p>
-     * 为什么是 5 而不是 2：实测 2 条用例时两臂各有输赢、完全对称 ——
-     * 那是模型随机性，不是变体效果。门槛在服务端拦，任何调用方都绕不过去。
-     */
-    private static final int AB_MIN_CASES = 5;
-
-    /**
      * 单条用例的耗时估算（分钟）。
      * <p>
      * 实测 11 条约 6–15 分钟，取 1 分钟/条偏保守：宁可预告久一点，
@@ -89,22 +81,6 @@ public class EvalRunTaskServiceImpl implements EvalRunTaskService {
         String mode = normalizeMode(body == null ? null : text(body.get("mode")));
         List<String> caseIds = caseIdsOf(body);
         int repeat = repeatOf(body);
-        String variantId = body == null ? null : text(body.get("variantId"));
-        // A/B 必须指定变体：没有变体就没有"基线 vs 候选"这一对比对对象
-        if (AiEvalRunTask.MODE_AB.equals(mode) && !StringUtils.hasText(variantId)) {
-            throw new IllegalArgumentException(
-                    "mode=ab 必须提供 variantId（要验证哪条变体）");
-        }
-        if (AiEvalRunTask.MODE_AB.equals(mode)) {
-            // 门槛来自实测：2 条用例时两臂各有输赢、完全对称，那是模型随机性而不是变体效果。
-            // 放在服务端拦，任何调用方（页面 / curl / 脚本）都绕不过去。
-            int effective = caseIds.isEmpty() ? activeCaseCount() : caseIds.size();
-            if (effective < AB_MIN_CASES) {
-                throw new IllegalArgumentException("A/B 至少要 " + AB_MIN_CASES
-                        + " 条用例（当前 " + effective + " 条）。少于它两臂差异是模型随机性，"
-                        + "不能据此采纳变体；请去掉 caseIds 跑全量或显式指定更多");
-            }
-        }
         int total = totalOf(caseIds, repeat, mode);
 
         Map<String, Object> estimate = estimateMap(total, mode);
@@ -113,7 +89,7 @@ public class EvalRunTaskServiceImpl implements EvalRunTaskService {
         AiEvalRunTask running = firstActive();
         if (running != null) {
             // 幂等优先于拒绝：同参数 10 分钟内重复提交，返回已有任务而不是报错
-            if (sameRequest(running, mode, caseIds, repeat, variantId)
+            if (sameRequest(running, mode, caseIds, repeat)
                     && running.getCreatedAt() != null
                     && running.getCreatedAt().isAfter(
                     LocalDateTime.now().minusMinutes(IDEMPOTENT_MINUTES))) {
@@ -132,7 +108,6 @@ public class EvalRunTaskServiceImpl implements EvalRunTaskService {
         task.setTaskId(new ObjectId().toHexString());
         task.setStatus(STATUS_QUEUED);
         task.setMode(mode);
-        task.setVariantId(variantId);
         task.setCaseIdsJson(writeIds(caseIds));
         task.setRepeat(repeat);
         task.setLessonMode(lessonModeOf(body));
@@ -142,9 +117,9 @@ public class EvalRunTaskServiceImpl implements EvalRunTaskService {
         task.setCreatedBy(username);
         task.setCreatedAt(now);
         repository.save(task);
-        log.info("评测任务已创建 taskId={} mode={} cases={} repeat={} variantId={} by={}",
+        log.info("评测任务已创建 taskId={} mode={} cases={} repeat={} lessonMode={} by={}",
                 task.getTaskId(), mode, caseIds.isEmpty() ? "全集" : caseIds.size(), repeat,
-                variantId, username);
+                task.getLessonMode(), username);
 
         Map<String, Object> result = view(task);
         result.put("reused", false);
@@ -368,25 +343,19 @@ public class EvalRunTaskServiceImpl implements EvalRunTaskService {
     }
 
     private boolean sameRequest(AiEvalRunTask task, String mode, List<String> caseIds,
-                                int repeat, String variantId) {
+                                int repeat) {
         return mode.equals(task.getMode())
                 && repeat == task.getRepeat()
-                && caseIds.equals(readIds(task.getCaseIdsJson()))
-                && java.util.Objects.equals(variantId, task.getVariantId());
+                && caseIds.equals(readIds(task.getCaseIdsJson()));
     }
 
-    /**
-     * 总生成次数。
-     * <p>
-     * A/B 是**两臂**（基线 + 候选），所以乘 2 —— 否则页面的进度条永远只走到一半。
-     */
+    /** 总生成次数 = 用例数 × 重复轮次（每次生成一条结果） */
     private int totalOf(List<String> caseIds, int repeat, String mode) {
         int count = caseIds.size();
         if (count == 0) {
             count = activeCaseCount();
         }
-        int perArm = Math.max(1, count) * repeat;
-        return AiEvalRunTask.MODE_AB.equals(mode) ? perArm * 2 : perArm;
+        return Math.max(1, count) * repeat;
     }
 
     private Map<String, Object> estimateMap(int total, String mode) {
@@ -399,13 +368,8 @@ public class EvalRunTaskServiceImpl implements EvalRunTaskService {
         estimate.put("minutes", (int) Math.round(total * MINUTES_PER_CASE));
         estimate.put("tokens", total * TOKENS_PER_CASE);
         estimate.put("mode", mode);
-        // full 模式多一阶段浏览器渲染；ab 模式不改渲染，只是同题跑两臂
+        // full 模式多一阶段浏览器渲染
         estimate.put("needsBrowser", AiEvalRunTask.MODE_FULL.equals(mode));
-        if (AiEvalRunTask.MODE_AB.equals(mode)) {
-            // 说清"为什么这次生成数是普通评测的两倍"：两臂各跑一遍
-            estimate.put("arms", 2);
-            estimate.put("note", "A/B 两臂：基线（变体不注入）+ 候选（变体注入），跑完自动裁决");
-        }
         return estimate;
     }
 
@@ -414,7 +378,6 @@ public class EvalRunTaskServiceImpl implements EvalRunTaskService {
         result.put("taskId", task.getTaskId());
         result.put("status", task.getStatus());
         result.put("mode", task.getMode());
-        result.put("variantId", task.getVariantId());
         result.put("caseIds", readIds(task.getCaseIdsJson()));
         result.put("repeat", task.getRepeat());
         // 规则注入模式：两臂对照靠它区分"哪一次是开着的"。
@@ -490,17 +453,14 @@ public class EvalRunTaskServiceImpl implements EvalRunTaskService {
 
     private static String normalizeMode(String mode) {
         String value = mode == null ? "" : mode.trim().toLowerCase();
-        if (AiEvalRunTask.MODE_AB.equals(value)) {
-            return AiEvalRunTask.MODE_AB;
-        }
         return AiEvalRunTask.MODE_FULL.equals(value) ? AiEvalRunTask.MODE_FULL
                 : AiEvalRunTask.MODE_STRUCT;
     }
 
     private static boolean modeMatches(String taskMode, String requested) {
         if (requested == null || requested.isBlank()) {
-            // 未声明能力的 runner：只接**不需要浏览器**的任务（struct / ab）。
-            // 这样一台普通机器就能同时承担结构评测与变体 A/B；
+            // 未声明能力的 runner：只接**不需要浏览器**的任务（struct）。
+            // 这样一台普通机器就能承担结构评测；
             // full 必须由明确声明了 Chrome 的 runner 领走，否则会领到跑不完的任务。
             return !AiEvalRunTask.MODE_FULL.equals(taskMode);
         }

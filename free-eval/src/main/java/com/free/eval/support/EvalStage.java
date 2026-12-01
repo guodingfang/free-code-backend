@@ -33,19 +33,13 @@ public final class EvalStage {
     public static final String GENERATE = "generate";
     /** 渲染烟测中（仅 full 模式，逐个 schema 真跑一遍编辑器） */
     public static final String RENDER = "render";
-    /** A/B 臂A：基线（变体置 testing，不注入） */
-    public static final String AB_BASELINE = "ab_baseline";
-    /** A/B 臂B：候选（变体置 adopted，注入） */
-    public static final String AB_CANDIDATE = "ab_candidate";
-    /** A/B 自动裁决中（已恢复 testing，正在按阈值算 delta） */
-    public static final String AB_DECIDE = "ab_decide";
     /** 流程结束（成功或失败都到这里，具体看 status） */
     public static final String DONE = "done";
     /** 已取消 */
     public static final String CANCELLED = "cancelled";
 
     private static final Set<String> ALL = new LinkedHashSet<>(java.util.List.of(
-            QUEUED, GENERATE, RENDER, AB_BASELINE, AB_CANDIDATE, AB_DECIDE, DONE, CANCELLED));
+            QUEUED, GENERATE, RENDER, DONE, CANCELLED));
 
     private EvalStage() {
     }

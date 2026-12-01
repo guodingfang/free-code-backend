@@ -27,7 +27,6 @@ public class AiEvalRunTask {
 
     public static final String MODE_STRUCT = "struct";
     public static final String MODE_FULL = "full";
-    public static final String MODE_AB = "ab";
 
     /** 对外任务号，用 id 即可，但单列一个字段便于前端展示与日志检索 */
     @Indexed(unique = true)
@@ -44,30 +43,24 @@ public class AiEvalRunTask {
     /**
      * 运行模式：
      * <ul>
-     *   <li>{@code struct}：生成 + 结构校验 + 能力规则 + 漂移（不需要 Chrome）</li>
+     *   <li>{@code struct}：生成 + 结构校验 + 能力规则（不需要 Chrome）</li>
      *   <li>{@code full}：struct + 浏览器烟测（需要 runner 那台机器有 Chrome）</li>
-     *   <li>{@code ab}：变体 A/B 两臂（基线不注入 / 候选注入），跑完自动裁决</li>
      * </ul>
+     * <p>
+     * <b>{@code ab} 已移除</b>（2026-11-30）：11 条题时 1 条 = 9pt，而模型同题三轮会
+     * 4/11、9/11、7/11 波动，两臂差值落在噪声里；一次全量还要 40 万 token、半小时。
+     * 现在验证"某次改动有没有用"靠人工：跑一次 {@code lessonMode=off}、一次 {@code auto}，
+     * 用 {@code regression/compare} 自己看。
      */
     private String mode;
 
     /**
-     * {@code mode=ab} 时要验证的变体 id。
-     * <p>
-     * 为什么 A/B 也走任务队列，而不是让人去跑脚本：
-     * 前端原来有个「标记测试中」按钮，它只改一个字符串、不触发任何生成——
-     * 用户以为测了，其实什么都没发生，而「采纳」却会**立即**影响所有生产生成。
-     * 把 A/B 做成任务后，页面点「发起 A/B」就是真的在跑，跑完状态自动落定。
-     */
-    private String variantId;
-
-    /**
      * 规则注入模式：{@code auto}（默认，注入学到的规则）/ {@code off}（不注入）。
      * <p>
-     * <b>为什么这是一个任务级参数</b>：要证明"规则真的改善了生成"，
-     * 唯一站得住的做法是同一批题跑两臂（开 / 关），再比差值。
-     * 把这组两臂跑成两次独立任务、靠人肉记住"哪次是开着的"，
-     * 迟早会把两组数据混在一起 —— 那样得出的结论比没有结论更糟。
+     * <b>为什么这是一个任务级参数</b>：要判断"规则有没有改善生成"，
+     * 人工会同一批题跑两次（开 / 关）再比。把这组跑成两次独立任务、靠人肉记住
+     * "哪次是开着的"，迟早会把两组数据混在一起 —— 那样得出的结论比没有结论更糟。
+     * 所以哪怕 A/B 自动裁决已移除，这个标记也要保留：它让两次跑的结果可区分。
      */
     private String lessonMode;
 

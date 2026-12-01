@@ -16,6 +16,7 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 
@@ -116,6 +117,29 @@ public class AiQualityLessonController {
     @GetMapping("/active")
     public R<?> active(@RequestParam(defaultValue = "reason") String layer) {
         return R.ok(Map.of("lessons", lessonService.activeForLayer(layer)));
+    }
+
+    @Operation(summary = "批量裁决",
+            description = "body: {ids:[...], action: activate|retire|graduate}。"
+                    + "不整体回滚：返回逐条结果，单条失败不影响其余。需 ai:eval:manage")
+    @RequirePerm("ai:eval:manage")
+    @PostMapping("/decide-batch")
+    @SuppressWarnings("unchecked")
+    public R<?> decideBatch(@RequestBody Map<String, Object> body) {
+        Object raw = body == null ? null : body.get("ids");
+        List<String> ids = new ArrayList<>();
+        if (raw instanceof List<?> list) {
+            for (Object item : list) {
+                if (item != null && !String.valueOf(item).isBlank()) {
+                    ids.add(String.valueOf(item));
+                }
+            }
+        }
+        if (ids.isEmpty()) {
+            return R.fail(com.free.common.constant.ResultCode.PARAM_ERROR, "ids 不能为空");
+        }
+        String action = body == null ? null : asText(body.get("action"));
+        return R.ok(lessonService.decideBatch(ids, action, UserContext.getUsername()));
     }
 
     private static String asText(Object value) {
