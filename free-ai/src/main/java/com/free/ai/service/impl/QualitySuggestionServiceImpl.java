@@ -2,7 +2,10 @@ package com.free.ai.service.impl;
 
 import com.free.ai.model.document.AiGenMetric;
 import com.free.ai.model.document.AiQualitySuggestion;
+import com.free.ai.model.document.AiQualityItem;
 import com.free.ai.repository.AiGenMetricRepository;
+import com.free.ai.repository.AiQualityItemRepository;
+import com.free.ai.semantic.ItemSelector;
 import com.free.ai.repository.AiQualitySuggestionRepository;
 import com.free.ai.service.EvalGrowthService;
 import com.free.ai.service.QualitySuggestionService;
@@ -43,6 +46,9 @@ public class QualitySuggestionServiceImpl implements QualitySuggestionService {
     private final AiQualitySuggestionRepository repository;
     private final AiGenMetricRepository metricRepository;
     private final EvalGrowthService evalGrowthService;
+    /** 采纳时创建生效项：这是「建议 → 注入」唯一的连接点 */
+    private final AiQualityItemRepository itemRepository;
+    private final ItemSelector itemSelector;
 
     @Override
     public Map<String, Object> generate(int days) {
@@ -162,9 +168,97 @@ public class QualitySuggestionServiceImpl implements QualitySuggestionService {
         suggestion.setDecidedBy(username);
         suggestion.setDecidedAt(now);
         repository.save(suggestion);
-        log.info("建议已{} id={} type={} by={}", "accept".equals(action) ? "采纳" : "忽略",
-                id, suggestion.getType(), username);
-        return view(suggestion);
+        // **可注入的建议在采纳时就变成一条生效项**，而不是只把状态改掉。
+        // 这是「采纳即注入」能成立的关键：此前 decide(accept) 只写 status，
+        // 于是"采纳了但生成行为一点没变"——建议队列 1 条挂了 6 天、采纳率 0，
+        // 根因就是这里什么都不发生。
+        // 只对 PROMPT_FIX / VARIANT_PROPOSAL 生效：另外三种（修契约 / 同步资源 /
+        // 查超时）是"去别处修"的待办，不是注入物。
+        String itemId = null;
+        if ("accept".equals(action)) {
+            itemId = createItemFromSuggestion(suggestion, body, username);
+        }
+        log.info("建议已{} id={} type={} by={} → item={}",
+                "accept".equals(action) ? "采纳" : "忽略",
+                id, suggestion.getType(), username, itemId);
+        Map<String, Object> result = view(suggestion);
+        if (itemId != null) {
+            result.put("itemId", itemId);
+        }
+        return result;
+    }
+
+    /**
+     * 采纳建议 → 创建一条生效项。
+     * <p>
+     * 正文的来源必须是**人给的**或**模板预填的**，不能让模型自由写：
+     * 这条正文会被拼进每一次生成。请求体里没给 {@code text} 时，
+     * 用 {@code suggestedText} 预填（前端可以直接确认），再没有就留空 ——
+     * 空正文的项无法启用（{@code ItemService.decide} 会拦），这是刻意的：
+     * "没有正文"等于"没有任何东西能进 prompt"。
+     */
+    private String createItemFromSuggestion(AiQualitySuggestion suggestion,
+                                            Map<String, Object> body, String username) {
+        // type 可能是 null（老数据 / 手工插入的记录）：switch 会对 null 抛 NPE，
+        // 而这里抛出去会让"采纳"整体失败 —— 人已经把建议标成已采纳了，
+        // 不该因为建不了项而回滚成 5000。
+        String suggestionType = suggestion.getType();
+        if (suggestionType == null) {
+            return null;
+        }
+        String type = switch (suggestionType) {
+            case AiQualitySuggestion.TYPE_PROMPT_FIX -> AiQualityItem.TYPE_RULE;
+            case AiQualitySuggestion.TYPE_VARIANT_PROPOSAL -> AiQualityItem.TYPE_VARIANT;
+            default -> null;
+        };
+        if (type == null) {
+            return null;
+        }
+        String given = body == null ? null : text(body.get("text"));
+        String text = given != null ? given : text(body == null ? null : body.get("suggestedText"));
+        try {
+            AiQualityItem item = new AiQualityItem();
+            item.setDedupKey("item:suggestion:" + suggestion.getDedupKey());
+            item.setType(type);
+            item.setKind(AiQualityItem.KIND_REQUIREMENT);
+            item.setSource(AiQualityItem.SOURCE_AUTO_SUGGESTION);
+            item.setTitle(suggestion.getTitle());
+            item.setText(text);
+            item.setNote(suggestion.getAction() == null ? null : suggestion.getAction());
+            item.setLayers(AiQualityItem.TYPE_VARIANT.equals(type)
+                    ? List.of(AiQualityItem.LAYER_PLAN, AiQualityItem.LAYER_ACT)
+                    : List.of(AiQualityItem.LAYER_ACT));
+            item.setAppliesTo(AiQualityItem.TYPE_VARIANT.equals(type)
+                    ? List.of("page_generate", "page_modify", "page_generate_from_plan", "page_plan")
+                    : List.of("page_generate", "page_modify", "page_generate_from_plan"));
+            item.setWhenKeywords(List.of());
+            item.setTargetDimension(suggestion.getTargetDimension());
+            item.setBaselineRate(suggestion.getBaselineValue());
+            item.setEvidenceCount(0);
+            item.setEvidenceDays(0);
+            item.setTargetCodes(List.of());
+            item.setEffectNote("来自改进建议；效果需人工前后对比（该维度没有可度量的线上错误码）");
+            // 人已经采纳过这条建议，所以项直接生效；但**没有正文时无法注入**，
+            // 那种情况留在 pending，等人补一句。
+            boolean injectable = text != null && text.length() >= 6;
+            item.setStatus(injectable
+                    ? AiQualityItem.STATUS_ACTIVE : AiQualityItem.STATUS_PENDING);
+            item.setVerdict(AiQualityItem.VERDICT_PENDING);
+            item.setVersion(1);
+            item.setDecidedBy(username);
+            item.setCreatedAt(LocalDateTime.now());
+            if (injectable) {
+                item.setActivatedAt(item.getCreatedAt());
+            }
+            itemRepository.save(item);
+            itemSelector.invalidate();
+            return item.getId();
+        } catch (RuntimeException e) {
+            // 建项失败不能让"采纳"整体失败：建议的状态已经改了，人看到的是已采纳。
+            // 这里只记日志，并把 itemId 留空 —— 前端据此提示"需要手动补一条"。
+            log.warn("从建议创建项失败 suggestionId={}: {}", suggestion.getId(), e.getMessage());
+            return null;
+        }
     }
 
     @Override

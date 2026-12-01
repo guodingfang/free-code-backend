@@ -16,7 +16,7 @@ import com.free.ai.client.knowledge.ReferencePageClient;
 import com.free.ai.client.chat.MappedError;
 import com.free.ai.client.chat.UpstreamErrorMapper;
 import com.free.ai.config.AiProperties;
-import com.free.ai.model.document.AiGenLesson;
+import com.free.ai.model.document.AiQualityItem;
 import com.free.ai.model.document.AiPageDraftDoc;
 import com.free.ai.model.dto.PagePlanConfirmDTO;
 import com.free.ai.model.dto.PagePlanContextDTO;
@@ -184,11 +184,11 @@ public class PagePlanServiceImpl implements PagePlanService {
         List<String> variantIds = List.of();
         if (LessonContext.enabled()) {
             AssetGateway.Bundle assets = assetGateway.assemble(
-                    AiGenLesson.LAYER_PLAN, planScene.code(), effectiveMessage, null,
+                    AiQualityItem.LAYER_PLAN, planScene.code(), effectiveMessage, null,
                     parseLongOrNull(context.getModuleId()));
             if (!assets.isEmpty()) {
                 messages = appendToLastUser(messages, assets.block());
-                lessonIds = assets.lessonIds();
+                lessonIds = assets.itemIds();
                 variantIds = assets.variantIds();
                 log.info("规划注入 {} 条规则 / {} 条变体，{} 字符",
                         lessonIds.size(), variantIds.size(), assets.chars());

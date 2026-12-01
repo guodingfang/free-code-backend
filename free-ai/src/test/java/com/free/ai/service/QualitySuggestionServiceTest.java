@@ -39,8 +39,12 @@ class QualitySuggestionServiceTest {
             mock(AiQualitySuggestionRepository.class);
     private final AiGenMetricRepository metricRepository = mock(AiGenMetricRepository.class);
     private final EvalGrowthService evalGrowthService = mock(EvalGrowthService.class);
+    private final com.free.ai.repository.AiQualityItemRepository itemRepository =
+            mock(com.free.ai.repository.AiQualityItemRepository.class);
+    private final com.free.ai.semantic.ItemSelector itemSelector =
+            mock(com.free.ai.semantic.ItemSelector.class);
     private final QualitySuggestionServiceImpl service = new QualitySuggestionServiceImpl(
-            repository, metricRepository, evalGrowthService);
+            repository, metricRepository, evalGrowthService, itemRepository, itemSelector);
 
     private final Map<String, AiQualitySuggestion> store = new HashMap<>();
 

@@ -2,8 +2,7 @@ package com.free.ai.config;
 
 import com.free.ai.model.document.AiConversationDoc;
 import com.free.ai.model.document.AiGenMetric;
-import com.free.ai.model.document.AiGenLesson;
-import com.free.ai.model.document.AiGenVariant;
+import com.free.ai.model.document.AiQualityItem;
 import com.free.ai.model.document.AiQualitySuggestion;
 import com.free.ai.model.document.AiImageDoc;
 import com.free.ai.model.document.AiMessageDoc;
@@ -83,24 +82,27 @@ public class AiMongoIndexInitializer implements ApplicationRunner {
                     new Index().on("lessonIds", Sort.Direction.ASC)
                             .named("idx_metric_lesson"));
 
-            // 变体注入：每次生成都要读 status=adopted 的那几条
-            mongoTemplate.indexOps(AiGenVariant.class).ensureIndex(
-                    new Index().on("status", Sort.Direction.ASC).named("idx_variant_status"));
-
             // 建议队列：按 dedupKey 去重、按 status 过滤
             mongoTemplate.indexOps(AiQualitySuggestion.class).ensureIndex(
                     new Index().on("dedupKey", Sort.Direction.ASC).named("idx_suggestion_dedup"));
             mongoTemplate.indexOps(AiQualitySuggestion.class).ensureIndex(
                     new Index().on("status", Sort.Direction.ASC).named("idx_suggestion_status"));
 
-            // 规则台账：dedupKey 必须唯一（重复插入会让队列变噪音，且人去重比写一条贵）
-            mongoTemplate.indexOps(AiGenLesson.class).ensureIndex(
+            // 质量项台账：dedupKey 必须唯一（重复插入会让队列变噪音，且人去重比写一条贵）
+            mongoTemplate.indexOps(AiQualityItem.class).ensureIndex(
                     new Index().on("dedupKey", Sort.Direction.ASC)
-                            .unique().named("uq_lesson_dedup"));
-            mongoTemplate.indexOps(AiGenLesson.class).ensureIndex(
-                    new Index().on("status", Sort.Direction.ASC).named("idx_lesson_status"));
-            mongoTemplate.indexOps(AiGenLesson.class).ensureIndex(
-                    new Index().on("kind", Sort.Direction.ASC).named("idx_lesson_kind"));
+                            .unique().named("uq_item_dedup"));
+            // 列表主查询按 (status, type) 与 (status, source) 过滤
+            mongoTemplate.indexOps(AiQualityItem.class).ensureIndex(
+                    new Index().on("status", Sort.Direction.ASC).named("idx_item_status"));
+            mongoTemplate.indexOps(AiQualityItem.class).ensureIndex(
+                    new Index().on("type", Sort.Direction.ASC).named("idx_item_type"));
+            mongoTemplate.indexOps(AiQualityItem.class).ensureIndex(
+                    new Index().on("source", Sort.Direction.ASC).named("idx_item_source"));
+            // 生效项选集按 status 后按 createdAt 倒序取
+            mongoTemplate.indexOps(AiQualityItem.class).ensureIndex(
+                    new Index().on("status", Sort.Direction.ASC)
+                            .on("createdAt", Sort.Direction.DESC).named("idx_item_status_created"));
 
             log.info("free-ai Mongo 索引检查完成");
         } catch (Exception e) {

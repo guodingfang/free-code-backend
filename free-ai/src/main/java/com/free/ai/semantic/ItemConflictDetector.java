@@ -1,6 +1,6 @@
 package com.free.ai.semantic;
 
-import com.free.ai.model.document.AiGenLesson;
+import com.free.ai.model.document.AiQualityItem;
 import org.springframework.util.StringUtils;
 
 import java.util.ArrayList;
@@ -19,28 +19,28 @@ import java.util.Set;
  * <b>只报告，不阻止</b>：判定一定会有误报（自然语言的"相反"没有可靠算法）。
  * 这里给出的是"值得看一眼"的信号，最终判断留给人 —— 自动阻止会让人学会关掉这个功能。
  */
-public final class LessonConflictDetector {
+public final class ItemConflictDetector {
 
     /** 文本相似度阈值（按字符二元组算 Jaccard）：太低的比较没有意义，只会制造噪音 */
     private static final double SIMILARITY_THRESHOLD = 0.45;
 
-    private LessonConflictDetector() {
+    private ItemConflictDetector() {
     }
 
     /**
-     * 找出这批规则里的冲突对。
+     * 找出这批项里的冲突对。
      *
      * @return 冲突描述（{aId, bId, reason}）；空表示没发现
      */
-    public static List<Conflict> detect(List<AiGenLesson> lessons) {
+    public static List<Conflict> detect(List<AiQualityItem> items) {
         List<Conflict> conflicts = new ArrayList<>();
-        if (lessons == null || lessons.size() < 2) {
+        if (items == null || items.size() < 2) {
             return conflicts;
         }
-        for (int i = 0; i < lessons.size(); i++) {
-            for (int j = i + 1; j < lessons.size(); j++) {
-                AiGenLesson left = lessons.get(i);
-                AiGenLesson right = lessons.get(j);
+        for (int i = 0; i < items.size(); i++) {
+            for (int j = i + 1; j < items.size(); j++) {
+                AiQualityItem left = items.get(i);
+                AiQualityItem right = items.get(j);
                 String reason = reasonFor(left, right);
                 if (reason != null) {
                     conflicts.add(new Conflict(left.getId(), right.getId(), reason));
@@ -50,7 +50,7 @@ public final class LessonConflictDetector {
         return conflicts;
     }
 
-    private static String reasonFor(AiGenLesson left, AiGenLesson right) {
+    private static String reasonFor(AiQualityItem left, AiQualityItem right) {
         if (left == null || right == null) {
             return null;
         }
@@ -73,13 +73,13 @@ public final class LessonConflictDetector {
     }
 
     /** 明确指向不同组件时，表述再像也不是同一件事（DataCard.level 与 ChartPro.level 是两回事） */
-    private static boolean differentComponents(AiGenLesson left, AiGenLesson right) {
+    private static boolean differentComponents(AiQualityItem left, AiQualityItem right) {
         return StringUtils.hasText(left.getComponent())
                 && StringUtils.hasText(right.getComponent())
                 && !left.getComponent().equals(right.getComponent());
     }
 
-    private static boolean sameTarget(AiGenLesson left, AiGenLesson right) {
+    private static boolean sameTarget(AiQualityItem left, AiQualityItem right) {
         if (!StringUtils.hasText(left.getComponent()) || !StringUtils.hasText(right.getComponent())) {
             return false;
         }
@@ -92,7 +92,7 @@ public final class LessonConflictDetector {
         return left.getPropPath().equals(right.getPropPath());
     }
 
-    private static String targetOf(AiGenLesson lesson) {
+    private static String targetOf(AiQualityItem lesson) {
         return lesson.getComponent() + " 的 " + lesson.getPropPath();
     }
 

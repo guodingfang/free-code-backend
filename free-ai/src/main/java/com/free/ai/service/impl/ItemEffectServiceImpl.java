@@ -1,12 +1,12 @@
 package com.free.ai.service.impl;
 
 import com.free.ai.config.AiProperties;
-import com.free.ai.model.document.AiGenLesson;
 import com.free.ai.model.document.AiGenMetric;
-import com.free.ai.repository.AiGenLessonRepository;
+import com.free.ai.model.document.AiQualityItem;
 import com.free.ai.repository.AiGenMetricRepository;
-import com.free.ai.semantic.LessonSelector;
-import com.free.ai.service.LessonEffectService;
+import com.free.ai.repository.AiQualityItemRepository;
+import com.free.ai.semantic.ItemSelector;
+import com.free.ai.service.ItemEffectService;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
@@ -24,17 +24,18 @@ import java.util.Map;
  *   <li><b>只看真实流量</b>（{@code source=user}）。评测流量跑的是固定题库，
  *       同一批题反复跑会让"命中率"看起来异常稳定，从而把真实波动掩盖掉。</li>
  *   <li><b>样本不足就 pending，不给结论</b>。30 条以下的注入组，
- *       正负 2pt 完全可能是噪声 —— 而"噪声当成有效"会让系统不断固化错误规则。</li>
- *   <li><b>只有变差才自动退役</b>。变好不自动做什么（不升权、不合并），
- *       因为"变差"的代价是不对称的：一条错规则会跟着每一次生成。</li>
+ *       正负 2pt 完全可能是噪声 —— 而"噪声当成有效"会让系统不断固化错误项。</li>
+ *   <li><b>只有变差才自动退役，且只对机械可判定的自动项</b>。变好的不自动做什么
+ *       （不升权、不合并 —— 那属于强化机制，见设计文档 §21），
+ *       因为"变差"的代价是不对称的：一条错项会跟着每一次生成。</li>
  * </ol>
  */
 @Slf4j
 @Service
 @RequiredArgsConstructor
-public class LessonEffectServiceImpl implements LessonEffectService {
+public class ItemEffectServiceImpl implements ItemEffectService {
 
-    /** 观察期：规则激活后至少观察 7 天再判 */
+    /** 观察期：项激活后至少观察 7 天再判 */
     private static final int OBSERVE_DAYS = 7;
 
     /** 计算基线时回看的窗口 */
@@ -43,9 +44,13 @@ public class LessonEffectServiceImpl implements LessonEffectService {
     /** 一次最多扫多少条指标；与看板口径一致，避免这里变成慢查询 */
     private static final int MAX_ROWS = 2000;
 
-    private final AiGenLessonRepository lessonRepository;
+    /** 默认的"不可度量"说明 */
+    private static final String UNMEASURABLE_NOTE =
+            "该规则没有可度量的线上错误码，单条效果无法判断；请用人工前后对比";
+
+    private final AiQualityItemRepository itemRepository;
     private final AiGenMetricRepository metricRepository;
-    private final LessonSelector lessonSelector;
+    private final ItemSelector selector;
     private final AiProperties properties;
 
     @Override
@@ -62,52 +67,52 @@ public class LessonEffectServiceImpl implements LessonEffectService {
         int pending = 0;
         int retired = 0;
 
-        List<AiGenLesson> active = lessonRepository.findByStatusOrderByCreatedAtDesc(
-                AiGenLesson.STATUS_ACTIVE);
+        List<AiQualityItem> active =
+                itemRepository.findByStatusOrderByCreatedAtDesc(AiQualityItem.STATUS_ACTIVE);
         if (active == null || active.isEmpty()) {
             return summary(0, 0, 0, 0, 0, 0);
         }
-        // 一次取窗口内全部指标，避免每条规则各查一次
+        // 一次取窗口内全部指标，避免每条项各查一次
         List<AiGenMetric> rows = safeQuery(now.minusDays(BASELINE_DAYS + OBSERVE_DAYS + 30));
 
-        for (AiGenLesson lesson : active) {
-            if (lesson.getId() == null) {
+        for (AiQualityItem item : active) {
+            if (item.getId() == null) {
                 continue;
             }
-            LocalDateTime activatedAt = lesson.getActivatedAt() == null
-                    ? lesson.getCreatedAt() : lesson.getActivatedAt();
+            LocalDateTime activatedAt = item.getActivatedAt() == null
+                    ? item.getCreatedAt() : item.getActivatedAt();
             if (activatedAt == null || activatedAt.isAfter(now.minusDays(OBSERVE_DAYS))) {
                 pending++;
                 continue;
             }
-            if (lesson.getTargetCodes() == null || lesson.getTargetCodes().isEmpty()) {
+            if (item.getTargetCodes() == null || item.getTargetCodes().isEmpty()) {
                 // 没有目标码 = 没有可度量的对象（需求类断言在线上没有对应码）。
                 // 给 unmeasurable 而不是 pending：pending 的语义是"样本还不够"，
                 // 会让人一直等一个永远不会来的结论。这才是诚实的表示。
-                lesson.setVerdict(AiGenLesson.VERDICT_UNMEASURABLE);
-                if (lesson.getEffectNote() == null) {
-                    lesson.setEffectNote("该规则没有可度量的线上错误码，请用评测两臂对照判断");
+                item.setVerdict(AiQualityItem.VERDICT_UNMEASURABLE);
+                if (item.getEffectNote() == null) {
+                    item.setEffectNote(UNMEASURABLE_NOTE);
                 }
-                lesson.setVerdictAt(now);
-                lessonRepository.save(lesson);
+                item.setVerdictAt(now);
+                itemRepository.save(item);
                 pending++;
                 continue;
             }
             checked++;
 
             Window baseline = window(rows, activatedAt.minusDays(BASELINE_DAYS), activatedAt,
-                    null, lesson.getTargetCodes());
-            Window injected = window(rows, activatedAt, now, lesson.getId(), lesson.getTargetCodes());
+                    null, item.getTargetCodes());
+            Window injected = window(rows, activatedAt, now, item.getId(), item.getTargetCodes());
 
-            // ⚠️ 这里**不能**再写 injectionCount：它的语义是「累计注入次数」，
-            // 由 LessonInjectionCounter 用 $inc 维护。早先这里用窗口内样本数覆盖它，
+            // ⚠️ 这里**不能**写 injectionCount：它的语义是「累计注入次数」，
+            // 由 ItemInjectionCounter 用 $inc 维护。早先这里用窗口内样本数覆盖它，
             // 结果是这个数永远在几十上下，而"毕业"门槛是累计 500 次 —— 永远达不到。
             // 窗口内的样本数单独放进 effectSamples，两者语义不同，不能混。
             if (injected.total < minSamples || baseline.total == 0) {
-                lesson.setVerdict(AiGenLesson.VERDICT_PENDING);
-                lesson.setVerdictAt(now);
-                lesson.setEffectSamples(injected.total);
-                lessonRepository.save(lesson);
+                item.setVerdict(AiQualityItem.VERDICT_PENDING);
+                item.setVerdictAt(now);
+                item.setEffectSamples(injected.total);
+                itemRepository.save(item);
                 pending++;
                 continue;
             }
@@ -118,31 +123,42 @@ public class LessonEffectServiceImpl implements LessonEffectService {
             // 比值在低基数（0.5% → 0.3%）下会放大成"改善 40%"，读起来像重大成果。
             double delta = baseRate - effectRate;
 
-            lesson.setBaselineRate(round(baseRate));
-            lesson.setEffectRate(round(effectRate));
-            lesson.setEffectSamples(injected.total);
-            lesson.setVerdictAt(now);
-            lesson.setVerdict(verdictOf(delta, threshold));
-            switch (lesson.getVerdict()) {
-                case AiGenLesson.VERDICT_EFFECTIVE -> effective++;
-                case AiGenLesson.VERDICT_WORSE -> {
-                    worse++;
-                    // 变差即退役：这是唯一自动的处置动作，方向是保守的
-                    lesson.setStatus(AiGenLesson.STATUS_RETIRED);
-                    lesson.setRetiredAt(now);
-                    lesson.setRetiredReason("effect-regression");
-                    retired++;
+            item.setBaselineRate(round(baseRate));
+            item.setEffectRate(round(effectRate));
+            item.setEffectSamples(injected.total);
+            item.setVerdictAt(now);
+            item.setVerdict(verdictOf(delta, threshold));
+            switch (item.getVerdict()) {
+                case AiQualityItem.VERDICT_EFFECTIVE -> {
+                    effective++;
+                    // 连续有效次数：强化（毕业）的门槛之一
+                    item.setEffectiveStreak(item.getEffectiveStreak() + 1);
                 }
-                default -> noEffect++;
+                case AiQualityItem.VERDICT_WORSE -> {
+                    worse++;
+                    item.setEffectiveStreak(0);
+                    // 变差即退役，但**只对机械可判定的自动项**。
+                    // 人写的东西被机器悄悄关掉，比它一直无效更糟 ——
+                    // 因为人会以为它还在生效。
+                    if (item.autoManaged()) {
+                        item.setStatus(AiQualityItem.STATUS_RETIRED);
+                        item.setRetiredAt(now);
+                        item.setRetiredReason("effect-regression");
+                        retired++;
+                    }
+                }
+                default -> {
+                    noEffect++;
+                    item.setEffectiveStreak(0);
+                }
             }
-            lessonRepository.save(lesson);
-            log.info("规则效果回写 id={} kind={} 错误率 {} → {} 裁决={}", lesson.getId(),
-                    lesson.getKind(), lesson.getBaselineRate(), lesson.getEffectRate(),
-                    lesson.getVerdict());
+            itemRepository.save(item);
+            log.info("效果回写 id={} type={} 错误率 {} → {} 裁决={}", item.getId(),
+                    item.getType(), item.getBaselineRate(), item.getEffectRate(), item.getVerdict());
         }
         if (retired > 0) {
-            // 有规则被退役，缓存必须立刻失效，否则它还会继续被注入到下一次生成
-            lessonSelector.invalidate();
+            // 有项被退役，缓存必须立刻失效，否则它还会继续被注入到下一次生成
+            selector.invalidate();
         }
         return summary(checked, effective, noEffect, worse, pending, retired);
     }
@@ -150,11 +166,11 @@ public class LessonEffectServiceImpl implements LessonEffectService {
     /**
      * 统计一个时间窗内的「目标错误发生情况」。
      *
-     * @param lessonId 非空时只统计注入了这条规则的样本；为空时统计全部
-     * @param targets  目标码；只算**这些码**命中，不是"任意错误"
+     * @param itemId  非空时只统计注入了这条项的样本；为空时统计全部
+     * @param targets 目标码；只算**这些码**命中，不是"任意错误"
      */
     private static Window window(List<AiGenMetric> rows, LocalDateTime from,
-                                 LocalDateTime to, String lessonId, List<String> targets) {
+                                 LocalDateTime to, String itemId, List<String> targets) {
         Window window = new Window();
         if (rows == null) {
             return window;
@@ -167,7 +183,7 @@ public class LessonEffectServiceImpl implements LessonEffectService {
             if (at == null || at.isBefore(from) || !at.isBefore(to)) {
                 continue;
             }
-            if (lessonId != null && !injected(row, lessonId)) {
+            if (itemId != null && !injected(row, itemId)) {
                 continue;
             }
             window.total++;
@@ -178,20 +194,20 @@ public class LessonEffectServiceImpl implements LessonEffectService {
         return window;
     }
 
-    private static boolean injected(AiGenMetric row, String lessonId) {
-        return row.getLessonIds() != null && row.getLessonIds().contains(lessonId);
+    private static boolean injected(AiGenMetric row, String itemId) {
+        return row.getLessonIds() != null && row.getLessonIds().contains(itemId);
     }
 
     /**
      * 这条样本是否发生了目标错误。
      * <p>
      * <b>必须按码匹配</b>：早期实现是"errorCodes 非空即算命中"，
-     * 于是度量的其实是"任意错误率"，而不是"这条规则针对的那个错误"。
-     * 后果是任何无关错误都会稀释结论 —— 一条针对 NO_DATA_BINDING 的规则，
+     * 于是度量的其实是"任意错误率"，而不是"这条项针对的那个错误"。
+     * 后果是任何无关错误都会稀释结论 —— 一条针对 NO_DATA_BINDING 的项，
      * 会因为别处多了几个 PROP_TYPE 而看起来"没用"。
      * <p>
      * 失败样本（超时/空响应）没有 errorCodes，天然不算命中：
-     * 把它们算进来会让规则永远无效，从而被误退役。
+     * 把它们算进来会让项永远无效，从而被误退役。
      */
     private static boolean hitTarget(AiGenMetric row, List<String> targets) {
         if (row.getErrorCodes() == null || row.getErrorCodes().isEmpty()) {
@@ -210,12 +226,12 @@ public class LessonEffectServiceImpl implements LessonEffectService {
 
     private static String verdictOf(double delta, double threshold) {
         if (delta >= threshold) {
-            return AiGenLesson.VERDICT_EFFECTIVE;
+            return AiQualityItem.VERDICT_EFFECTIVE;
         }
         if (delta <= -threshold) {
-            return AiGenLesson.VERDICT_WORSE;
+            return AiQualityItem.VERDICT_WORSE;
         }
-        return AiGenLesson.VERDICT_NO_EFFECT;
+        return AiQualityItem.VERDICT_NO_EFFECT;
     }
 
     private List<AiGenMetric> safeQuery(LocalDateTime since) {
@@ -227,7 +243,7 @@ public class LessonEffectServiceImpl implements LessonEffectService {
             }
             return rows.size() > MAX_ROWS ? rows.subList(rows.size() - MAX_ROWS, rows.size()) : rows;
         } catch (RuntimeException e) {
-            log.warn("规则效果回写读取指标失败: {}", e.getMessage());
+            log.warn("效果回写读取指标失败: {}", e.getMessage());
             return List.of();
         }
     }

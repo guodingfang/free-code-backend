@@ -37,7 +37,7 @@ import com.free.ai.semantic.BindingNormalizer;
 import com.free.ai.semantic.SchemaTreeNormalizer;
 import com.free.ai.semantic.PageStyleNormalizer;
 import com.free.ai.semantic.PlatformResourceCatalog;
-import com.free.ai.model.document.AiGenLesson;
+import com.free.ai.model.document.AiQualityItem;
 import com.free.ai.semantic.AssetGateway;
 import com.free.ai.semantic.SemanticContextEnricher;
 import com.free.ai.support.AiJson;
@@ -250,11 +250,11 @@ public class AiChatServiceImpl implements AiChatService {
                 // 这条验收永远不成立（关掉规则，变体还在）。
                 if (LessonContext.enabled()) {
                     AssetGateway.Bundle assets = assetGateway.assemble(
-                            AiGenLesson.LAYER_ACT, scene.code(), dto.getMessage(),
+                            AiQualityItem.LAYER_ACT, scene.code(), dto.getMessage(),
                             dto.getContext().getPageSchema(), contextPreparer.moduleId(dto));
                     if (!assets.isEmpty()) {
                         dto.setAddendum(assets.block());
-                        lessonIds = assets.lessonIds();
+                        lessonIds = assets.itemIds();
                         variantIds = assets.variantIds();
                         exemplarHitCount = assets.exemplarIds().size();
                         lessonSetHash = assets.hash();

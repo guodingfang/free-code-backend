@@ -4,11 +4,11 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.free.ai.client.eval.EvalRemoteClient;
 import com.free.ai.client.knowledge.ComponentContractProvider;
 import com.free.ai.config.AiProperties;
-import com.free.ai.model.document.AiGenLesson;
 import com.free.ai.model.document.AiGenMetric;
-import com.free.ai.repository.AiGenLessonRepository;
+import com.free.ai.model.document.AiQualityItem;
 import com.free.ai.repository.AiGenMetricRepository;
-import com.free.ai.service.LessonMinerService;
+import com.free.ai.repository.AiQualityItemRepository;
+import com.free.ai.service.ItemMinerService;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
@@ -24,31 +24,47 @@ import java.util.Map;
 import java.util.Set;
 
 /**
- * 规则挖取实现。
+ * 项挖掘实现。
  * <p>
- * 设计上的三条硬约束（每一条都对应一次真实踩坑）：
+ * 三条硬约束（每一条都对应一次真实踩坑）：
  * <ol>
  *   <li><b>正文只能来自模板 + 平台真相</b>。{@code PROP_TYPE} 的期望类型从组件契约里读，
- *       不是猜的；契约查不到时宁可不生成规则（停 draft），也不写一句含糊的话 ——
+ *       不是猜的；契约查不到时宁可不生成，也不写一句含糊的话 ——
  *       含糊的规则会被注入每一次生成，而看板看不出它错了。</li>
  *   <li><b>只有 mechanical 类会自动启用</b>。判据是"这句话对不对能不能被机器验证"：
  *       契约类能，需求类不能。不能验证的东西自动上线，等于把生产行为交给运气。</li>
- *   <li><b>幂等</b>。同一条规则重复挖到只刷新证据；人已经裁决过的（active/retired）
- *       绝不因为"又出现了"就被重置回 draft —— 那会让人刚做完的决定凭空失效。</li>
+ *   <li><b>幂等</b>。同一条重复挖到只刷新证据；人已经裁决过的绝不因为"又出现了"
+ *       就被重置回 pending —— 那会让人刚做完的决定凭空失效。</li>
  * </ol>
  */
 @Slf4j
 @Service
 @RequiredArgsConstructor
-public class LessonMinerServiceImpl implements LessonMinerService {
+public class ItemMinerServiceImpl implements ItemMinerService {
 
     /** 证据里最多留几条样例：给人判断用，不是给机器聚合用 */
     private static final int MAX_SAMPLES = 3;
 
-    /** 单条正文的硬上限（字符）；与预算推算一致 */
+    /** 单条正文的硬上限（字符） */
     private static final int MAX_TEXT_CHARS = 120;
 
-    private final AiGenLessonRepository lessonRepository;
+    /** 无线上码可度量时的说明（给人看，不是给模型看） */
+    static final String UNMEASURABLE_NOTE =
+            "该断言在线上没有对应错误码，单条效果无法度量；请用人工前后对比判断";
+
+    /** 认不出的断言：仍然给一句模型能执行的话，而不是把断言名原样吐出去 */
+    private static final String UNKNOWN_HINT =
+            "严格按用户需求的组件范围与数据绑定生成，不要多也不要少。";
+
+    /** 规则类项的场景白名单 */
+    private static final List<String> RULE_TARGETS = List.of(
+            "page_generate", "page_modify", "page_generate_from_plan", "page_repair");
+
+    /** 需求类项还要投到 plan：组件组合在 plan 那一步就定死了 */
+    private static final List<String> RULE_PLAN_TARGETS = List.of(
+            "page_generate", "page_modify", "page_generate_from_plan", "page_plan");
+
+    private final AiQualityItemRepository itemRepository;
     private final AiGenMetricRepository metricRepository;
     private final ComponentContractProvider contractProvider;
     private final EvalRemoteClient evalRemoteClient;
@@ -64,22 +80,22 @@ public class LessonMinerServiceImpl implements LessonMinerService {
         try {
             mineMetrics(window, stats);
         } catch (RuntimeException e) {
-            log.warn("规则挖取（线上错误）失败: {}", e.getMessage());
+            log.warn("项挖掘（线上错误）失败: {}", e.getMessage());
         }
         try {
             mineEvalFailures(stats);
         } catch (RuntimeException e) {
-            log.warn("规则挖取（评测失败）失败: {}", e.getMessage());
+            log.warn("项挖掘（评测失败）失败: {}", e.getMessage());
         }
         try {
             // 归正一次派生字段。为什么需要单独一趟：
-            // 评测类规则的证据只来自**最新一次** run，某条规则如果这一轮没再出现，
+            // 评测类项的证据只来自**最新一次** run，某一项如果这一轮没再出现，
             // 就永远不会被刷新 —— 于是它的 targetCodes 会一直停在旧版本（比如空），
             // 效果回写永远判 unmeasurable。dedupKey 里编码了来源与断言名，
             // 足够在没有任何新证据的情况下把派生字段重算一遍。
             refreshDerived();
         } catch (RuntimeException e) {
-            log.warn("规则派生字段归正失败: {}", e.getMessage());
+            log.warn("项派生字段归正失败: {}", e.getMessage());
         }
 
         Map<String, Object> result = new LinkedHashMap<>();
@@ -94,7 +110,7 @@ public class LessonMinerServiceImpl implements LessonMinerService {
     // ------------------------------------------------------------------ 来源一：线上错误签名
 
     /**
-     * 近 N 天的问题签名 → 契约类规则。
+     * 近 N 天的问题签名 → 契约类项。
      * <p>
      * <b>为什么这里能吃评测流量</b>：契约类错误（{@code PROP_TYPE} / {@code UNKNOWN_PROP}）
      * 由组件契约决定，与数据后端、环境都没有关系 —— 评测跑的是同一份 prompt、同一份契约，
@@ -142,9 +158,9 @@ public class LessonMinerServiceImpl implements LessonMinerService {
     private void upsertMechanical(Cluster cluster, Stats stats) {
         stats.candidates++;
         String expected = expectedTypeOf(cluster.signature);
-        // 契约查不到期望值时**不生成规则**：没有平台真相，写出来的正文只能靠猜。
-        // 这不是保守，是因为一条错的规则会跟随每一次生成，而看板上完全看不出来。
-        boolean resolvable = AiGenLesson.KIND_UNKNOWN_PROP.equals(cluster.signature.code)
+        // 契约查不到期望值时**不生成**：没有平台真相，写出来的正文只能靠猜。
+        // 这不是保守，是因为一条错的项会跟随每一次生成，而看板上完全看不出来。
+        boolean resolvable = AiQualityItem.KIND_UNKNOWN_PROP.equals(cluster.signature.code)
                 ? expected != null || contractAvailable(cluster.signature.component)
                 : expected != null;
         if (!resolvable) {
@@ -156,29 +172,31 @@ public class LessonMinerServiceImpl implements LessonMinerService {
             stats.skipped++;
             return;
         }
-        AiGenLesson draft = new AiGenLesson();
-        draft.setDedupKey("metric:" + cluster.signature.raw());
+        AiQualityItem draft = new AiQualityItem();
+        draft.setDedupKey("item:metric:" + cluster.signature.raw());
+        draft.setType(AiQualityItem.TYPE_RULE);
         draft.setKind(cluster.signature.code);
-        draft.setTier(AiGenLesson.TIER_MECHANICAL);
+        draft.setSource(AiQualityItem.SOURCE_AUTO_METRIC);
         draft.setText(text);
+        draft.setTitle(text.length() > 40 ? text.substring(0, 40) : text);
         draft.setTargetCodes(List.of(cluster.signature.code));
         draft.setComponent(cluster.signature.component);
         draft.setPropPath(cluster.signature.propPath);
         draft.setWhenKeywords(List.of());
-        draft.setAppliesTo(List.of("page_generate", "page_modify",
-                "page_generate_from_plan", "page_repair"));
-        draft.setEvidenceJson(evidence(cluster));
+        draft.setAppliesTo(RULE_TARGETS);
+        draft.setLayers(List.of(AiQualityItem.LAYER_ACT));
+        draft.setEvidence(evidence(cluster));
         draft.setEvidenceCount(cluster.count);
         draft.setEvidenceDays(cluster.days.size());
-        draft.setStatus(AiGenLesson.STATUS_DRAFT);
-        draft.setVerdict(AiGenLesson.VERDICT_PENDING);
+        draft.setStatus(AiQualityItem.STATUS_PENDING);
+        draft.setVerdict(AiQualityItem.VERDICT_PENDING);
         draft.setCreatedAt(LocalDateTime.now());
         draft.setVersion(1);
 
         // 自动启用：只有"契约可判定 + 证据够"才允许。阈值来自配置，方便线上先收紧再放宽。
         AiProperties.Lessons config = properties.getLessons();
         if (config != null && autoEligible(cluster, config)) {
-            draft.setStatus(AiGenLesson.STATUS_ACTIVE);
+            draft.setStatus(AiQualityItem.STATUS_ACTIVE);
             draft.setActivatedAt(LocalDateTime.now());
             draft.setDecidedBy("auto");
         }
@@ -205,7 +223,7 @@ public class LessonMinerServiceImpl implements LessonMinerService {
 
     /** 从组件契约里取该属性的期望类型；取不到返回 null */
     private String expectedTypeOf(Signature signature) {
-        if (!AiGenLesson.KIND_PROP_TYPE.equals(signature.code)) {
+        if (!AiQualityItem.KIND_PROP_TYPE.equals(signature.code)) {
             return null;
         }
         if (!StringUtils.hasText(signature.component) || "?".equals(signature.component)) {
@@ -230,7 +248,7 @@ public class LessonMinerServiceImpl implements LessonMinerService {
     /**
      * 契约里查属性：先按完整路径（含 {@code formItem.name} 这种点号）查，
      * 再退回顶层键。与 {@code ComponentPropsChecker.findDeclared} 保持同一套优先级，
-     * 否则"校验判它是对的、挖取却说查不到"这种自相矛盾会让人不知道该信谁。
+     * 否则"校验判它是对的、挖掘却说查不到"这种自相矛盾会让人不知道该信谁。
      */
     private JsonNode findDeclared(JsonNode propsSchema, String propPath) {
         if (propsSchema == null || !propsSchema.isObject()) {
@@ -274,7 +292,7 @@ public class LessonMinerServiceImpl implements LessonMinerService {
     private String renderText(Signature signature, String expectedType) {
         String prop = shortPropPath(signature.propPath);
         String type = signature.component == null ? "组件" : signature.component;
-        if (AiGenLesson.KIND_UNKNOWN_PROP.equals(signature.code)) {
+        if (AiQualityItem.KIND_UNKNOWN_PROP.equals(signature.code)) {
             return clip(type + " 没有 " + prop + " 这个属性，不要写；"
                     + "需要同类效果请用组件契约里已声明的属性。");
         }
@@ -322,7 +340,7 @@ public class LessonMinerServiceImpl implements LessonMinerService {
     // ------------------------------------------------------------------ 来源二：评测失败断言
 
     /**
-     * 最近一次评测的失败断言 → 需求类规则（一律 draft）。
+     * 最近一次评测的失败断言 → 需求类项（一律 pending）。
      * <p>
      * 评测失败与线上失败的信息价值不同：线上告诉你"模型常犯什么"，
      * 评测告诉你"需求里有哪些约束没被满足"。后者往往连正确写法都需要人来定，
@@ -365,50 +383,51 @@ public class LessonMinerServiceImpl implements LessonMinerService {
                 }
             }
         }
-        clusters.forEach((checkName, cluster) -> upsertEvalLesson(checkName, cluster, stats));
+        clusters.forEach(this::upsertEvalItem);
     }
 
-    private void upsertEvalLesson(String checkName, Cluster cluster, Stats stats) {
-        stats.candidates++;
-        AiGenLesson draft = new AiGenLesson();
-        draft.setDedupKey("eval:" + checkName);
+    private void upsertEvalItem(String checkName, Cluster cluster) {
+        AiQualityItem draft = new AiQualityItem();
+        draft.setDedupKey("item:eval:" + checkName);
+        draft.setType(AiQualityItem.TYPE_RULE);
         draft.setKind(cluster.signature.code);
-        draft.setTier(AiGenLesson.TIER_JUDGMENT);
+        draft.setSource(AiQualityItem.SOURCE_AUTO_EVAL);
         // 正文必须写成「模型该怎么做」，不能写成「哪条题没通过」。
         // 第一版直接拼了用例 id（"评测断言「hasDataSource」反复不通过（P2-G03 · …）"），
         // 那样注入给模型是一句它无法执行的话 —— 模型不知道 P2-G03 是什么，
-        // 也不知道"满足该约束"具体要写什么。这类规则的唯一价值是告诉模型已知的坑，
-        // 所以正文必须是可执行的约束；用例 id 留在 evidence 里，那是给人看的。
-        draft.setText(clip(evalHint(checkName)));
+        // 也不知道"满足该约束"具体要写什么。用例 id 留在 evidence 里，那是给人看的。
+        String text = clip(evalHint(checkName));
+        draft.setText(text);
+        draft.setTitle(text == null ? checkName
+                : (text.length() > 40 ? text.substring(0, 40) : text));
         // 目标码：只有能映射到**线上校验码**的断言才设。
         // 不设的后果很具体：效果回写会判 unmeasurable（而不是 pending），
-        // 人一眼就知道"这条只能看两臂对照"；如果一律留空又不说明，
-        // 所有人都会以为"再攒攒样本就有结论了"，永远等一个不会来的结果。
+        // 人一眼就知道"这条只能靠人工对比"。
         List<String> targets = targetCodesOf(checkName);
         draft.setTargetCodes(targets);
         draft.setEffectNote(targets.isEmpty() ? UNMEASURABLE_NOTE : null);
         draft.setWhenKeywords(List.of());
         draft.setAppliesTo(appliesToForEval(checkName));
+        draft.setLayers(layersForEval(checkName));
         Map<String, Object> evidence = new LinkedHashMap<>();
         evidence.put("count", cluster.count);
         evidence.put("runId", cluster.runId);
         evidence.put("check", checkName);
         evidence.put("samples", List.copyOf(cluster.samples));
-        draft.setEvidenceJson(evidence);
+        draft.setEvidence(evidence);
         draft.setEvidenceCount(cluster.count);
         draft.setEvidenceDays(1);
-        draft.setStatus(AiGenLesson.STATUS_DRAFT);
-        draft.setVerdict(AiGenLesson.VERDICT_PENDING);
+        draft.setStatus(AiQualityItem.STATUS_PENDING);
+        draft.setVerdict(AiQualityItem.VERDICT_PENDING);
         draft.setCreatedAt(LocalDateTime.now());
         draft.setVersion(1);
-        persist(draft, stats);
+        persist(draft, new Stats());
     }
 
     /**
      * 断言名 → 给模型看的一句话约束。
      * <p>
      * 覆盖常见断言；认不出的名字退回一句**仍然可执行**的通用话，而不是把断言名原样塞进去。
-     * 断言名（{@code maxChartGrids}）对模型没有意义，而"按这条断言的要求做"它也无从下手。
      */
     static String evalHint(String checkName) {
         if (checkName == null) {
@@ -472,26 +491,18 @@ public class LessonMinerServiceImpl implements LessonMinerService {
         if ("maxChartGrids".equals(checkName)) {
             return "一个页面只保留一个图表网格；多个图表用 Tabs 切换承载。";
         }
-        if ("forbidInventedApis".equals(checkName) || checkName.startsWith("metrics")) {
+        if (checkName.startsWith("metrics")) {
             return "指标与接口必须来自平台资源目录，不要自造 code。";
         }
         return UNKNOWN_HINT;
     }
-
-    /** 认不出的断言：仍然给一句模型能执行的话，而不是把断言名原样吐出去 */
-    private static final String UNKNOWN_HINT =
-            "严格按用户需求的组件范围与数据绑定生成，不要多也不要少。";
-
-    /** 无线上码可度量时的说明（给人看，不是给模型看） */
-    static final String UNMEASURABLE_NOTE =
-            "该断言在线上没有对应错误码，单条效果无法度量；请用评测两臂对照判断";
 
     /**
      * 断言名 → 线上校验码。
      * <p>
      * 只映射**确实存在**的线上码（{@code PageSchemaValidator} / {@code ComponentPropsChecker}
      * 真实产出的那几个）。映射不到就返回空列表 —— 造一个不存在的码会让效果回写
-     * 永远算不出命中，看起来像"这条规则无效"，而真相是"它根本没被度量"。
+     * 永远算不出命中，看起来像"这条无效"，而真相是"它根本没被度量"。
      */
     static List<String> targetCodesOf(String checkName) {
         if (checkName == null) {
@@ -507,77 +518,94 @@ public class LessonMinerServiceImpl implements LessonMinerService {
             return List.of("UNKNOWN_DICT");
         }
         // type: / field: / api: / var: / series: / style: / min* / max* / forbidInventedApis
-        // 都属于"需求做没做对"，线上校验器不产出这类码 —— 它们只能靠两臂对照衡量。
+        // 都属于"需求做没做对"，线上校验器不产出这类码 —— 它们只能靠人工对比衡量。
         return List.of();
     }
 
-    /**
-     * 评测类规则投递到哪一层。
-     * <p>
-     * 需求/组件类的规则要同时进 plan：Agent 的 create 流程里，
-     * 组件组合与 dataBindings 在 plan 那一步就定了，只在 generate 阶段说已经来不及。
-     */
+    /** 场景白名单：需求/组件类要同时覆盖 page_plan（组件组合在 plan 定死） */
     static List<String> appliesToForEval(String checkName) {
         String kind = kindOfCheck(checkName);
-        if (AiGenLesson.KIND_REQUIREMENT.equals(kind)
-                || AiGenLesson.KIND_CHILD_TYPE.equals(kind)) {
-            return List.of("page_generate", "page_modify",
-                    "page_generate_from_plan", "page_plan");
+        if (AiQualityItem.KIND_REQUIREMENT.equals(kind)
+                || AiQualityItem.KIND_CHILD_TYPE.equals(kind)) {
+            return RULE_PLAN_TARGETS;
         }
-        return List.of("page_generate", "page_modify", "page_generate_from_plan");
+        return RULE_TARGETS;
     }
 
-    /** 断言名 → 规则类型（决定它投递到哪一层） */
+    /**
+     * 投递层。
+     * <p>
+     * 只有 {@code ACTION} 类才进 reason（那是"选哪个动作"的约束）；
+     * 需求/组件类进 plan + act；契约属性类只进 act（规划不写 props，注入了纯属浪费预算）。
+     */
+    static List<String> layersForEval(String checkName) {
+        String kind = kindOfCheck(checkName);
+        if (AiQualityItem.KIND_ACTION.equals(kind)) {
+            return List.of(AiQualityItem.LAYER_REASON);
+        }
+        if (AiQualityItem.KIND_REQUIREMENT.equals(kind)
+                || AiQualityItem.KIND_CHILD_TYPE.equals(kind)
+                || AiQualityItem.KIND_DATA_BINDING.equals(kind)) {
+            return List.of(AiQualityItem.LAYER_PLAN, AiQualityItem.LAYER_ACT);
+        }
+        return List.of(AiQualityItem.LAYER_ACT);
+    }
+
+    /** 断言名 → 分类（决定投递层与效果度量口径） */
     static String kindOfCheck(String checkName) {
         if (checkName == null) {
-            return AiGenLesson.KIND_EVAL_CHECK;
+            return AiQualityItem.KIND_EVAL_CHECK;
         }
         if (checkName.startsWith("child:")) {
-            return AiGenLesson.KIND_CHILD_TYPE;
+            return AiQualityItem.KIND_CHILD_TYPE;
+        }
+        // 字典引用错误与契约类同源：UNKNOWN_DICT 是线上校验器真实产出的码，
+        // 与"需求没被满足"不同 —— 它只需要在 act 层修，不需要改规划。
+        if (checkName.startsWith("dict:")) {
+            return AiQualityItem.KIND_UNKNOWN_DICT;
         }
         // 绑定缺失是"有数据组件却没接来源"，与结构类错误不同：
-        // 它单列一个 kind，才能让效果回写按 DATA_BINDING 这个码去度量。
+        // 它单列一个分类，才能让效果回写按 NO_DATA_BINDING 这个码去度量。
         if ("hasDataSource".equals(checkName) || "dataBinding".equals(checkName)) {
-            return AiGenLesson.KIND_DATA_BINDING;
+            return AiQualityItem.KIND_DATA_BINDING;
         }
         if (checkName.startsWith("type:") || checkName.startsWith("anyType:")
                 || checkName.startsWith("forbidden:") || checkName.startsWith("series:")
                 || checkName.startsWith("forbiddenSeries:") || checkName.startsWith("style:")
                 || checkName.startsWith("api:") || checkName.startsWith("field:")
                 || checkName.startsWith("var:") || checkName.startsWith("ds:")
-                || checkName.startsWith("dict:") || checkName.startsWith("min")
-                || checkName.startsWith("max") || "forbidInventedApis".equals(checkName)) {
-            return AiGenLesson.KIND_REQUIREMENT;
+                || checkName.startsWith("min") || checkName.startsWith("max")
+                || "forbidInventedApis".equals(checkName)) {
+            return AiQualityItem.KIND_REQUIREMENT;
         }
-        return AiGenLesson.KIND_EVAL_CHECK;
+        return AiQualityItem.KIND_EVAL_CHECK;
     }
 
     // ------------------------------------------------------------------ 落库
 
     /**
-     * 幂等写入：已存在则只刷新证据与正文。
+     * 幂等写入：已存在则只刷新证据与派生字段。
      * <p>
-     * <b>绝不重置 status / dedupKey / decidedBy</b>：人已经裁决过的规则，
-     * 不能因为"这周又出现了"就变回 draft —— 那等于人的决定有保质期。
+     * <b>绝不重置 status / dedupKey / decidedBy</b>：人已经裁决过的项，
+     * 不能因为"这周又出现了"就变回 pending —— 那等于人的决定有保质期。
      */
-    private void persist(AiGenLesson draft, Stats stats) {
-        AiGenLesson existing = lessonRepository.findByDedupKey(draft.getDedupKey()).orElse(null);
+    private void persist(AiQualityItem draft, Stats stats) {
+        AiQualityItem existing = itemRepository.findByDedupKey(draft.getDedupKey()).orElse(null);
         if (existing == null) {
-            lessonRepository.save(draft);
+            itemRepository.save(draft);
             stats.created++;
             return;
         }
-        existing.setEvidenceJson(draft.getEvidenceJson());
+        existing.setEvidence(draft.getEvidence());
         existing.setEvidenceCount(draft.getEvidenceCount());
         existing.setEvidenceDays(draft.getEvidenceDays());
-        // 分类与投递目标跟着模板走：模板升级会把 {@code hasDataSource} 从
-        // EVAL_CHECK 细化成 DATA_BINDING，投递层也随之从"含 plan"变成"不含 plan"。
-        // 这些是**机器判断**，不是人的决定，所以随模板刷新。
-        // targetCodes / effectNote 同理：早期版本给评测类规则一律留空，
-        // 于是它们永远判 unmeasurable；刷新一次就能让老规则重新变得可度量。
+        // 分类与投递目标跟着模板走：模板升级会把 hasDataSource 从 EVAL_CHECK 细化成
+        // DATA_BINDING，投递层也随之变化。这些是**机器判断**，不是人的决定，所以随模板刷新。
+        // targetCodes / effectNote 同理：早期版本给评测类一律留空，
+        // 于是它们永远判 unmeasurable；刷新一次就能让老项重新变得可度量。
         existing.setKind(draft.getKind());
-        existing.setTier(draft.getTier());
         existing.setAppliesTo(draft.getAppliesTo());
+        existing.setLayers(draft.getLayers());
         existing.setTargetCodes(draft.getTargetCodes());
         existing.setEffectNote(draft.getEffectNote());
         // 正文允许被刷新：模板变了（比如契约补充了期望类型）应该同步过去；
@@ -586,85 +614,79 @@ public class LessonMinerServiceImpl implements LessonMinerService {
                 && !"auto".equals(existing.getDecidedBy());
         if (!humanEdited) {
             existing.setText(draft.getText());
+            existing.setTitle(draft.getTitle());
         }
-        lessonRepository.save(existing);
+        itemRepository.save(existing);
         stats.refreshed++;
     }
 
     // ------------------------------------------------------------------ 派生字段归正
 
-    /** 评测类规则的投递层（需求类同时进 plan） */
-    private static final List<String> ACT_TARGETS = List.of(
-            "page_generate", "page_modify", "page_generate_from_plan", "page_repair");
-
-    private static final List<String> ACT_PLAN_TARGETS = List.of(
-            "page_generate", "page_modify", "page_generate_from_plan", "page_plan");
-
     /**
-     * 按 dedupKey 重算 kind / tier / appliesTo / targetCodes / effectNote。
+     * 按 dedupKey 重算 kind / layers / appliesTo / targetCodes / effectNote。
      * <p>
      * 只改**机器派生**字段，不碰 status / text / 人工裁决。
-     * 这样模板升级（新增映射、细化分类）对存量规则立即生效，
-     * 不需要等它们各自的证据源重新出现一次。
+     * 这样模板升级对存量项立即生效，不需要等它们各自的证据源重新出现一次。
      */
     private void refreshDerived() {
-        List<AiGenLesson> all = lessonRepository.findAllByOrderByCreatedAtDesc();
+        List<AiQualityItem> all = itemRepository.findAllByOrderByCreatedAtDesc();
         if (all == null || all.isEmpty()) {
             return;
         }
         int touched = 0;
-        for (AiGenLesson lesson : all) {
-            String key = lesson.getDedupKey();
+        for (AiQualityItem item : all) {
+            String key = item.getDedupKey();
             if (!StringUtils.hasText(key)) {
                 continue;
             }
             boolean changed;
-            if (key.startsWith("eval:")) {
-                String check = key.substring("eval:".length());
-                changed = apply(lesson, kindOfCheck(check), AiGenLesson.TIER_JUDGMENT,
-                        appliesToForEval(check), targetCodesOf(check));
-            } else if (key.startsWith("metric:")) {
-                Signature signature = Signature.parse(key.substring("metric:".length()));
+            if (key.startsWith("item:eval:")) {
+                String check = key.substring("item:eval:".length());
+                changed = apply(item, kindOfCheck(check), appliesToForEval(check),
+                        layersForEval(check), targetCodesOf(check));
+            } else if (key.startsWith("item:metric:")) {
+                Signature signature = Signature.parse(key.substring("item:metric:".length()));
                 if (signature == null) {
                     continue;
                 }
-                changed = apply(lesson, signature.code, AiGenLesson.TIER_MECHANICAL,
-                        ACT_TARGETS, List.of(signature.code));
+                changed = apply(item, signature.code, RULE_TARGETS,
+                        List.of(AiQualityItem.LAYER_ACT), List.of(signature.code));
             } else {
+                // manual / variant / suggestion 迁移来的：派生字段由人决定，不动
                 continue;
             }
             if (changed) {
-                lessonRepository.save(lesson);
+                itemRepository.save(item);
                 touched++;
             }
         }
         if (touched > 0) {
-            log.info("规则派生字段归正：更新 {} 条", touched);
+            log.info("项派生字段归正：更新 {} 条", touched);
         }
     }
 
-    private static boolean apply(AiGenLesson lesson, String kind, String tier,
-                                 List<String> appliesTo, List<String> targetCodes) {
+    private static boolean apply(AiQualityItem item, String kind, List<String> appliesTo,
+                                 List<String> layers, List<String> targetCodes) {
         boolean changed = false;
-        if (!kind.equals(lesson.getKind())) {
-            lesson.setKind(kind);
+        if (!kind.equals(item.getKind())) {
+            item.setKind(kind);
             changed = true;
         }
-        if (!tier.equals(lesson.getTier())) {
-            lesson.setTier(tier);
+        if (!appliesTo.equals(item.getAppliesTo())) {
+            item.setAppliesTo(appliesTo);
             changed = true;
         }
-        if (!appliesTo.equals(lesson.getAppliesTo())) {
-            lesson.setAppliesTo(appliesTo);
+        if (!layers.equals(item.getLayers())) {
+            item.setLayers(layers);
             changed = true;
         }
-        if (!targetCodes.equals(lesson.getTargetCodes())) {
-            lesson.setTargetCodes(targetCodes);
+        if (!targetCodes.equals(item.getTargetCodes())) {
+            item.setTargetCodes(targetCodes);
             changed = true;
         }
         String note = targetCodes.isEmpty() ? UNMEASURABLE_NOTE : null;
-        if (note == null ? lesson.getEffectNote() != null : !note.equals(lesson.getEffectNote())) {
-            lesson.setEffectNote(note);
+        if (note == null ? item.getEffectNote() != null : !note.equals(item.getEffectNote())) {
+            item.setEffectNote(note);
             changed = true;
         }
         return changed;
@@ -684,7 +706,8 @@ public class LessonMinerServiceImpl implements LessonMinerService {
                 return null;
             }
             String code = parts[0].trim();
-            if (!AiGenLesson.KIND_PROP_TYPE.equals(code) && !AiGenLesson.KIND_UNKNOWN_PROP.equals(code)) {
+            if (!AiQualityItem.KIND_PROP_TYPE.equals(code)
+                    && !AiQualityItem.KIND_UNKNOWN_PROP.equals(code)) {
                 return null;
             }
             return new Signature(code, parts[1].trim(), parts[2].trim());
@@ -714,10 +737,5 @@ public class LessonMinerServiceImpl implements LessonMinerService {
         private int refreshed;
         private int skipped;
         private int candidates;
-    }
-
-    /** 供其它服务复用：把签名集合去重成有序集合 */
-    static Set<String> distinct(List<String> values) {
-        return values == null ? Set.of() : new LinkedHashSet<>(values);
     }
 }

@@ -1,6 +1,6 @@
 package com.free.ai.service;
 
-import com.free.ai.model.document.AiGenLesson;
+import com.free.ai.model.document.AiQualityItem;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.data.mongodb.core.MongoTemplate;
@@ -17,7 +17,7 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicLong;
 
 /**
- * 规则注入次数计数器。
+ * 项注入次数计数器。
  * <p>
  * <b>为什么需要它</b>：效果回写原来每次都用「窗口内的样本数」覆盖 {@code injectionCount}，
  * 于是这个数永远在几十上下浮动，而"毕业"的门槛是「累计注入 500 次」——
@@ -35,24 +35,24 @@ import java.util.concurrent.atomic.AtomicLong;
 @Slf4j
 @Component
 @RequiredArgsConstructor
-public class LessonInjectionCounter {
+public class ItemInjectionCounter {
 
     private final MongoTemplate mongoTemplate;
 
-    /** 规则 id → 自上次落库以来的注入次数 */
+    /** 项 id → 自上次落库以来的注入次数 */
     private final ConcurrentHashMap<String, AtomicLong> pending = new ConcurrentHashMap<>();
 
     /**
      * 记一次注入。
      * <p>
-     * 只记**真正进了 prompt** 的规则：预算裁掉的那条不该算，
+     * 只记**真正进了 prompt** 的项：预算裁掉的那条不该算，
      * 否则它的效果回写会把"没注入过"当成"注入了但没用"。
      */
-    public void record(List<String> lessonIds) {
-        if (lessonIds == null || lessonIds.isEmpty()) {
+    public void record(List<String> itemIds) {
+        if (itemIds == null || itemIds.isEmpty()) {
             return;
         }
-        for (String id : lessonIds) {
+        for (String id : itemIds) {
             if (id != null && !id.isBlank()) {
                 pending.computeIfAbsent(id, key -> new AtomicLong()).incrementAndGet();
             }
@@ -60,8 +60,8 @@ public class LessonInjectionCounter {
     }
 
     /** 当前内存里还没落库的增量（测试与排查用） */
-    public long pendingCount(String lessonId) {
-        AtomicLong counter = pending.get(lessonId);
+    public long pendingCount(String itemId) {
+        AtomicLong counter = pending.get(itemId);
         return counter == null ? 0L : counter.get();
     }
 
@@ -88,12 +88,12 @@ public class LessonInjectionCounter {
                         new Update()
                                 .inc("injectionCount", delta)
                                 .set("lastInjectedAt", LocalDateTime.now()),
-                        AiGenLesson.class);
+                        AiQualityItem.class);
                 flushed++;
             } catch (RuntimeException e) {
                 // 落库失败把增量还回去，下一轮再试 —— 丢了就等于这次注入从没发生
                 entry.getValue().addAndGet(delta);
-                log.warn("规则注入次数落库失败 id={}: {}", entry.getKey(), e.getMessage());
+                log.warn("项注入次数落库失败 id={}: {}", entry.getKey(), e.getMessage());
             }
         }
         if (flushed > 0) {
