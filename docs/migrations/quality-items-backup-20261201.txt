@@ -1,0 +1,158 @@
+=== ai_gen_lessons ===
+[
+  {
+    _id: ObjectId('6b0cf672e068864f933ad86a'),
+    dedupKey: 'eval:hasDataSource',
+    kind: 'DATA_BINDING',
+    tier: 'judgment',
+    status: 'active',
+    text: '图表、表格、指标卡这类数据组件必须绑定数据来源（config.api.apiId / dataSourceCode / dictType），否则用户打开是空壳页面。',
+    targetCodes: [
+      'NO_DATA_BINDING'
+    ],
+    whenKeywords: [],
+    appliesTo: [
+      'page_generate',
+      'page_modify',
+      'page_generate_from_plan'
+    ],
+    evidenceJson: {
+      count: 3,
+      runId: '2026-11-27-165341',
+      check: 'hasDataSource',
+      samples: [
+        'P2-G03 · hasDataSource',
+        'P2-G05 · hasDataSource',
+        'P2-G10 · hasDataSource'
+      ]
+    },
+    evidenceCount: 3,
+    evidenceDays: 1,
+    injectionCount: Long('1'),
+    effectSamples: 0,
+    verdict: 'pending',
+    decidedBy: 'admin',
+    createdAt: ISODate('2026-11-30T04:07:14.052Z'),
+    activatedAt: ISODate('2026-11-30T04:15:46.358Z'),
+    version: 2,
+    _class: 'com.free.ai.model.document.AiGenLesson',
+    lastInjectedAt: ISODate('2026-12-01T01:30:27.243Z')
+  },
+  {
+    _id: ObjectId('6b0cff79f4b8e35f2e0bc0ea'),
+    dedupKey: 'metric:UNKNOWN_PROP|ChartPro|config.props.legendPosition',
+    kind: 'UNKNOWN_PROP',
+    tier: 'mechanical',
+    status: 'active',
+    text: 'ChartPro 没有 legendPosition 这个属性，不要写；需要同类效果请用组件契约里已声明的属性。',
+    targetCodes: [
+      'UNKNOWN_PROP'
+    ],
+    component: 'ChartPro',
+    propPath: 'config.props.legendPosition',
+    whenKeywords: [],
+    appliesTo: [
+      'page_generate',
+      'page_modify',
+      'page_generate_from_plan',
+      'page_repair'
+    ],
+    evidenceJson: {
+      count: 1,
+      days: 1,
+      firstSeen: '2026-11-30',
+      lastSeen: '2026-11-30',
+      samples: [
+        'eval@page_generate@2026-11-30'
+      ]
+    },
+    evidenceCount: 1,
+    evidenceDays: 1,
+    injectionCount: Long('1'),
+    effectSamples: 0,
+    verdict: 'pending',
+    decidedBy: 'admin',
+    createdAt: ISODate('2026-11-30T04:45:44.961Z'),
+    activatedAt: ISODate('2026-11-30T06:16:16.037Z'),
+    version: 2,
+    _class: 'com.free.ai.model.document.AiGenLesson',
+    lastInjectedAt: ISODate('2026-12-01T01:30:27.251Z')
+  }
+]
+=== ai_gen_variants ===
+[
+  {
+    _id: ObjectId('6b00f7c0e7eb6f3026e43e12'),
+    scope: 'PROMPT_FRAGMENT',
+    content: '页面只保留一个图表网格，多个图表用 Tabs 分页承载。',
+    status: 'adopted',
+    reason: '基线里 G03/G07 反复出现 maxChartGrids 超限',
+    baselineMetricJson: '{"errorCount":0,"warningCount":2,"caseCount":5,"invalid":0,"failed":0}',
+    candidateMetricJson: '{"errorCount":0,"warningCount":0,"caseCount":5,"invalid":0,"failed":0}',
+    deltaJson: '{"errorDelta":0,"warningDelta":2}',
+    version: 1,
+    decidedBy: 'auto',
+    createdAt: ISODate('2026-11-21T01:45:36.966Z'),
+    decidedAt: ISODate('2026-11-21T02:13:35.390Z'),
+    lastEvaluatedAt: ISODate('2026-11-21T02:13:35.390Z'),
+    _class: 'com.free.ai.model.document.AiGenVariant'
+  },
+  {
+    _id: ObjectId('6b00f7c6e7eb6f3026e43e13'),
+    scope: 'PROMPT_FRAGMENT',
+    content: '把所有元素都放到顶层，不要嵌套。',
+    status: 'rejected',
+    reason: '反向验证：这条会让结构变差',
+    baselineMetricJson: '{"errorCount":1,"warningCount":3,"caseCount":3}',
+    candidateMetricJson: '{"errorCount":4,"warningCount":5,"caseCount":3}',
+    deltaJson: '{"errorDelta":-3,"warningDelta":-2}',
+    version: 2,
+    decidedBy: 'auto',
+    createdAt: ISODate('2026-11-21T01:45:42.034Z'),
+    decidedAt: ISODate('2026-11-21T01:45:42.054Z'),
+    lastEvaluatedAt: ISODate('2026-11-21T01:45:42.054Z'),
+    _class: 'com.free.ai.model.document.AiGenVariant'
+  },
+  {
+    _id: ObjectId('6b053c7ef74e2e1ed7cdd14e'),
+    scope: 'PROMPT_FRAGMENT',
+    content: 'SearchForm 组件中不需要再增加 Button 了，已经有自带的 Button 了。',
+    status: 'retired',
+    reason: '有时候会出现额外的 Button',
+    baselineMetricJson: '{"errorCount":0,"warningCount":0,"caseCount":5,"invalid":1,"failed":0}',
+    candidateMetricJson: '{"errorCount":0,"warningCount":2,"caseCount":5,"invalid":0,"failed":0}',
+    deltaJson: '{"warningDelta":-2,"errorDelta":0}',
+    version: 3,
+    decidedBy: 'admin',
+    createdAt: ISODate('2026-11-24T07:27:58.300Z'),
+    decidedAt: ISODate('2026-11-24T09:31:06.798Z'),
+    lastEvaluatedAt: ISODate('2026-11-24T08:25:54.604Z'),
+    _class: 'com.free.ai.model.document.AiGenVariant'
+  },
+  {
+    _id: ObjectId('6b0559d1a1a2074019f06b44'),
+    scope: 'PROMPT_FRAGMENT',
+    content: '??????????????,??????????????????',
+    status: 'retired',
+    reason: 'A/B ????:?? token ???????',
+    baselineMetricJson: '{"errorCount":0,"warningCount":1,"caseCount":5,"invalid":1,"failed":0}',
+    candidateMetricJson: '{"errorCount":0,"warningCount":0,"caseCount":5,"invalid":0,"failed":0}',
+    deltaJson: '{"errorDelta":0,"warningDelta":1}',
+    version: 4,
+    decidedBy: 'admin',
+    createdAt: ISODate('2026-11-24T09:33:05.064Z'),
+    decidedAt: ISODate('2026-11-25T01:35:51.638Z'),
+    lastEvaluatedAt: ISODate('2026-11-25T01:30:19.465Z'),
+    _class: 'com.free.ai.model.document.AiGenVariant'
+  },
+  {
+    _id: ObjectId('6b063e322ff07743d176f626'),
+    scope: 'PROMPT_FRAGMENT',
+    content: '数据卡片必须绑定数据源',
+    status: 'draft',
+    reason: 'A/B 验证',
+    version: 5,
+    createdAt: ISODate('2026-11-25T01:47:30.763Z'),
+    _class: 'com.free.ai.model.document.AiGenVariant'
+  }
+]
