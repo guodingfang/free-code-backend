@@ -89,7 +89,7 @@ GET /api/ai/quality/items/stats
 
 ```
 GET /api/ai/quality/items/{id}
-→ Item    // 不存在返回 1004
+→ Item    // 不存在返回 1100
 ```
 
 ### 2.4 手动新增
@@ -124,7 +124,7 @@ PUT /api/ai/quality/items/{id}
 - `source=manual` 的项；
 - 任意 `pending` 的项。
 
-其它返回 `1001`「自动项的正文由挖掘器维护」。页面应在这些行上直接禁用编辑按钮。
+其它返回 `1200`「自动项的正文由挖掘器维护」。页面应在这些行上直接禁用编辑按钮。
 
 ### 2.6 裁决
 
@@ -279,15 +279,75 @@ effectRate - baselineRate
 
 ### 4.1 总览
 
-复用现有 `/quality/summary` `/quality/trend` `/quality/growth`，**只改三处文案**：
+三个接口，都在 `ai/eval/growth` 与 `ai/quality` 下：
 
-| 旧名 | 新名 | 为什么 |
+```
+GET /api/ai/eval/growth/summary?days=7&includeEval=false
+GET /api/ai/eval/growth/trend?days=30&includeEval=false
+GET /api/ai/quality/summary            （含线上 + 评测两段）
+```
+
+#### 指标改名（3 处，只改文案，接口字段名不动）
+
+| 接口字段 | 旧文案 | 新文案 | 为什么 |
+|---|---|---|---|
+| `structureRate` | 结构合法率 | **零校验错误率** | 它只算 `errorCount`，不算 warnings。原名让人以为 warning 也算 |
+| 评测段的结构合法率 | 结构合法率 | **评测结构通过率** | 与上面是两个不同分母，用同一个名字必然被混读 |
+| `coverage` | 覆盖率（KPI 位） | 降权为次要指标 | 它只说明"有没有上报"，不说明质量 |
+
+#### ⚠️ 必须新增一格：警示率 `warningRate`
+
+`growth/summary` 与 `growth/trend` **都已有这个字段**（本次新增），但线上看板还没用它。
+
+| 字段 | 定义 | 实测值（30 天） |
 |---|---|---|
-| 结构合法率（KPI） | **零校验错误率** | 它只算 errors，不算 warnings。原来的名字让人以为 warning 也算 |
-| 结构合法率（评测） | **评测结构通过率** | 与上面是两个不同分母，同一名字必然被混读 |
-| 覆盖率 | 降权为次要指标 | 它只说明"有没有上报"，不说明质量 |
+| `structureRate` | 成功样本中 `errorCount == 0` 的占比 | 96.6% |
+| `warningRate` | 成功样本中 `warningCount > 0` 的占比 | **35.5%** |
+| `avgWarnings` | 成功样本的平均警告条数 | 1.20 |
 
-另外：**趋势图无数据的日期要断开并标灰，不要填 0**。填 0 会让"埋点没接上"看起来像"质量崩了"。
+**为什么必须两个都显示**：`PROP_TYPE` 与 `UNKNOWN_PROP` **都是 warning，不是 error**。
+所以原来只看"零校验错误率"时，规则库正在针对的那类问题**在 KPI 里完全没有被计数** ——
+96.6% 看起来很好，而 35.5% 的样本其实带着契约类警告。两个数回答的是不同问题：
+
+```
+structureRate   = 页面能不能编译通过
+warningRate     = 有多少条页面在用「契约里不存在的属性」勉强跑着
+avgWarnings     = 平均每条有几个（会被"少数样本一堆警告"拉高，不如 warningRate 稳）
+```
+
+#### 趋势图的两个口径
+
+| 情况 | 接口怎么给 | 前端必须怎么做 |
+|---|---|---|
+| 那天没有任何生成 | 该日期**不出现在 `points` 里** | 折线断开 + 日期标灰，**不要补 0** |
+| 那天有生成但 `successCount=0` | 比率字段为 `null` | 同上，断开 |
+
+实测：14 天窗口只有 9 个点（11-28/29 无流量），接口没有造假点。
+若前端自己按 `days` 补齐日期数组，必须把缺失日标成"无数据"而不是 0 ——
+填 0 会让"埋点没接上"看起来像"质量崩了"。
+
+#### 其它已有字段（不需要改，列出来避免误删）
+
+| 字段 | 含义 |
+|---|---|
+| `sampleCount` / `successCount` / `failureCount` | 尝试数 / 成功数 / 失败数。分母是**尝试数** |
+| `successRate` | 成功 / 尝试。用户体感最直接的一个 |
+| `errorFreeRate` | 与 `structureRate` **同值**（语义化别名，为兼容保留） |
+| `firstPassRate` | 一次过（无修复轮次）占比 |
+| `propTypeRate` | 带 `PROP_TYPE` 的样本占比 |
+| `avgRepairRounds` | 平均修复轮次 |
+| `attribution` | 失败归因桶（结构/契约/需求/资源/超时/随机） |
+| `adoption` | 采用率（分母是 `reported`，不是全部生成） |
+| `knowledge` | 知识传导链（变体/规则/范例的命中与提升） |
+| `topIssuePaths` | 最高频的属性错误路径 Top10 |
+| `fingerprintChanged` | 窗口内换过指纹 → 趋势不可比，必须提示 |
+
+`quality/summary` 的评测段另有：`usableRate` / `requirementRate` / `requirementTotal` /
+`coverage` / `regressed` / `fixed` / `crossMetricVersion`。其中：
+
+- `requirementRate`（需求符合率）是唯一回答"准不准"的数字。
+  实测反例：`P2-G01` 丢了 10 条预期断言，`usableRate` 仍然 100%；
+- `crossMetricVersion=true` 时**比率不可比**，前端必须断线，不能画成"下跌"。
 
 ### 4.2 质量
 
@@ -398,6 +458,21 @@ GET /items?status=retired
 | 4 | 预览 reason 返回 0 条 | 同上，`layer:"reason","scene":"agent"` |
 | 5 | 空正文 pending 项点启用被拒 | `POST /items/{id}/decide {"action":"activate"}` → 1001 |
 | 6 | 已停用项点启用被拒 | → 1200 |
-| 7 | 自动生效项不可编辑 | `PUT /items/{id}` → 1001 |
+| 7 | 自动生效项不可编辑 | `PUT /items/{id}` → 1200 |
 | 8 | 手动新增后立刻 active | `POST /items` → `status=active` |
 | 9 | 注入次数会涨 | 跑一次生成后 `injectionCount +1` |
+| 10 | 详情不存在 | `GET /items/nosuchid` → 1100 |
+| 11 | 警示率有值 | `GET /eval/growth/summary?days=30&includeEval=true` → `warningRate` 非 null |
+
+**第 5 条有个前提**：库里得先有一条 `text` 为空的 `pending` 项。
+当前 7 条数据里没有这种（唯一的空正文来源是「从改进建议采纳」，
+迁移时按设计没有把建议灌进 items）。要验证这条，先走一遍：
+
+```
+POST /items  或  从建议队列采纳一条（不带 text）
+→ 该 item 会是 pending 且 text 为空
+→ 再点启用，应得 1001
+```
+
+这条校验本身有单测覆盖（`ItemServiceTest.activateRequiresText`），
+联调时如果造不出数据，可以跳过，不必为了它去改库。
