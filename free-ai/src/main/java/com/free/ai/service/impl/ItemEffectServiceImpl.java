@@ -176,7 +176,7 @@ public class ItemEffectServiceImpl implements ItemEffectService {
             return window;
         }
         for (AiGenMetric row : rows) {
-            if (!AiGenMetric.SOURCE_USER.equals(row.getSource())) {
+            if (!isUserTraffic(row)) {
                 continue;
             }
             LocalDateTime at = row.getCreatedAt();
@@ -192,6 +192,37 @@ public class ItemEffectServiceImpl implements ItemEffectService {
             }
         }
         return window;
+    }
+
+    /**
+     * 是不是真实用户流量。
+     * <p>
+     * <b>为什么不能只判 {@code source=user}</b>：{@code source} 是后加的字段，
+     * 实测 2026-12-01 库里 **287 条指标没有这个字段**（null=287 / eval=145 / user=10）。
+     * 只判相等会让"字段出现之前的样本"一律缺席，而基线窗口正是"项激活前 7 天" ——
+     * 一旦基线段落在更早的日子，{@code baseline.total == 0}，项就永远 pending。
+     * <p>
+     * 兜底判据：{@code traceId}。真实用户生成由 Agent 发起，一定带 runId / traceId；
+     * free-eval 直接调生成接口，不带。
+     * <p>
+     * ⚠️ 一个必须说清的事实：那 287 条实测**既无 traceId、也无 conversationId / messageId，
+     * 只有 1 个 userId，其中 11-21 的 164 条在 8 小时内均匀分布**（20 条/小时）——
+     * 这是早期自测 / 脚本流量，不是真实用户。所以它们被判成"非用户"是符合事实的，
+     * 不是这层兜底把它们误伤了。
+     * <p>
+     * 真正的问题在数据量：有会话的真实流量**总共只有 10 条**，
+     * 而效果回写要求注入组 ≥ 30 条样本 —— 现在不可能达到。
+     */
+    private static boolean isUserTraffic(AiGenMetric row) {
+        String source = row.getSource();
+        if (AiGenMetric.SOURCE_EVAL.equals(source)) {
+            return false;
+        }
+        if (AiGenMetric.SOURCE_USER.equals(source)) {
+            return true;
+        }
+        // source 缺失（历史数据）：没有 traceId 的当成非用户流量，宁可少算也不把脚本流量混进基线
+        return row.getTraceId() != null && !row.getTraceId().isBlank();
     }
 
     private static boolean injected(AiGenMetric row, String itemId) {
