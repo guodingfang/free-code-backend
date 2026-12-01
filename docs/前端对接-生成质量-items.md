@@ -349,6 +349,27 @@ avgWarnings     = 平均每条有几个（会被"少数样本一堆警告"拉高
   实测反例：`P2-G01` 丢了 10 条预期断言，`usableRate` 仍然 100%；
 - `crossMetricVersion=true` 时**比率不可比**，前端必须断线，不能画成"下跌"。
 
+#### 评测结果里新增了 `cap:*` 检查项（12-01）
+
+用例的 `expect.capabilities`（`filter` / `kpi` / `trend` / `table` / `pagination` / `tabs` /
+`ranking` / `minimal` …）**以前一条 check 都不产生**，现在会出现在 `checks` 里：
+
+```jsonc
+{ "name": "cap:filter", "ok": false, "severity": "soft",
+  "detail": "0/1 通过；首个失败：出现 0 / 需要 1 种（SearchForm|FilterForm）" }
+```
+
+| 前端要知道的 | 说明 |
+|---|---|
+| **不影响任何既有指标** | `cap:*` 是 soft，不在 `usableChecks`；也**不计入 `requirementRate`** |
+| **一个标签只有一条** | 即使规则里配了 3 个 check，也只出 `cap:<label>` 一条，`detail` 里写 `2/3 通过` |
+| 失败时会同时进 `observations` 和 `failed` | 与其它 soft 检查项一致（如 `type:X`），这不是新行为 |
+| 可能出现 `capabilities`（无冒号） | 表示**能力规则整体读不到**，是评测环境问题，不是页面问题 |
+| `detail` 里说"未配置 / 不代表页面不合格" | 说明该标签在规则库里不存在（拼写不一致或未配置）——**别渲染成质量下降** |
+
+**建议展示方式**：评测结果详情里单独一行「能力断言」，按标签显示 `✔ filter` / `✘ trend`，
+hover 出 `detail`。不要把它混进"失败用例"列表 —— 它是 soft 的，用例可能仍然 `usable=true`。
+
 ### 4.2 质量
 
 与总览同源，只是下钻。本页不需要新接口。

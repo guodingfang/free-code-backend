@@ -9,6 +9,7 @@ import com.free.eval.model.document.AiEvalRunTask;
 import com.free.eval.repository.AiEvalRunRepository;
 import com.free.eval.service.EvalAiClient;
 import com.free.eval.service.EvalRenderService;
+import com.free.eval.service.EvalCapabilityRuleService;
 import com.free.eval.service.EvalCaseService;
 import com.free.eval.service.EvalPolicyService;
 import com.free.eval.service.EvalRunTaskService;
@@ -52,6 +53,7 @@ public class EvalExecutorService {
     private final EvalRunTaskService taskService;
     private final EvalCaseService caseService;
     private final EvalPolicyService policyService;
+    private final EvalCapabilityRuleService capabilityRuleService;
     private final EvalAiClient aiClient;
     private final EvalRenderService renderService;
     private final boolean renderEnabled;
@@ -67,6 +69,7 @@ public class EvalExecutorService {
             EvalRunTaskService taskService,
             EvalCaseService caseService,
             EvalPolicyService policyService,
+            EvalCapabilityRuleService capabilityRuleService,
             EvalAiClient aiClient,
             EvalRenderService renderService,
             @Value("${eval.render.enabled:false}") boolean renderEnabled,
@@ -76,6 +79,7 @@ public class EvalExecutorService {
         this.taskService = taskService;
         this.caseService = caseService;
         this.policyService = policyService;
+        this.capabilityRuleService = capabilityRuleService;
         this.aiClient = aiClient;
         this.renderService = renderService;
         this.renderEnabled = renderEnabled;
@@ -161,6 +165,8 @@ public class EvalExecutorService {
         Map<String, Object> policy = policyService.activePolicy();
         JsonNode policyNode = evalJson.valueToTree(policy);
         List<String> urlPrefixes = urlPrefixes(policy);
+        // 能力规则一轮只读一次：11 条用例共用同一份，别放进循环里
+        JsonNode capabilityRules = loadCapabilityRules();
 
         taskService.report(taskId, runnerId, Map.of("status", "running", "runId", runId,
                 "total", samples.size(), "done", 0, "stage", EvalStage.GENERATE, "stageText", "开始"));
@@ -185,7 +191,7 @@ public class EvalExecutorService {
             @SuppressWarnings("unchecked")
             JsonNode expect = evalJson.valueToTree(sample.getOrDefault("expect", Map.of()));
             List<EvalJudge.Issue> issues = new ArrayList<>(EvalJudge.judge(
-                    new EvalJudge.Input(runResult, expect, policyNode, urlPrefixes)));
+                    new EvalJudge.Input(runResult, expect, policyNode, urlPrefixes, capabilityRules)));
 
             // full 模式：真渲染一遍，把结果并成 applySmoke 检查项。
             // 这是原来那个"假 full"补上的地方 —— 旧脚本收了 -Mode full 只是声明能力，
@@ -409,6 +415,24 @@ public class EvalExecutorService {
         schema.put("dicts", Map.of());
         schema.put("version", 1);
         return schema;
+    }
+
+    /**
+     * 读取当前生效的能力规则。
+     * <p>
+     * 读不到返回 {@code null}，由 {@code EvalJudge} 产出一条整体提示 ——
+     * 不在这里逐标签补假结果，也不静默当作"没有能力断言"：
+     * 后者正是 {@code expect.capabilities} 之前"写了却零结果"的原因。
+     * <p>
+     * 这里刻意**不缓存**：规则改动后要能立刻生效，而它一轮只读一次，成本可忽略。
+     */
+    private JsonNode loadCapabilityRules() {
+        try {
+            return capabilityRuleService.rulesOf(null);
+        } catch (RuntimeException e) {
+            log.warn("读取能力规则失败，本次不判能力断言: {}", e.getMessage());
+            return null;
+        }
     }
 
     private Map<String, Object> toCaseResult(String caseId, Map<String, Object> sample,

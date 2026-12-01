@@ -27,9 +27,21 @@ public final class EvalJudge {
     public record Issue(String name, boolean ok, String detail, String severity) {
     }
 
-    /** 判定输入：生成结果 + 用例期望 + 判据 */
+    /** 判定输入：生成结果 + 用例期望 + 判据 + 能力规则 */
     public record Input(Map<String, Object> run, JsonNode expect, JsonNode policy,
-                        List<String> apiUrlPrefixes) {
+                        List<String> apiUrlPrefixes, JsonNode capabilityRules) {
+
+        /**
+         * 兼容旧调用方（不传能力规则 = 本次不判能力断言）。
+         * <p>
+         * 保留这个重载是为了让单测与交叉验证可以只关心判定本身；
+         * 但**正式评测必须走全参构造** —— 少了能力规则，
+         * {@code expect.capabilities} 又会回到"零结果"的老路上。
+         */
+        public Input(Map<String, Object> run, JsonNode expect, JsonNode policy,
+                     List<String> apiUrlPrefixes) {
+            this(run, expect, policy, apiUrlPrefixes, null);
+        }
     }
 
     private static final ObjectMapper MAPPER = new ObjectMapper();
@@ -104,6 +116,42 @@ public final class EvalJudge {
                     ? new CapabilityRuleEngine.Check(named.name(), false, "未产出结果")
                     : checked.get(0);
             issues.add(issue(named.name(), first.ok(), first.detail(), policy));
+        }
+
+        // ---- 能力标签（L3）----
+        // 这些名字是 cap:<label>，既不在 usableChecks 白名单（→ soft，不影响可用率），
+        // 也不匹配 REQUIREMENT_PREFIXES（→ 不计入需求符合率）。所以接入它
+        // **一格既有指标都不会动**，只是把"静默丢弃"变成"有记录"。
+        issues.addAll(capabilityIssues(expect, input.capabilityRules(), facts, policy));
+        return issues;
+    }
+
+    /**
+     * 用例声明的能力标签 → 检查项。
+     * <p>
+     * 三种情况分开处理（细节见 {@link CapabilityChecks}）：没声明 → 无结果；
+     * 标签没配规则 → 判失败并说明是配置问题；规则整体读不到 → 一条整体提示
+     * （不逐标签报，否则 11 条用例会刷出几十行配置告警，把真问题淹掉）。
+     */
+    private static List<Issue> capabilityIssues(JsonNode expect, JsonNode capabilityRules,
+                                                SchemaFacts facts, JsonNode policy) {
+        List<Issue> issues = new ArrayList<>();
+        JsonNode declared = expect.get("capabilities");
+        boolean hasDeclared = declared != null && declared.isArray() && !declared.isEmpty();
+        if (!hasDeclared) {
+            return issues;
+        }
+        if (capabilityRules == null || !capabilityRules.isObject() || capabilityRules.isEmpty()) {
+            // 规则读不到是**评测环境**的问题，不是这条用例的问题。
+            // 用一条独立名字提示，避免被误读成"这个用例的能力不合格"。
+            issues.add(issue("capabilities", false,
+                    "能力规则不可用，本次未判能力断言（用例声明了 "
+                            + declared.size() + " 个能力标签）", policy));
+            return issues;
+        }
+        for (CapabilityChecks.Result result : CapabilityChecks.evaluate(expect, capabilityRules, facts)) {
+            issues.add(issue(CapabilityChecks.nameOf(result.label()), result.ok(),
+                    result.detail(), policy));
         }
         return issues;
     }
