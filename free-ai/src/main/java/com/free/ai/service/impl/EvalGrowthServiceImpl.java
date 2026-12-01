@@ -93,6 +93,7 @@ public class EvalGrowthServiceImpl implements EvalGrowthService {
         int errorFree = 0;
         int propTypeHits = 0;
         int totalWarnings = 0;
+        int samplesWithWarning = 0;
         int totalRepairs = 0;
         int firstPass = 0;
         // 五个 outcome 键**必须全部预置为 0**：前端要画失败构成图，
@@ -118,6 +119,9 @@ public class EvalGrowthServiceImpl implements EvalGrowthService {
                 firstPass++;
             }
             totalWarnings += Math.max(0, row.getWarningCount());
+            if (row.getWarningCount() > 0) {
+                samplesWithWarning++;
+            }
             totalRepairs += repairs;
             if (containsCode(row.getWarningCodes(), PROP_TYPE)
                     || containsCode(row.getErrorCodes(), PROP_TYPE)) {
@@ -149,6 +153,7 @@ public class EvalGrowthServiceImpl implements EvalGrowthService {
             result.put("structureRate", null);
             result.put("firstPassRate", null);
             result.put("avgWarnings", null);
+            result.put("warningRate", null);
             result.put("propTypeRate", null);
             result.put("avgRepairRounds", null);
             result.put("fingerprintChanged", false);
@@ -164,6 +169,7 @@ public class EvalGrowthServiceImpl implements EvalGrowthService {
             result.put("structureRate", null);
             result.put("firstPassRate", null);
             result.put("avgWarnings", null);
+            result.put("warningRate", null);
             result.put("propTypeRate", null);
             result.put("avgRepairRounds", null);
         } else {
@@ -175,6 +181,11 @@ public class EvalGrowthServiceImpl implements EvalGrowthService {
             result.put("structureRate", ratio(errorFree, success));
             result.put("firstPassRate", ratio(firstPass, success));
             result.put("avgWarnings", round((double) totalWarnings / success));
+            // 警示率：成功样本里「至少有一条 warning」的占比。
+            // 与 avgWarnings 回答的是两个问题：
+            //   avgWarnings  = 平均每条几个警告（会被"少数样本一堆警告"拉高）
+            //   warningRate  = 有多少条带着警告（契约类问题全在这里，此前完全没有曝光）
+            result.put("warningRate", ratio(samplesWithWarning, success));
             result.put("propTypeRate", ratio(propTypeHits, success));
             result.put("avgRepairRounds", round((double) totalRepairs / success));
             // 「具体哪些属性总出错」：按 码+路径 聚合，取前 10。
@@ -207,6 +218,7 @@ public class EvalGrowthServiceImpl implements EvalGrowthService {
             int errorFree = 0;
             int propTypeHits = 0;
             int totalWarnings = 0;
+            int samplesWithWarning = 0;
             int firstPass = 0;
             for (AiGenMetric row : dayRows) {
                 if (!AiGenMetric.OUTCOME_SUCCESS.equals(outcomeOf(row))) {
@@ -221,6 +233,9 @@ public class EvalGrowthServiceImpl implements EvalGrowthService {
                     firstPass++;
                 }
                 totalWarnings += Math.max(0, row.getWarningCount());
+                if (row.getWarningCount() > 0) {
+                    samplesWithWarning++;
+                }
                 if (containsCode(row.getWarningCodes(), PROP_TYPE)
                         || containsCode(row.getErrorCodes(), PROP_TYPE)) {
                     propTypeHits++;
@@ -236,6 +251,8 @@ public class EvalGrowthServiceImpl implements EvalGrowthService {
             point.put("structureRate", success == 0 ? null : ratio(errorFree, success));
             point.put("firstPassRate", success == 0 ? null : ratio(firstPass, success));
             point.put("avgWarnings", success == 0 ? null : round((double) totalWarnings / success));
+            // 警示率与 avgWarnings 回答两个问题：一个是"多少条带着警告"，一个是"平均几条"
+            point.put("warningRate", success == 0 ? null : ratio(samplesWithWarning, success));
             point.put("propTypeRate", success == 0 ? null : ratio(propTypeHits, success));
             point.put("fingerprintHash", dayRows.get(dayRows.size() - 1).getFingerprint());
             points.add(point);
