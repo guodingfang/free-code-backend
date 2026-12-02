@@ -11,6 +11,7 @@ import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
 
+import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -63,6 +64,8 @@ public class QualityOverviewServiceImpl implements QualityOverviewService {
     private final EvalGrowthService evalGrowthService;
     private final EvalRemoteClient evalRemoteClient;
     private final AiQualityItemRepository itemRepository;
+    /** 人工改动幅度来自协作样本 */
+    private final com.free.ai.repository.AiGenSampleRepository sampleRepository;
 
     @Override
     public Map<String, Object> overview(int days) {
@@ -100,10 +103,86 @@ public class QualityOverviewServiceImpl implements QualityOverviewService {
             view.put("since", summary.get("since"));
             view.put("fingerprint", summary.get("fingerprint"));
             view.put("fingerprintChanged", summary.get("fingerprintChanged"));
+            // 人工改动幅度：人拿到 AI 初稿后改了多少（结构改动的绝对量）
+            view.put("aiEditMagnitude", aiEditMagnitudeOf(days));
             return view;
         } catch (RuntimeException e) {
             log.warn("总览读取线上指标失败: {}", e.getMessage());
             return Map.of("unavailable", true, "reason", "读取线上指标失败");
+        }
+    }
+
+    /**
+     * 人工改动幅度：人拿到 AI 初稿后改了多少。
+     * <p>
+     * <b>它回答的问题与评测通过率不同，不能互相替代</b>：
+     * <ul>
+     *   <li>改动幅度小 ≠ 通过率高（人可能懒得改，直接存了）；</li>
+     *   <li>改动幅度大 ≠ 通过率低（人可能在需求之外做扩展）。</li>
+     * </ul>
+     * 用它必须带上这两句，否则会被当成"另一个通过率"来读。
+     *
+     * <h3>为什么用中位数而不是平均</h3>
+     * 改动幅度是长尾分布：多数是 1–3 处小改，偶尔一次"整页重做"能到 40+。
+     * 平均值会被那几次重做拉高，看起来"人总在大改"，实际不是。
+     *
+     * <h3>只统计配对可信的样本</h3>
+     * {@code pairingOk=false} 的样本 diff 本身就是错的（配错了页面），
+     * 混进来会把中位数污染成噪声。
+     *
+     * @return {@code {median, p90, samples, note}}；没有样本时 {@code samples=0} 且 median 为 null
+     */
+    private Map<String, Object> aiEditMagnitudeOf(int days) {
+        Map<String, Object> view = new LinkedHashMap<>();
+        try {
+            int window = Math.max(1, Math.min(days <= 0 ? 7 : days, 180));
+            List<com.free.ai.model.document.AiGenSample> samples = sampleRepository
+                    .findTop1000ByCreatedAtAfterOrderByCreatedAtDesc(
+                            LocalDateTime.now().minusDays(window));
+            List<Integer> magnitudes = new ArrayList<>();
+            int skipped = 0;
+            for (com.free.ai.model.document.AiGenSample sample : samples) {
+                // 三类必须排除，各自的原因不同：
+                //   1. 评测样本：跑固定题库，改动幅度反映不了真实使用；
+                //   2. pairingOk=false：diff 本身是把两个无关页面比出来的，是噪声；
+                //   3. **没有 AI 初稿的手工登记样本**：它压根没有 diff，magnitude 恒 0。
+                //      把它们算进来会把中位数直接拉成 0 —— 显示成「人几乎没改」，
+                //      而真相是「这些样本根本没有可比对象」。实测踩到过：
+                //      2 条手工样本把 median 压成 0，看起来像模型已经很准了。
+                if (!sample.isPairingOk()
+                        || com.free.ai.model.document.AiGenSample.SOURCE_EVAL
+                        .equals(sample.getSource())
+                        || !org.springframework.util.StringUtils.hasText(sample.getAiFactsJson())) {
+                    skipped++;
+                    continue;
+                }
+                magnitudes.add(sample.getMagnitude());
+            }
+            view.put("samples", magnitudes.size());
+            view.put("skipped", skipped);
+            if (magnitudes.isEmpty()) {
+                view.put("median", null);
+                view.put("p90", null);
+                // 说清"为什么没有"：只有人改过 AI 初稿的样本才算得出来。
+                // 手工登记的页面永远进不了这个指标，这是逻辑决定的，不是采集失败。
+                view.put("note", "窗口内没有可比对的样本（需要「AI 生成 → 人改 → 保存并带上 pageId」；"
+                        + "手工登记的页面没有初稿，不参与本指标）");
+                return view;
+            }
+            java.util.Collections.sort(magnitudes);
+            view.put("median", magnitudes.get(magnitudes.size() / 2));
+            // p90：让人看到"最糟的那一档有多糟"，中位数单独看会掩盖长尾
+            int p90Index = Math.min(magnitudes.size() - 1,
+                    (int) Math.ceil(magnitudes.size() * 0.9) - 1);
+            view.put("p90", magnitudes.get(Math.max(0, p90Index)));
+            return view;
+        } catch (RuntimeException e) {
+            log.debug("读取人工改动幅度失败: {}", e.getMessage());
+            view.put("samples", 0);
+            view.put("median", null);
+            view.put("p90", null);
+            view.put("note", "读取失败: " + e.getMessage());
+            return view;
         }
     }
 
@@ -196,14 +275,11 @@ public class QualityOverviewServiceImpl implements QualityOverviewService {
         // 建议队列已删除（2026-12-01）—— 它的四个桶里三个 30 天内命中 0 次，
         // 唯一有数据的 structure 桶已被 ItemMiner 用具体签名挖成可直接注入的规则。
         try {
-            long items = itemRepository.countByStatus(AiQualityItem.STATUS_PENDING);
-            view.put("items", items);
-            // 兼容既有前端：字段名沿用 suggestions，值改成 items 的 pending 数。
-            // 前端换完文案后可以删掉这个别名。
-            view.put("suggestions", items);
+            view.put("items", itemRepository.countByStatus(AiQualityItem.STATUS_PENDING));
         } catch (RuntimeException e) {
+            // null 而不是 0：「取不到」与「真的是 0 条」必须能分开，
+            // 否则服务异常时总览会显示「待处理 0」，看起来一切正常。
             view.put("items", null);
-            view.put("suggestions", null);
         }
         try {
             List<Map<String, Object>> tasks = evalRemoteClient.recentTasks(3);

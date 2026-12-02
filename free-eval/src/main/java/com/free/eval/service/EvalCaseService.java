@@ -32,6 +32,19 @@ public interface EvalCaseService {
     /** 切换生效版本 */
     Map<String, Object> activate(String version, String username);
 
+    /**
+     * 删除一个题库版本（连同它的全部题目）。
+     * <p>
+     * <b>为什么需要它</b>：建错的空版本会永久留在列表里，人会以为题库里真有一版。
+     * 这次重构期间就踩到过 —— 测试时建了几个空版本，没有删除入口只能改库。
+     * <p>
+     * <b>拒绝删生效中的版本</b>：那会让评测在无提示的情况下没有可跑用例。
+     * 要删先切到别的版本。
+     *
+     * @param force 连同题目一起删；为 false 且版本里有题时拒绝
+     */
+    Map<String, Object> deleteSet(String version, boolean force, String username);
+
     /** 题目列表（可按状态过滤） */
     List<Map<String, Object>> listCases(String version, String status);
 

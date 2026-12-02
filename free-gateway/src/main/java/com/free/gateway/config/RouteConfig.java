@@ -179,6 +179,16 @@ public class RouteConfig {
                         .metadata(Map.of("response-timeout", 60_000))
                         .uri("lb://free-ai"))
 
+                // 18a-3. 候选题 → free-ai
+                //        它是「待入库的题」，属于评测域（前端放在评测页）。
+                //        但表 ai_quality_candidates / ai_gen_samples 在 free_ai，
+                //        与 growth / variant 同一情形：按数据归属路由，按产物归属展示。
+                .route("evalCandidate", r -> r
+                        .path("/api/ai/eval/candidates/**")
+                        .filters(f -> f.stripPrefix(0))
+                        .metadata(Map.of("response-timeout", 120_000))
+                        .uri("lb://free-ai"))
+
                 // 18b. 其余 /api/ai/eval/** → free-eval（用例 / 判据 / 能力规则 / 运行任务 / 回归）
                 .route("eval", r -> r
                         .path("/api/ai/eval/**")

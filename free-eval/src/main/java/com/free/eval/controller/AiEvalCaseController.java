@@ -89,6 +89,24 @@ public class AiEvalCaseController {
         }
     }
 
+    @Operation(summary = "删除一个题库版本（连同题目）",
+            description = "query: version, force。**拒绝删正在生效的版本** —— "
+                    + "那会让评测在没有提示的情况下没有可跑用例，而那个状态看起来"
+                    + "跟「题库是空的」一样，很难定位。有题时必须带 force=true。"
+                    + "建错的空版本可以借此清掉")
+    @RequirePerm("ai:eval:manage")
+    @PostMapping("/sets/delete")
+    public R<?> deleteSet(@RequestParam String version,
+                          @RequestParam(defaultValue = "false") boolean force) {
+        try {
+            return R.ok(evalCaseService.deleteSet(version, force, UserContext.getUsername()));
+        } catch (IllegalArgumentException e) {
+            return R.fail(com.free.common.constant.ResultCode.NOT_FOUND, e.getMessage());
+        } catch (IllegalStateException e) {
+            return R.fail(com.free.common.constant.ResultCode.BUSINESS_ERROR, e.getMessage());
+        }
+    }
+
     @Operation(summary = "切换生效版本", description = "同一时刻只保留一个生效版本")
     @RequirePerm("ai:eval:manage")
     @PostMapping("/activate")

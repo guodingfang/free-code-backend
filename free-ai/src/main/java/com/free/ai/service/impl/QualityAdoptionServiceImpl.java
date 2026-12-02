@@ -62,6 +62,7 @@ public class QualityAdoptionServiceImpl implements QualityAdoptionService {
         AiGenMetric metric = locate(traceId, messageId, conversationId);
         result.put("messageId", messageId);
         result.put("traceId", traceId);
+        String pageId = text(body.get("pageId"));
         if (metric == null) {
             // 找不到不报错：埋点是旁路，不能因为"这次生成没落指标"就让用户的保存失败
             result.put("updated", false);
@@ -70,6 +71,10 @@ public class QualityAdoptionServiceImpl implements QualityAdoptionService {
                     traceId, messageId, conversationId);
             // 即使没命中也要把 action 原样回传：前端可能展示"已记录"，不需要知道匹配细节
             result.put("adoption", action);
+            // **仍然采集**：样本来自 (messageId, pageId) 与页面服务，
+            // 不依赖埋点那一行。埋点缺失（老数据、跨环境重放）不该连带丢掉样本 ——
+            // 样本才是飞轮的原料，采纳标记只是它上面的一个属性。
+            captureSample(messageId, pageId, action, traceId, result);
             return result;
         }
         metric.setAdoption(action);
@@ -81,7 +86,6 @@ public class QualityAdoptionServiceImpl implements QualityAdoptionService {
         }
         // 人最终保存到哪个页面：用例飞轮的原料。
         // 只记不消费 —— 没有它，以后取不回"人认可过的那一版 schema"，样本永久丢失。
-        String pageId = text(body.get("pageId"));
         if (StringUtils.hasText(pageId)) {
             metric.setPageId(pageId);
         }
@@ -90,25 +94,48 @@ public class QualityAdoptionServiceImpl implements QualityAdoptionService {
                 metric.getTraceId(), metric.getMessageId(), action, metric.getEditedRatio(),
                 metric.getPageId());
 
-        // ---- 采集协作样本（AI 初稿 vs 人最终保存版）
-        // 这是「不该有什么」的唯一来源：单样本只能推出"有什么"，一对样本才能推出"不该有什么"。
-        // 旁路调用：采集失败绝不影响采纳上报本身。
-        if (StringUtils.hasText(pageId)) {
-            Map<String, Object> captured = sampleCaptureService.capture(
-                    messageId, pageId, action, traceId);
-            result.put("captured", captured.get("captured"));
-            if (captured.get("sampleId") != null) {
-                result.put("sampleId", captured.get("sampleId"));
-            }
-            if (captured.get("reason") != null) {
-                result.put("captureReason", captured.get("reason"));
-            }
-        }
+        captureSample(messageId, pageId, action, traceId, result);
 
         result.put("updated", true);
         result.put("adoption", action);
         result.put("messageId", metric.getMessageId());
         return result;
+    }
+
+    /**
+     * 采集协作样本，并把结果写进响应。
+     * <p>
+     * <b>为什么单独抽出来</b>：它在两个分支里都要跑 ——
+     * 命中埋点时跑，没命中埋点时**也要**跑。
+     * 样本来自 {@code (messageId, pageId)} 与页面服务，不依赖埋点那一行；
+     * 埋点缺失（老数据、跨环境重放、指标写入失败）不该连带丢掉样本，
+     * 因为样本才是飞轮的原料，采纳标记只是它上面的一个属性。
+     *
+     * <p>
+     * <b>为什么 {@code captured} 必须无条件回传</b>：包括没传 pageId 的情况。
+     * 只给成功路径回传时，前端无法区分三种完全不同的状态 ——
+     * 「采集成没成」「埋点/参数没接上」「这次确实没有改动」。
+     * 而「候选一条都没有」恰恰是最需要判断原因的场景。
+     */
+    private void captureSample(String messageId, String pageId, String action, String traceId,
+                               Map<String, Object> result) {
+        if (!StringUtils.hasText(pageId)) {
+            // 没传 pageId：最常见、也最容易被忽略的失败原因。
+            // 明确回传，前端就能直接提示「保存时没带上 pageId」，
+            // 而不是让人去猜为什么样本池一直是空的。
+            result.put("captured", false);
+            result.put("captureReason", "no_pageId");
+            return;
+        }
+        Map<String, Object> captured = sampleCaptureService.capture(
+                messageId, pageId, action, traceId);
+        result.put("captured", captured.get("captured"));
+        if (captured.get("sampleId") != null) {
+            result.put("sampleId", captured.get("sampleId"));
+        }
+        if (captured.get("reason") != null) {
+            result.put("captureReason", captured.get("reason"));
+        }
     }
 
     /**

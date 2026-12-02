@@ -21,16 +21,21 @@ import java.util.Map;
 /**
  * 候选题：从协作样本派生的题，等人确认后进题库。
  * <p>
+ * <b>挂在 /api/ai/eval/candidates 而不是 /api/ai/quality/</b>：
+ * 它是「待入库的题」，属于评测域。原料（协作样本）在生成域，
+ * 但产物是题 —— 按产物归属分模块，而不是按原料来源。
+ * 网关照 growth / variant 的先例把它路由到 free-ai（表在 free_ai）。
+ * <p>
  * <b>三层控制权</b>：触发可自动、派生是确定性代码（零 LLM）、
  * <b>进题库只有人 accept</b>。
  * <p>
  * 审核界面必须能看到四样：需求原文、改动摘要（人删了/加了什么）、
  * 派生断言 + 每条的 why、最终版结构。缺一样人就只能盲收。
  */
-@Tag(name = "AI 质量-候选题",
+@Tag(name = "AI 评测-候选题",
         description = "从「AI 初稿 → 人最终版」派生的题目；人确认后才进题库")
 @RestController
-@RequestMapping("/api/ai/quality/candidates")
+@RequestMapping("/api/ai/eval/candidates")
 @RequiredArgsConstructor
 public class AiQualityCandidateController {
 

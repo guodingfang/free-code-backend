@@ -144,6 +144,38 @@ public class EvalCaseServiceImpl implements EvalCaseService {
     }
 
     @Override
+    public Map<String, Object> deleteSet(String version, boolean force, String username) {
+        AiEvalCaseSet set = setRepository.findByVersion(version)
+                .orElseThrow(() -> new IllegalArgumentException("题库版本不存在: " + version));
+        // 拒绝删生效中的版本：删掉后评测会"没有可跑用例"，
+        // 而那个状态在前端看起来跟"题库是空的"一样，很难定位。
+        if (Boolean.TRUE.equals(set.getActive())) {
+            throw new IllegalStateException(
+                    "不能删正在生效的题库版本 " + version + "：先把别的版本设为生效，再删这个");
+        }
+        long cases = caseRepository.countBySetVersion(version);
+        if (cases > 0 && !force) {
+            // 有题时必须显式 force：删题库是个不可逆动作，
+            // 前端误点一下不该连带抹掉几十道题。
+            throw new IllegalStateException("该版本下还有 " + cases + " 道题，"
+                    + "确认要连题一起删请带 force=true");
+        }
+        // 先删题再删版本：反过来的话中途失败会留下一批孤儿题目
+        // （它们的 setVersion 指向一个已不存在的版本，界面上再也看不到、也删不掉）
+        for (AiEvalCase item : caseRepository.findBySetVersionOrderByIdAsc(version)) {
+            caseRepository.deleteById(item.getId());
+        }
+        setRepository.deleteById(set.getId());
+        log.info("题库版本已删除: {}（含 {} 道题）by={}", version, cases, username);
+
+        Map<String, Object> result = new LinkedHashMap<>();
+        result.put("version", version);
+        result.put("deleted", true);
+        result.put("deletedCases", cases);
+        return result;
+    }
+
+    @Override
     public Map<String, Object> activate(String version, String username) {
         AiEvalCaseSet set = setRepository.findByVersion(version)
                 .orElseThrow(() -> new IllegalArgumentException("题库版本不存在: " + version));

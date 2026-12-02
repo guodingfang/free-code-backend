@@ -180,13 +180,37 @@ public class GenExemplarServiceImpl implements GenExemplarService {
         }
         scored.sort(Comparator.comparingDouble(Scored::score).reversed());
         List<GenExemplarDoc> result = new ArrayList<>();
+        // 同一需求的重复样本只取一条：池子里 69% 是重复的（实测 177 条只有 53 个不同需求，
+        // 其中 104 条是评测把同一批题反复跑出来的）。
+        // 不去重的话，2 个注入名额可能全给同一个需求的三份复制品 ——
+        // 模型看到的"两个不同例子"其实是同一个，few-shot 的作用直接减半。
+        Set<String> seenPrompts = new HashSet<>();
         for (Scored item : scored) {
             if (result.size() >= cap) {
                 break;
             }
+            String signature = promptSignature(item.doc().getPrompt());
+            if (!seenPrompts.add(signature)) {
+                continue;
+            }
             result.add(item.doc());
         }
         return result;
+    }
+
+    /**
+     * 需求指纹：去掉空白后取前 60 字。
+     * <p>
+     * 不做语义去重（那需要向量或 LLM，与"检索要快、要可解释"冲突）。
+     * 前 60 字足够区分"做一个营收查询页…"与"做一个持仓明细页…"，
+     * 又能把同一需求后面跟的长尾差异合并掉。
+     */
+    private static String promptSignature(String prompt) {
+        if (prompt == null) {
+            return "";
+        }
+        String flat = prompt.replaceAll("\\s+", "");
+        return flat.length() <= 60 ? flat : flat.substring(0, 60);
     }
 
     private double score(Set<String> queryBigrams, GenExemplarDoc doc, Long moduleId) {
