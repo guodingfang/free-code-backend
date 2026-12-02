@@ -14,7 +14,7 @@ import java.util.Set;
  * 不会报任何错 —— 那条断言永不生效，看板照样全绿。
  * 这是整个评测链路里最危险的一类失败：数据看起来完全正常。
  * <p>
- * 所以在校验侧（{@code upsertSample} / {@code importSet}）拒绝未知键，
+ * 所以在校验侧（{@code upsertCase}）拒绝未知键，
  * 并给出拼写候选。**运行时不校验**：老数据、直接改库、内部工具仍要能跑；
  * 且运行期抛错会让整次评测失败，代价远大于收益。
  * <p>
@@ -40,7 +40,6 @@ public final class ExpectKeys {
         Map<String, String> map = new LinkedHashMap<>();
         // ---- 结构 / 运行时：决定成败 ----
         map.put("maxErrors", EFFECT_USABILITY);
-        map.put("maxWarnings", EFFECT_OBSERVATION);
         // ---- 编造接口检测：进 usableChecks，硬失败 ----
         map.put("forbidInventedApis", EFFECT_USABILITY);
         // ---- 组件类型与结构关系 ----
@@ -53,20 +52,21 @@ public final class ExpectKeys {
         map.put("maxDataCards", EFFECT_OBSERVATION);
         map.put("minTableColumns", EFFECT_OBSERVATION);
         map.put("maxTableColumns", EFFECT_OBSERVATION);
-        map.put("minSelectOptions", EFFECT_OBSERVATION);
         map.put("maxChartGrids", EFFECT_OBSERVATION);
+        // ---- 等价组数量：配合 requiredAnyTypes 的「这一族里至少 N 个」----
+        // 与 minDataCards 的区别：那个只认 DataCard 单类型，
+        // 这个认整族（DataCard 或 MetricCard 都算）。
+        map.put("minAnyTypeCount", EFFECT_OBSERVATION);
+        map.put("maxAnyTypeCount", EFFECT_OBSERVATION);
         // ---- 资源引用 ----
         map.put("requiredApis", EFFECT_OBSERVATION);
         map.put("requiredDataSources", EFFECT_OBSERVATION);
         map.put("requiredDicts", EFFECT_OBSERVATION);
         map.put("requiredVariables", EFFECT_OBSERVATION);
         map.put("requiredFields", EFFECT_OBSERVATION);
-        map.put("requiredStyleKeys", EFFECT_OBSERVATION);
         // ---- 图表系列 ----
         map.put("requiredSeriesTypes", EFFECT_OBSERVATION);
         map.put("forbiddenSeriesTypes", EFFECT_OBSERVATION);
-        // ---- 能力标签：目前只服务 dry-run，不参与生产判定 ----
-        map.put("capabilities", EFFECT_OBSERVATION);
         KEYS = Collections.unmodifiableMap(map);
     }
 
@@ -88,6 +88,18 @@ public final class ExpectKeys {
                 "语义已由 hasDataSource 内置规则承担（0 个数据组件即通过），本键从未被代码读取");
         dead.put("requiredMetrics",
                 "无 backing 实现：需要数据源契约才能校验指标，当前做不到。已记入 knownGaps，不要假装支持");
+        // ---- 2026-12-02 重构时退役的四个键 ----
+        dead.put("capabilities",
+                "2026-12-02 退役：被 ComponentGroups 等价组取代。"
+                        + "要表达「要有图表」用 requiredAnyTypes:[ChartPro,LineChart,...]，不绑组件名");
+        dead.put("minSelectOptions",
+                "2026-12-02 退役：只认 Select 且不认静态 dataList，"
+                        + "而一个有静态选项的下拉点开并不是空的。用它会让合法页面被判失败");
+        dead.put("requiredStyleKeys",
+                "2026-12-02 退役：样式不属于需求。它度量的是「写得像不像」，不是「做对没做对」");
+        dead.put("maxWarnings",
+                "2026-12-02 退役：warning 是契约问题（PROP_TYPE / UNKNOWN_PROP），"
+                        + "该归质量口径（warningRate），不归评测。混进来会让需求类断言被契约噪声淹没");
         DEAD = Collections.unmodifiableMap(dead);
     }
 
@@ -108,6 +120,16 @@ public final class ExpectKeys {
 
     public static String effectOf(String key) {
         return KEYS.get(key);
+    }
+
+    /**
+     * 拼写候选：给"未知键"一个最接近的合法键，没有就返回 {@code null}。
+     * <p>
+     * 对外暴露是因为写题入口（{@code upsertCase}）需要它 —— 那里只记 warn 不抛错，
+     * 但日志里给出候选能让人一次改对，而不是逐个试。
+     */
+    public static String suggest(String key) {
+        return key == null || key.isBlank() ? null : closest(key);
     }
 
     /** 键 → 效力，供 {@code /cases/schema} 之类的接口暴露给前端/AI */

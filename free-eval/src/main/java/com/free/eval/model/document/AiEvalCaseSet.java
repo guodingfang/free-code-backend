@@ -8,21 +8,20 @@ import org.springframework.data.mongodb.core.mapping.Document;
 import java.time.LocalDateTime;
 
 /**
- * 评测用例集（黄金集）。
+ * 题库版本（只存版本元数据，题目在 {@link AiEvalCase}）。
  * <p>
- * 为什么整份存一个文档而不是按用例拆表：它天然是**一份带版本的用例集**
- * （version / purpose / judging 口径 / knownGaps 与用例同为整体），
- * 拆成行会失去「这一版用例长什么样」的完整性；而且总量只有十几 KB，
- * 一次读全比逐条查询快得多。
- * <p>
- * 存库的动机不是"喜欢 Mongo"，而是之前它只能被本地脚本读 ——
- * 前端看不到有哪些用例、改一次要改文件加提交，等于**死数据**。
- * 进库后前端能查、脚本能从 API 拉（文件作离线兜底），也能对比两版差异。
- * <p>
- * ⚠️ 结构化 JSON 一律存成 {@code String}（如 {@link #samplesJson}），
- * 不直接声明 {@code JsonNode} 字段：Spring Data 映射 {@code ObjectNode} 时会尝试
- * 用无参构造实例化它，而 Jackson 的节点类没有无参构造，启动/读取阶段直接抛
- * {@code MappingInstantiationException}。仓库既有 {@code AiEvalRun.payloadJson} 也是这个约定。
+ * <b>为什么从「整份用例集一个文档」改成拆表</b>：
+ * 原来是 {@code samplesJson} 一坨 10KB 的 JSON。三个直接后果：
+ * <ul>
+ *   <li>改一道题要重写整个文档 —— 两个人同时改两道题互相覆盖；</li>
+ *   <li>无法单独统计「哪道题永远通过」—— 那需要按题聚合结果，而题目埋在 JSON 串里；</li>
+ *   <li>无法单独启用/禁用某道题。</li>
+ * </ul>
+ * 拆开后每题一个文档，健康度可以 Mongo 聚合。
+ *
+ * <h3>版本仍然是一个整体</h3>
+ * {@code version} 是"这一版题库"的身份。题目带 {@code setVersion} 归属，
+ * 切换生效版本时只改这里的 {@code active}，题目本身不动 —— 所以历史 run 仍能对上当时的题。
  */
 @Data
 @Document(collection = "ai_eval_case_sets")
@@ -31,11 +30,11 @@ public class AiEvalCaseSet {
     @Id
     private String id;
 
-    /** 用例集版本，如 {@code p2-2026-11-21}；同一版本重复导入视为覆盖 */
+    /** 题库版本，如 {@code v1-2026-12-02}；同一版本重复创建视为覆盖 */
     @Indexed(unique = true)
     private String version;
 
-    /** 这份用例集要衡量什么（原样保留文件里的说明，便于评审时对口径） */
+    /** 这一版要衡量什么 */
     private String purpose;
 
     /** 执行环境说明（前端地址、账号提示等）；仅作说明，不含真实凭据 */
@@ -47,10 +46,8 @@ public class AiEvalCaseSet {
     /** 已知缺口：明确"这些情况不算 bug"，避免反复当回归处理 */
     private String knownGapsJson;
 
-    /** 用例数组，结构同 p2-generation-golden-set.json 的 samples */
-    private String samplesJson;
-
-    private Integer sampleCount;
+    /** 冗余计数（避免每次列表都 count 一次 ai_eval_cases） */
+    private Integer caseCount;
 
     /**
      * 当前生效版本。同一时刻只应有一个 true —— 由服务层保证，

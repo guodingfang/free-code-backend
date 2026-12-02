@@ -26,6 +26,9 @@ public interface AiGenMetricRepository extends MongoRepository<AiGenMetric, Stri
      */
     Optional<AiGenMetric> findFirstByMessageId(String messageId);
 
+    /** 采集要取错误数/警示数/来源，按消息定位（同一消息理论上只有一条，取最新更稳） */
+    List<AiGenMetric> findByMessageIdOrderByCreatedAtDesc(String messageId);
+
     /** 采用回写失败时按会话兜底（前端可能只传了 conversationId） */
     List<AiGenMetric> findByConversationIdOrderByCreatedAtDesc(String conversationId);
 

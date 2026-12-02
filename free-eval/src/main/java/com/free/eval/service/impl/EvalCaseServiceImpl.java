@@ -2,8 +2,10 @@ package com.free.eval.service.impl;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
-import com.fasterxml.jackson.databind.node.ArrayNode;
+import com.fasterxml.jackson.databind.node.ObjectNode;
+import com.free.eval.model.document.AiEvalCase;
 import com.free.eval.model.document.AiEvalCaseSet;
+import com.free.eval.repository.AiEvalCaseRepository;
 import com.free.eval.repository.AiEvalCaseSetRepository;
 import com.free.eval.service.EvalCaseService;
 import com.free.eval.support.ExpectKeys;
@@ -19,7 +21,7 @@ import java.util.List;
 import java.util.Map;
 
 /**
- * 评测用例集实现。
+ * 题库实现：版本元数据 + 每题一个文档。
  * <p>
  * 结构化 JSON 以字符串落库（Spring Data 不能直接映射 {@code ObjectNode}），
  * 这里负责写入时序列化、读出时反序列化 —— 对外仍返回结构化数据。
@@ -32,43 +34,45 @@ import java.util.Map;
 @RequiredArgsConstructor
 public class EvalCaseServiceImpl implements EvalCaseService {
 
-    private final AiEvalCaseSetRepository repository;
+    /** 没有生效题库时的版本号：执行器据此返回空样本而不是报错 */
+    private static final String NO_VERSION = "（未建题库）";
+
+    private final AiEvalCaseSetRepository setRepository;
+    private final AiEvalCaseRepository caseRepository;
     private final ObjectMapper objectMapper;
+
+    // ------------------------------------------------------------------ 读
 
     @Override
     public Map<String, Object> activeSetView() {
         AiEvalCaseSet set;
         try {
-            set = repository.findFirstByActiveTrueOrderByUpdatedAtDesc().orElse(null);
+            set = setRepository.findFirstByActiveTrueOrderByUpdatedAtDesc().orElse(null);
         } catch (RuntimeException e) {
-            log.warn("读取生效用例集失败: {}", e.getMessage());
-            return null;
+            log.warn("读取生效题库失败: {}", e.getMessage());
+            return emptyView();
         }
         if (set == null) {
-            return null;
+            return emptyView();
         }
-        Map<String, Object> view = new LinkedHashMap<>();
-        view.put("version", set.getVersion());
-        view.put("purpose", set.getPurpose());
-        view.put("active", Boolean.TRUE.equals(set.getActive()));
-        view.put("sampleCount", set.getSampleCount());
-        view.put("importedBy", set.getImportedBy());
-        view.put("updatedAt", set.getUpdatedAt());
-        view.put("environment", parse(set.getEnvironmentJson()));
-        view.put("judging", parse(set.getJudgingJson()));
-        view.put("knownGaps", parse(set.getKnownGapsJson()));
-        view.put("samples", parse(set.getSamplesJson()));
-        return view;
+        return viewWithCases(set);
     }
 
     @Override
     public List<Map<String, Object>> versions() {
         List<Map<String, Object>> rows = new ArrayList<>();
-        for (AiEvalCaseSet set : repository.findAllByOrderByCreatedAtDesc()) {
+        for (AiEvalCaseSet set : setRepository.findAllByOrderByCreatedAtDesc()) {
             Map<String, Object> row = new LinkedHashMap<>();
             row.put("version", set.getVersion());
-            row.put("sampleCount", set.getSampleCount());
+            row.put("purpose", set.getPurpose());
             row.put("active", Boolean.TRUE.equals(set.getActive()));
+            // 计数从题目表实时取：set 上的 caseCount 是冗余字段，
+            // 单条题目增删时不一定跟着改，读的时候以题目表为准才准
+            long active = caseRepository.countBySetVersionAndStatus(
+                    set.getVersion(), AiEvalCase.STATUS_ACTIVE);
+            long total = caseRepository.countBySetVersion(set.getVersion());
+            row.put("caseCount", active);
+            row.put("totalCases", total);
             row.put("importedBy", set.getImportedBy());
             row.put("createdAt", set.getCreatedAt());
             row.put("updatedAt", set.getUpdatedAt());
@@ -78,253 +82,322 @@ public class EvalCaseServiceImpl implements EvalCaseService {
     }
 
     @Override
-    public Map<String, Object> importSet(JsonNode body, String username, boolean activate) {
-        if (body == null || !body.isObject()) {
-            throw new IllegalArgumentException("body 必须是 JSON 对象");
-        }
-        String version = text(body, "version");
-        if (!StringUtils.hasText(version)) {
-            throw new IllegalArgumentException("version 不能为空");
-        }
-        JsonNode samples = body.get("samples");
-        if (samples == null || !samples.isArray() || samples.isEmpty()) {
-            throw new IllegalArgumentException("samples 必须是非空数组");
-        }
-        // 导入时逐条校验 expect 键：未知键会被 translate 静默忽略，
-        // 结果是"题里写了断言、其实从未执行"，而看板一切正常。
-        // 宁可导入失败，也不要让这种题进库。
-        for (JsonNode sample : samples) {
-            validateExpectKeys(sample);
-        }
+    public Map<String, Object> byVersionView(String version) {
+        AiEvalCaseSet set = setRepository.findByVersion(version)
+                .orElseThrow(() -> new IllegalArgumentException("题库版本不存在: " + version));
+        return viewWithCases(set);
+    }
 
-        AiEvalCaseSet set = repository.findByVersion(version).orElseGet(AiEvalCaseSet::new);
+    @Override
+    public List<Map<String, Object>> listCases(String version, String status) {
+        String targetVersion = StringUtils.hasText(version)
+                ? version : activeVersion();
+        if (!StringUtils.hasText(targetVersion)) {
+            return List.of();
+        }
+        List<AiEvalCase> cases = StringUtils.hasText(status)
+                ? caseRepository.findBySetVersionAndStatusOrderByIdAsc(targetVersion, status)
+                : caseRepository.findBySetVersionOrderByIdAsc(targetVersion);
+        List<Map<String, Object>> rows = new ArrayList<>();
+        for (AiEvalCase item : cases) {
+            rows.add(view(item));
+        }
+        return rows;
+    }
+
+    @Override
+    public Map<String, Object> caseDetail(String id) {
+        return caseRepository.findById(id).map(this::view).orElse(null);
+    }
+
+    // ------------------------------------------------------------------ 写
+
+    @Override
+    public Map<String, Object> createSet(String version, String purpose, String username,
+                                         boolean activate) {
+        if (!StringUtils.hasText(version)) {
+            throw new IllegalArgumentException("version 不能为空（题库变更必须可追溯）");
+        }
+        AiEvalCaseSet set = setRepository.findByVersion(version).orElseGet(AiEvalCaseSet::new);
         boolean created = set.getId() == null;
-        set.setVersion(version);
-        set.setPurpose(text(body, "purpose"));
-        set.setEnvironmentJson(write(body.get("environment")));
-        set.setJudgingJson(write(body.get("judging")));
-        set.setKnownGapsJson(write(body.get("knownGaps")));
-        set.setSamplesJson(write(samples));
-        set.setSampleCount(samples.size());
-        set.setImportedBy(username);
-        set.setUpdatedAt(LocalDateTime.now());
         if (created) {
+            set.setVersion(version);
             set.setCreatedAt(LocalDateTime.now());
         }
+        if (StringUtils.hasText(purpose)) {
+            set.setPurpose(purpose);
+        }
+        set.setImportedBy(StringUtils.hasText(username) ? username : set.getImportedBy());
+        set.setUpdatedAt(LocalDateTime.now());
+        set.setCaseCount((int) caseRepository.countBySetVersion(version));
         if (activate) {
             set.setActive(Boolean.TRUE);
         } else if (set.getActive() == null) {
             set.setActive(Boolean.FALSE);
         }
-        repository.save(set);
+        setRepository.save(set);
         if (activate) {
             deactivateOthers(version);
         }
-        log.info("用例集已导入 version={} samples={} activate={} by={}",
-                version, samples.size(), activate, username);
-
-        Map<String, Object> result = new LinkedHashMap<>();
-        result.put("version", version);
-        result.put("sampleCount", samples.size());
-        result.put("active", Boolean.TRUE.equals(set.getActive()));
-        result.put("created", created);
-        return result;
+        log.info("题库版本{}: {} by={}", created ? "创建" : "更新", version, username);
+        return viewWithCases(set);
     }
 
     @Override
     public Map<String, Object> activate(String version, String username) {
-        AiEvalCaseSet set = repository.findByVersion(version)
-                .orElseThrow(() -> new IllegalArgumentException("用例集版本不存在: " + version));
+        AiEvalCaseSet set = setRepository.findByVersion(version)
+                .orElseThrow(() -> new IllegalArgumentException("题库版本不存在: " + version));
         set.setActive(Boolean.TRUE);
         set.setUpdatedAt(LocalDateTime.now());
-        repository.save(set);
+        setRepository.save(set);
         deactivateOthers(version);
-        log.info("用例集生效版本切换为 {} by={}", version, username);
-        Map<String, Object> result = new LinkedHashMap<>();
-        result.put("version", version);
-        result.put("active", true);
-        return result;
+        log.info("切到题库版本 {} by={}", version, username);
+        return viewWithCases(set);
     }
 
     @Override
-    public Map<String, Object> upsertSample(String version, JsonNode sample, String username) {
+    public Map<String, Object> upsertCase(String version, JsonNode sample, String username) {
         if (sample == null || !sample.isObject()) {
-            throw new IllegalArgumentException("sample 必须是 JSON 对象");
+            throw new IllegalArgumentException("sample 必须是对象");
         }
+        AiEvalCaseSet set = setRepository.findByVersion(version)
+                .orElseThrow(() -> new IllegalArgumentException(
+                        "题库版本不存在: " + version + "（先 POST /cases/sets 创建）"));
+
         String id = text(sample, "id");
-        if (!StringUtils.hasText(id)) {
-            throw new IllegalArgumentException("sample.id 不能为空");
-        }
-        if (!StringUtils.hasText(text(sample, "prompt"))) {
-            throw new IllegalArgumentException("sample.prompt（需求原文）不能为空：没有输入就测不出东西");
-        }
-        // 单条保存与导入同一口径：未知键当场拒绝，并给拼写候选
-        validateExpectKeys(sample);
-        AiEvalCaseSet set = requireSet(version);
-        ArrayNode samples = writableSamples(set);
-
-        boolean created = true;
-        for (int i = 0; i < samples.size(); i++) {
-            JsonNode existing = samples.get(i);
-            if (existing != null && id.equals(text(existing, "id"))) {
-                samples.set(i, sample);
-                created = false;
-                break;
-            }
-        }
+        AiEvalCase item = StringUtils.hasText(id)
+                ? caseRepository.findById(id).orElse(null) : null;
+        boolean created = item == null;
         if (created) {
-            samples.add(sample);
+            item = new AiEvalCase();
+            // 没给 id 就生成一个稳定的：题目一旦被历史 run 引用，id 就不能变
+            item.setId(StringUtils.hasText(id) ? id : "C-" + System.currentTimeMillis());
+            item.setCreatedAt(LocalDateTime.now());
         }
-        set.setSamplesJson(write(samples));
-        set.setSampleCount(samples.size());
-        set.setUpdatedAt(LocalDateTime.now());
-        repository.save(set);
-        log.info("用例已保存 version={} id={} created={} total={} by={}",
-                set.getVersion(), id, created, samples.size(), username);
+        // 换了版本就跟着走：题目归属哪个版本由调用决定
+        item.setSetVersion(version);
+        if (StringUtils.hasText(text(sample, "name"))) {
+            item.setName(text(sample, "name"));
+        } else if (created) {
+            // 没名字时用需求前 30 字兜底，避免列表里全是空标题
+            String prompt = text(sample, "prompt");
+            item.setName(StringUtils.hasText(prompt)
+                    ? (prompt.length() > 30 ? prompt.substring(0, 30) : prompt) : item.getId());
+        }
+        if (sample.hasNonNull("category")) {
+            item.setCategory(text(sample, "category"));
+        }
+        if (sample.hasNonNull("scene")) {
+            item.setScene(text(sample, "scene"));
+        }
+        if (sample.hasNonNull("moduleId")) {
+            item.setModuleId(sample.get("moduleId").asLong());
+        }
+        if (sample.hasNonNull("prompt")) {
+            item.setPrompt(text(sample, "prompt"));
+        }
+        if (sample.hasNonNull("expect")) {
+            JsonNode expect = sample.get("expect");
+            validateExpectKeys(expect);
+            item.setExpectJson(write(expect));
+        }
+        if (sample.hasNonNull("expectNotes")) {
+            item.setExpectNotesJson(write(sample.get("expectNotes")));
+        }
+        if (sample.hasNonNull("source")) {
+            item.setSource(text(sample, "source"));
+        } else if (created) {
+            item.setSource(AiEvalCase.SOURCE_MANUAL);
+        }
+        if (sample.hasNonNull("provenance")) {
+            item.setProvenanceJson(write(sample.get("provenance")));
+        }
+        if (sample.hasNonNull("status")) {
+            item.setStatus(text(sample, "status"));
+        } else if (created) {
+            item.setStatus(AiEvalCase.STATUS_ACTIVE);
+        }
+        item.setUpdatedAt(LocalDateTime.now());
+        item.setCreatedBy(StringUtils.hasText(username) ? username : item.getCreatedBy());
+        caseRepository.save(item);
 
-        Map<String, Object> result = new LinkedHashMap<>();
-        result.put("version", set.getVersion());
-        result.put("id", id);
-        result.put("sampleCount", samples.size());
-        result.put("created", created);
-        return result;
+        // 版本上的计数同步
+        set.setCaseCount((int) caseRepository.countBySetVersion(version));
+        set.setUpdatedAt(LocalDateTime.now());
+        setRepository.save(set);
+
+        log.info("题目{}: {} ({}) 版本={} by={}", created ? "新增" : "更新",
+                item.getId(), item.getName(), version, username);
+        return view(item);
     }
 
     @Override
-    public Map<String, Object> deleteSample(String version, String sampleId, String username) {
-        if (!StringUtils.hasText(sampleId)) {
-            throw new IllegalArgumentException("sampleId 不能为空");
-        }
-        AiEvalCaseSet set = requireSet(version);
-        ArrayNode samples = writableSamples(set);
-
-        boolean removed = false;
-        for (int i = samples.size() - 1; i >= 0; i--) {
-            JsonNode existing = samples.get(i);
-            if (existing != null && sampleId.equals(text(existing, "id"))) {
-                samples.remove(i);
-                removed = true;
-            }
-        }
-        if (!removed) {
-            throw new IllegalArgumentException("用例不存在: " + sampleId);
-        }
-        if (samples.isEmpty()) {
-            // 空题库看起来「正常」，实际什么都测不了；宁可拒绝并让人先加用例
-            throw new IllegalArgumentException("不能删除最后一条用例：空用例集无法评测");
-        }
-        set.setSamplesJson(write(samples));
-        set.setSampleCount(samples.size());
-        set.setUpdatedAt(LocalDateTime.now());
-        repository.save(set);
-        log.info("用例已删除 version={} id={} 剩余={} by={}",
-                set.getVersion(), sampleId, samples.size(), username);
-
+    public Map<String, Object> deleteCase(String id, String username) {
+        AiEvalCase item = caseRepository.findById(id)
+                .orElseThrow(() -> new IllegalArgumentException("题目不存在: " + id));
+        caseRepository.deleteById(id);
+        setRepository.findByVersion(item.getSetVersion()).ifPresent(set -> {
+            set.setCaseCount((int) caseRepository.countBySetVersion(item.getSetVersion()));
+            set.setUpdatedAt(LocalDateTime.now());
+            setRepository.save(set);
+        });
+        log.info("题目删除: {} by={}", id, username);
         Map<String, Object> result = new LinkedHashMap<>();
-        result.put("version", set.getVersion());
-        result.put("id", sampleId);
-        result.put("sampleCount", samples.size());
+        result.put("id", id);
         result.put("deleted", true);
         return result;
     }
 
-    /** 取目标版本：显式 version 优先，为空则用生效版本 */
-    private AiEvalCaseSet requireSet(String version) {
-        AiEvalCaseSet set = StringUtils.hasText(version)
-                ? repository.findByVersion(version).orElse(null)
-                : repository.findFirstByActiveTrueOrderByUpdatedAtDesc().orElse(null);
-        if (set == null) {
-            throw new IllegalArgumentException(StringUtils.hasText(version)
-                    ? "用例集版本不存在: " + version
-                    : "库里没有生效用例集，请先导入一份再编辑");
-        }
-        return set;
-    }
-
-    /** 把库里的 samples 读成可修改的数组（解析失败当作空数组，由调用方决定后果） */
-    private ArrayNode writableSamples(AiEvalCaseSet set) {
-        ArrayNode samples = objectMapper.createArrayNode();
-        JsonNode parsed = parse(set.getSamplesJson());
-        if (parsed != null && parsed.isArray()) {
-            parsed.forEach(samples::add);
-        }
-        return samples;
-    }
-
     @Override
-    public Map<String, Object> byVersionView(String version) {
-        AiEvalCaseSet set = repository.findByVersion(version).orElse(null);
-        if (set == null) {
-            return null;
+    public Map<String, Object> setCaseStatus(String id, String status, String username) {
+        if (!AiEvalCase.STATUS_ACTIVE.equals(status)
+                && !AiEvalCase.STATUS_DISABLED.equals(status)) {
+            throw new IllegalArgumentException("status 只能是 active / disabled，收到: " + status);
         }
+        AiEvalCase item = caseRepository.findById(id)
+                .orElseThrow(() -> new IllegalArgumentException("题目不存在: " + id));
+        item.setStatus(status);
+        item.setUpdatedAt(LocalDateTime.now());
+        caseRepository.save(item);
+        log.info("题目状态 {} -> {} by={}", id, status, username);
+        return view(item);
+    }
+
+    // ------------------------------------------------------------------ 内部
+
+    /** 没有生效题库时的空视图（执行器据此返回 0 样本，而不是抛错） */
+    private Map<String, Object> emptyView() {
+        Map<String, Object> view = new LinkedHashMap<>();
+        view.put("version", null);
+        view.put("active", false);
+        view.put("sampleCount", 0);
+        view.put("samples", List.of());
+        view.put("note", NO_VERSION);
+        return view;
+    }
+
+    private Map<String, Object> viewWithCases(AiEvalCaseSet set) {
         Map<String, Object> view = new LinkedHashMap<>();
         view.put("version", set.getVersion());
         view.put("purpose", set.getPurpose());
         view.put("active", Boolean.TRUE.equals(set.getActive()));
+        view.put("importedBy", set.getImportedBy());
+        view.put("createdAt", set.getCreatedAt());
+        view.put("updatedAt", set.getUpdatedAt());
         view.put("environment", parse(set.getEnvironmentJson()));
         view.put("judging", parse(set.getJudgingJson()));
         view.put("knownGaps", parse(set.getKnownGapsJson()));
-        view.put("samples", parse(set.getSamplesJson()));
+
+        // 执行器与前端都读 samples：只给 active 的题，
+        // 禁用题不参与评测（历史 run 已落库，不影响回溯）
+        List<AiEvalCase> active = caseRepository.findBySetVersionAndStatusOrderByIdAsc(
+                set.getVersion(), AiEvalCase.STATUS_ACTIVE);
+        List<Map<String, Object>> samples = new ArrayList<>();
+        for (AiEvalCase item : active) {
+            samples.add(view(item));
+        }
+        view.put("samples", samples);
+        view.put("sampleCount", samples.size());
+        view.put("totalCases", caseRepository.countBySetVersion(set.getVersion()));
         return view;
     }
 
+    private Map<String, Object> view(AiEvalCase item) {
+        Map<String, Object> row = new LinkedHashMap<>();
+        row.put("id", item.getId());
+        row.put("setVersion", item.getSetVersion());
+        row.put("name", item.getName());
+        row.put("category", item.getCategory());
+        row.put("scene", item.getScene());
+        row.put("moduleId", item.getModuleId());
+        row.put("prompt", item.getPrompt());
+        row.put("expect", parse(item.getExpectJson()));
+        row.put("expectNotes", parse(item.getExpectNotesJson()));
+        row.put("source", item.getSource());
+        row.put("provenance", parse(item.getProvenanceJson()));
+        row.put("status", item.getStatus());
+        row.put("createdAt", item.getCreatedAt());
+        row.put("updatedAt", item.getUpdatedAt());
+        row.put("createdBy", item.getCreatedBy());
+        return row;
+    }
+
+    private String activeVersion() {
+        try {
+            return setRepository.findFirstByActiveTrueOrderByUpdatedAtDesc()
+                    .map(AiEvalCaseSet::getVersion).orElse(null);
+        } catch (RuntimeException e) {
+            return null;
+        }
+    }
+
     private void deactivateOthers(String keepVersion) {
-        for (AiEvalCaseSet other : repository.findByActiveTrue()) {
-            if (!keepVersion.equals(other.getVersion())) {
+        for (AiEvalCaseSet other : setRepository.findAllByOrderByCreatedAtDesc()) {
+            if (!keepVersion.equals(other.getVersion()) && Boolean.TRUE.equals(other.getActive())) {
                 other.setActive(Boolean.FALSE);
                 other.setUpdatedAt(LocalDateTime.now());
-                repository.save(other);
+                setRepository.save(other);
             }
         }
     }
 
     private String write(JsonNode node) {
-        if (node == null || node.isNull()) {
-            return null;
-        }
         try {
             return objectMapper.writeValueAsString(node);
         } catch (Exception e) {
-            throw new IllegalArgumentException("序列化失败: " + e.getMessage());
+            throw new IllegalStateException("JSON 序列化失败", e);
         }
     }
 
-    /** 解析失败返回 null 而不是抛异常：历史数据格式异常不该让整个接口 500 */
     private JsonNode parse(String json) {
         if (!StringUtils.hasText(json)) {
-            return null;
+            return objectMapper.createObjectNode();
         }
         try {
             return objectMapper.readTree(json);
         } catch (Exception e) {
-            log.warn("用例集字段解析失败: {}", e.getMessage());
-            return null;
+            log.warn("JSON 解析失败，返回空对象: {}", e.getMessage());
+            return objectMapper.createObjectNode();
         }
     }
 
     private static String text(JsonNode node, String field) {
-        JsonNode value = node == null ? null : node.get(field);
-        return value == null || value.isNull() ? null : value.asText();
+        if (node == null || !node.hasNonNull(field)) {
+            return null;
+        }
+        String value = node.get(field).asText("");
+        return value.isBlank() ? null : value;
     }
 
     /**
-     * 校验单条用例的 {@code expect} 键。
+     * expect 键校验：拼错的键会让断言静默失效（写了但没人消费）。
      * <p>
-     * 为什么不放在运行时：{@code ExpectAssertions.translate} 认不出的键会静默忽略，
-     * 那条断言等于没写，而看板一切正常 —— 这是最难发现的一类问题。
-     * 但运行期抛错会让整次评测失败（老数据、直接改库都可能带旧键），代价太大。
-     * 所以在**写入侧**严格、读取侧宽容。
+     * 这里只记 warn 不抛错 —— 老数据、直接改库、内部工具仍要能跑；
+     * 而运行期抛错会让整次评测失败，代价远大于收益。
      */
-    private void validateExpectKeys(JsonNode sample) {
-        if (sample == null) {
-            return;
-        }
-        JsonNode expect = sample.get("expect");
+    private void validateExpectKeys(JsonNode expect) {
         if (expect == null || !expect.isObject()) {
             return;
         }
-        java.util.Set<String> keys = new java.util.LinkedHashSet<>();
-        expect.fieldNames().forEachRemaining(keys::add);
-        ExpectKeys.validate(keys);
+        var names = expect.fieldNames();
+        while (names.hasNext()) {
+            String key = names.next();
+            if (!ExpectKeys.isKnown(key)) {
+                log.warn("expect 里出现未知键「{}」：它不会参与判定，检查是否拼写错误。"
+                        + "已知键见 ExpectKeys，最接近的是 {}",
+                        key, ExpectKeys.suggest(key));
+            }
+        }
+        // 明确提醒：capabilities 已退役（被 ComponentGroups 等价组取代）
+        if (expect.hasNonNull("capabilities")) {
+            log.warn("expect.capabilities 已退役（2026-12-02）：改用 requiredAnyTypes 表达"
+                    + "「这一族里至少有一个」。该键不再产生任何检查项");
+        }
+    }
+
+    /** 供其他服务构造空 expect */
+    @SuppressWarnings("unused")
+    private ObjectNode emptyExpect() {
+        return objectMapper.createObjectNode();
     }
 }

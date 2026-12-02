@@ -10,6 +10,7 @@ import org.junit.jupiter.api.Test;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -38,6 +39,8 @@ class ItemMinerTest {
             mock(com.free.ai.client.knowledge.ComponentContractProvider.class);
     private final com.free.ai.client.eval.EvalRemoteClient evalRemoteClient =
             mock(com.free.ai.client.eval.EvalRemoteClient.class);
+    private final com.free.ai.repository.AiGenSampleRepository sampleRepository =
+            mock(com.free.ai.repository.AiGenSampleRepository.class);
     private final AiProperties properties = new AiProperties();
 
     private final Map<String, AiQualityItem> store = new HashMap<>();
@@ -54,8 +57,10 @@ class ItemMinerTest {
         }).when(itemRepository).save(any(AiQualityItem.class));
         when(contractProvider.get(any()))
                 .thenReturn(contract("{\"grids\":\"array\",\"title\":\"string\"}"));
+        when(sampleRepository.findTop1000ByCreatedAtAfterOrderByCreatedAtDesc(any()))
+                .thenReturn(List.of());
         return new ItemMinerServiceImpl(itemRepository, metricRepository, contractProvider,
-                evalRemoteClient, properties);
+                evalRemoteClient, sampleRepository, properties);
     }
 
     /** 构造一份"契约可读"的返回：props schema 给定了才能推出期望类型 */
@@ -274,5 +279,106 @@ class ItemMinerTest {
         assertThat(store.keySet())
                 .contains("item:metric:PROP_TYPE|ChartPro|config.props.grids")
                 .doesNotContain("item:metric:PROP_TYPE|Mystery|config.props.x");
+    }
+
+    // ---------------------------------------------------------------- 来源三：人改了什么
+
+    /** 造一条协作样本：diff 里人删了 typesRemoved 里的组件 */
+    private void sample(String id, String scene, List<String> typesRemoved,
+                        List<String> typesAdded, String source) {
+        com.free.ai.model.document.AiGenSample row = new com.free.ai.model.document.AiGenSample();
+        row.setId(id);
+        row.setScene(scene);
+        row.setSource(source);
+        Map<String, Object> diff = new LinkedHashMap<>();
+        diff.put("typesRemoved", typesRemoved);
+        diff.put("typesAdded", typesAdded);
+        diff.put("magnitude", typesRemoved.size() + typesAdded.size());
+        diff.put("summary", "人改了一些组件");
+        row.setDiffJson(writeMap(diff));
+        sampleRows.add(row);
+    }
+
+    private static String writeMap(Map<String, Object> map) {
+        try {
+            return new com.fasterxml.jackson.databind.ObjectMapper().writeValueAsString(map);
+        } catch (Exception e) {
+            throw new IllegalStateException(e);
+        }
+    }
+
+    private final List<com.free.ai.model.document.AiGenSample> sampleRows = new ArrayList<>();
+
+    /**
+     * ★ 人删掉同一类组件 3 次以上 → 挖出一条「不要用它」的规则。
+     * <p>
+     * 这是 auto-sample 与 auto-metric 的本质分工：
+     * 后者挖「校验器报出来的错」，前者挖「校验器不报、但人会手动删掉的东西」。
+     */
+    @Test
+    void removedTypesBecomeSampleRule() {
+        sample("S1", "page_generate", List.of("Button"), List.of(), "user");
+        sample("S2", "page_generate", List.of("Button"), List.of(), "user");
+        sample("S3", "page_generate", List.of("Button"), List.of(), "user");
+        // 注意顺序：miner() 内部会重置 sampleRepository 的桩，必须之后再覆盖
+        ItemMinerServiceImpl miner = miner();
+        when(sampleRepository.findTop1000ByCreatedAtAfterOrderByCreatedAtDesc(any()))
+                .thenReturn(sampleRows);
+
+        miner.mine(7);
+
+        AiQualityItem item = store.get("item:sample:removed:Button");
+        assertThat(item).isNotNull();
+        assertThat(item.getSource()).isEqualTo(AiQualityItem.SOURCE_AUTO_SAMPLE);
+        assertThat(item.getStatus()).isEqualTo(AiQualityItem.STATUS_PENDING);
+        // 正文写"平台要求"，不写"人删了 X" —— 后者模型读不懂
+        assertThat(item.getText()).contains("不要出现 Button").doesNotContain("人删掉了");
+        // 证据里保留"人做了什么"的原话，那是给人看的
+        assertThat(String.valueOf(item.getEvidence())).contains("人删掉了 Button");
+    }
+
+    /** 只 2 次不够：一两次改动可能只是那个人这次的想法 */
+    @Test
+    void belowThresholdDoesNotCreateSampleRule() {
+        sample("S1", "page_generate", List.of("Button"), List.of(), "user");
+        sample("S2", "page_generate", List.of("Button"), List.of(), "user");
+        ItemMinerServiceImpl miner = miner();
+        when(sampleRepository.findTop1000ByCreatedAtAfterOrderByCreatedAtDesc(any()))
+                .thenReturn(sampleRows);
+
+        miner.mine(7);
+        assertThat(store).isEmpty();
+    }
+
+    /** 评测样本不进：它跑的是固定题库，产生的 diff 只反映那几条题 */
+    @Test
+    void ignoresEvalSamples() {
+        sample("S1", "page_generate", List.of("Button"), List.of(), "eval");
+        sample("S2", "page_generate", List.of("Button"), List.of(), "eval");
+        sample("S3", "page_generate", List.of("Button"), List.of(), "eval");
+        ItemMinerServiceImpl miner = miner();
+        when(sampleRepository.findTop1000ByCreatedAtAfterOrderByCreatedAtDesc(any()))
+                .thenReturn(sampleRows);
+
+        miner.mine(7);
+        assertThat(store).isEmpty();
+    }
+
+    /** 人补上的组件同样能成规则（"需要包含 X"） */
+    @Test
+    void addedTypesBecomeSampleRule() {
+        sample("S1", "page_modify", List.of(), List.of("Pagination"), "user");
+        sample("S2", "page_modify", List.of(), List.of("Pagination"), "user");
+        sample("S3", "page_modify", List.of(), List.of("Pagination"), "user");
+        ItemMinerServiceImpl miner = miner();
+        when(sampleRepository.findTop1000ByCreatedAtAfterOrderByCreatedAtDesc(any()))
+                .thenReturn(sampleRows);
+
+        miner.mine(7);
+
+        AiQualityItem item = store.get("item:sample:added:Pagination");
+        assertThat(item).isNotNull();
+        assertThat(item.getText()).contains("需要包含 Pagination");
+        assertThat(item.getStatus()).isEqualTo(AiQualityItem.STATUS_PENDING);
     }
 }

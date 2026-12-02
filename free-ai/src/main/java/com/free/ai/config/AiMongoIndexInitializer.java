@@ -2,6 +2,8 @@ package com.free.ai.config;
 
 import com.free.ai.model.document.AiConversationDoc;
 import com.free.ai.model.document.AiGenMetric;
+import com.free.ai.model.document.AiGenSample;
+import com.free.ai.model.document.AiQualityCandidate;
 import com.free.ai.model.document.AiQualityItem;
 import com.free.ai.model.document.AiImageDoc;
 import com.free.ai.model.document.AiMessageDoc;
@@ -96,6 +98,33 @@ public class AiMongoIndexInitializer implements ApplicationRunner {
             mongoTemplate.indexOps(AiQualityItem.class).ensureIndex(
                     new Index().on("status", Sort.Direction.ASC)
                             .on("createdAt", Sort.Direction.DESC).named("idx_item_status_created"));
+
+            // ---- 协作样本（AI 初稿 → 人最终版）：评测与自成长共用的原料
+            // dedupKey 必须唯一：同一次生成保存到同一页面多次是"反复修改同一协作"，
+            // 只保留最新，否则同一份 diff 会被反复挖成多条规则
+            mongoTemplate.indexOps(AiGenSample.class).ensureIndex(
+                    new Index().on("dedupKey", Sort.Direction.ASC)
+                            .unique().named("uq_sample_dedup"));
+            // 候选去重按 promptHash（同一需求反复编辑只出一条候选）
+            mongoTemplate.indexOps(AiGenSample.class).ensureIndex(
+                    new Index().on("promptHash", Sort.Direction.ASC).named("idx_sample_prompt"));
+            // 候选生成按 (source, status) 扫：只读真实流量、只取未处理的
+            mongoTemplate.indexOps(AiGenSample.class).ensureIndex(
+                    new Index().on("source", Sort.Direction.ASC)
+                            .on("status", Sort.Direction.ASC).named("idx_sample_source_status"));
+            // 发布回调按 pageId 反查该页面的全部样本
+            mongoTemplate.indexOps(AiGenSample.class).ensureIndex(
+                    new Index().on("pageId", Sort.Direction.ASC).named("idx_sample_page"));
+            mongoTemplate.indexOps(AiGenSample.class).ensureIndex(
+                    new Index().on("createdAt", Sort.Direction.DESC).named("idx_sample_created"));
+
+            // ---- 候选题
+            mongoTemplate.indexOps(AiQualityCandidate.class).ensureIndex(
+                    new Index().on("promptHash", Sort.Direction.ASC).named("idx_candidate_prompt"));
+            mongoTemplate.indexOps(AiQualityCandidate.class).ensureIndex(
+                    new Index().on("status", Sort.Direction.ASC).named("idx_candidate_status"));
+            mongoTemplate.indexOps(AiQualityCandidate.class).ensureIndex(
+                    new Index().on("sampleId", Sort.Direction.ASC).named("idx_candidate_sample"));
 
             log.info("free-ai Mongo 索引检查完成");
         } catch (Exception e) {

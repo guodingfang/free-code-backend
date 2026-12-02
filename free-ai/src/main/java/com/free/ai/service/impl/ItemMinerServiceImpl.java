@@ -6,7 +6,9 @@ import com.free.ai.client.knowledge.ComponentContractProvider;
 import com.free.ai.config.AiProperties;
 import com.free.ai.model.document.AiGenMetric;
 import com.free.ai.model.document.AiQualityItem;
+import com.free.ai.model.document.AiGenSample;
 import com.free.ai.repository.AiGenMetricRepository;
+import com.free.ai.repository.AiGenSampleRepository;
 import com.free.ai.repository.AiQualityItemRepository;
 import com.free.ai.service.ItemMinerService;
 import lombok.RequiredArgsConstructor;
@@ -45,6 +47,12 @@ public class ItemMinerServiceImpl implements ItemMinerService {
     /** 证据里最多留几条样例：给人判断用，不是给机器聚合用 */
     private static final int MAX_SAMPLES = 3;
 
+    /** 从人改动推规则的门槛：一两次改动可能只是那个人这次的想法，凑够 3 次才算常见不满 */
+    private static final int MIN_SAMPLE_SIGNALS = 3;
+
+    private static final com.fasterxml.jackson.databind.ObjectMapper OBJECT_MAPPER =
+            new com.fasterxml.jackson.databind.ObjectMapper();
+
     /** 单条正文的硬上限（字符） */
     private static final int MAX_TEXT_CHARS = 120;
 
@@ -68,6 +76,7 @@ public class ItemMinerServiceImpl implements ItemMinerService {
     private final AiGenMetricRepository metricRepository;
     private final ComponentContractProvider contractProvider;
     private final EvalRemoteClient evalRemoteClient;
+    private final AiGenSampleRepository sampleRepository;
     private final AiProperties properties;
 
     @Override
@@ -86,6 +95,16 @@ public class ItemMinerServiceImpl implements ItemMinerService {
             mineEvalFailures(stats);
         } catch (RuntimeException e) {
             log.warn("项挖掘（评测失败）失败: {}", e.getMessage());
+        }
+        try {
+            // 第三个来源：人改了什么。
+            // 与上面两个的分工是**互补**而不是重叠：
+            //   auto-metric 挖「机器为什么错」（校验器报出来的错）
+            //   auto-sample 挖「人为什么不满意」（校验器不报、但人会手动改掉的东西）
+            // 后者才是"模型过得去但不好用"的那部分。
+            mineSamples(window, stats);
+        } catch (RuntimeException e) {
+            log.warn("项挖掘（协作样本）失败: {}", e.getMessage());
         }
         try {
             // 归正一次派生字段。为什么需要单独一趟：
@@ -335,6 +354,170 @@ public class ItemMinerServiceImpl implements ItemMinerService {
                 ? null : ordered.get(ordered.size() - 1).toString());
         evidence.put("samples", List.copyOf(cluster.samples));
         return evidence;
+    }
+
+    // ------------------------------------------------------------------ 来源三：人改了什么
+    //
+    // 与上面两个来源的分工是**互补**而不是重叠：
+    //   auto-metric 挖「机器为什么错」—— 校验器报出来的错；
+    //   auto-sample 挖「人为什么不满意」—— 校验器不报、但人会手动改掉的东西。
+    // 后者才是"模型过得去但不好用"的那部分，也是这块最有价值的新增能力。
+
+    /** 一个"人改了 X"的聚类 */
+    private static final class SampleCluster {
+        private final String key;
+        private final String type;
+        private final boolean removed;
+        private final Set<String> scenes = new LinkedHashSet<>();
+        private final List<String> samples = new ArrayList<>();
+        private int count;
+
+        private SampleCluster(String key, String type, boolean removed) {
+            this.key = key;
+            this.type = type;
+            this.removed = removed;
+        }
+    }
+
+    /**
+     * 协作样本的 diff → 规则（一律 pending，不自动启用）。
+     * <p>
+     * <b>为什么一律 pending</b>：从"人改了 X"推出来的规范，本质上是**某个人的偏好**。
+     * 他删了 Button 可能只是这个页面不需要，不代表所有页都不该有。
+     * 所以必须人看一眼再决定要不要变成通用规则。
+     * <p>
+     * <b>正文必须写成"平台要求"，不能写"人删了 X"</b>：后者是证据（人看的），
+     * 前者才是模型能执行的约束。两者分开放 —— 前者进 {@code text}，后者进 {@code evidence}。
+     */
+    private void mineSamples(int days, Stats stats) {
+        LocalDateTime since = LocalDateTime.now().minusDays(days);
+        List<AiGenSample> samples = sampleRepository
+                .findTop1000ByCreatedAtAfterOrderByCreatedAtDesc(since);
+        if (samples == null || samples.isEmpty()) {
+            return;
+        }
+        Map<String, SampleCluster> clusters = new LinkedHashMap<>();
+        for (AiGenSample sample : samples) {
+            // 评测样本不进：它跑的是固定题库，产生的 diff 只能反映那 11 条题
+            if (AiGenSample.SOURCE_EVAL.equals(sample.getSource())) {
+                continue;
+            }
+            Map<String, Object> diff = readMap(sample.getDiffJson());
+            if (diff == null || diff.isEmpty()) {
+                continue;
+            }
+            collectTypes(diff, "typesRemoved", true, sample, clusters);
+            collectTypes(diff, "typesAdded", false, sample, clusters);
+        }
+        clusters.values().forEach(cluster -> upsertSampleRule(cluster, stats));
+    }
+
+    @SuppressWarnings("unchecked")
+    private void collectTypes(Map<String, Object> diff, String field, boolean removed,
+                              AiGenSample sample, Map<String, SampleCluster> clusters) {
+        Object raw = diff.get(field);
+        if (!(raw instanceof List<?> list)) {
+            return;
+        }
+        for (Object item : list) {
+            if (item == null) {
+                continue;
+            }
+            String type = String.valueOf(item);
+            if (type.isBlank()) {
+                continue;
+            }
+            String key = (removed ? "removed:" : "added:") + type;
+            SampleCluster cluster = clusters.computeIfAbsent(key,
+                    ignored -> new SampleCluster(key, type, removed));
+            cluster.count++;
+            if (StringUtils.hasText(sample.getScene())) {
+                cluster.scenes.add(sample.getScene());
+            }
+            if (cluster.samples.size() < MAX_SAMPLES && StringUtils.hasText(sample.getId())) {
+                cluster.samples.add(sample.getId());
+            }
+        }
+    }
+
+    /** 一个聚类 → 一条规则项 */
+    private void upsertSampleRule(SampleCluster cluster, Stats stats) {
+        // 门槛 3：一两次改动可能只是那个人这次的想法，凑够 3 次才算"常见不满"
+        if (cluster.count < MIN_SAMPLE_SIGNALS) {
+            return;
+        }
+        stats.candidates++;
+        String scene = cluster.scenes.isEmpty() ? "页面生成" : sceneLabel(cluster.scenes);
+        // 正文写"平台要求"，不写"人删了 X"：后者模型读不懂
+        String text = cluster.removed
+                ? clip(scene + "里不要出现 " + cluster.type + " 组件。")
+                : clip(scene + "需要包含 " + cluster.type + " 组件。");
+        if (text == null) {
+            stats.skipped++;
+            return;
+        }
+
+        AiQualityItem draft = new AiQualityItem();
+        draft.setDedupKey("item:sample:" + cluster.key);
+        draft.setType(AiQualityItem.TYPE_RULE);
+        // 契约类 kind → 进「已知缺陷」段（讲"别碰这个坑"）；
+        // 需求类 → 进「额外要求」段（讲"要多做这个"）
+        draft.setKind(cluster.removed ? AiQualityItem.KIND_REQUIREMENT
+                : AiQualityItem.KIND_REQUIREMENT);
+        draft.setSource(AiQualityItem.SOURCE_AUTO_SAMPLE);
+        draft.setText(text);
+        draft.setTitle(text.length() > 40 ? text.substring(0, 40) : text);
+        draft.setTargetCodes(List.of());
+        draft.setWhenKeywords(List.of());
+        draft.setAppliesTo(List.of("page_generate", "page_modify",
+                "page_generate_from_plan", "page_repair"));
+        draft.setLayers(List.of(AiQualityItem.LAYER_ACT));
+
+        Map<String, Object> evidence = new LinkedHashMap<>();
+        evidence.put("count", cluster.count);
+        evidence.put("scenes", List.copyOf(cluster.scenes));
+        evidence.put("samples", List.copyOf(cluster.samples));
+        // 证据里保留"人做了什么"的原话 —— 那是人看的，不是给模型看的
+        evidence.put("observed", cluster.removed
+                ? cluster.count + " 个样本里人删掉了 " + cluster.type
+                : cluster.count + " 个样本里人补上了 " + cluster.type);
+        draft.setEvidence(evidence);
+        draft.setEvidenceCount(cluster.count);
+        draft.setEvidenceDays(1);
+        // 不自动启用：从个人偏好推出来的规范必须人确认。
+        // 而且没有线上错误码 —— 效果只能靠人工对比，如实标成 unmeasurable
+        draft.setStatus(AiQualityItem.STATUS_PENDING);
+        draft.setVerdict(AiQualityItem.VERDICT_PENDING);
+        draft.setEffectNote("来自人改动的观察，该维度没有可度量的线上错误码；"
+                + "效果需人工前后对比");
+        draft.setCreatedAt(LocalDateTime.now());
+        draft.setVersion(1);
+        persist(draft, stats);
+    }
+
+    private static String sceneLabel(Set<String> scenes) {
+        if (scenes.size() > 1) {
+            return "页面生成";
+        }
+        String scene = scenes.iterator().next();
+        return switch (scene) {
+            case "page_generate" -> "整页生成";
+            case "page_modify" -> "页面修改";
+            case "page_generate_from_plan" -> "按规划生成";
+            default -> "页面生成";
+        };
+    }
+
+    @SuppressWarnings("unchecked")
+    private static Map<String, Object> readMap(String json) {
+        if (!StringUtils.hasText(json)) {
+            return null;
+        }
+        try {
+            return OBJECT_MAPPER.readValue(json, Map.class);
+        } catch (Exception e) {
+            return null;
+        }
     }
 
     // ------------------------------------------------------------------ 来源二：评测失败断言

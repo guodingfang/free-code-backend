@@ -106,7 +106,8 @@ public class ItemServiceImpl implements ItemService {
         // 按来源分：页面上"自动挖的 vs 人写的"要能分开看
         Map<String, Object> bySource = new LinkedHashMap<>();
         for (String source : List.of(AiQualityItem.SOURCE_AUTO_METRIC,
-                AiQualityItem.SOURCE_AUTO_EVAL, AiQualityItem.SOURCE_AUTO_SUGGESTION,
+                AiQualityItem.SOURCE_AUTO_EVAL, AiQualityItem.SOURCE_AUTO_SAMPLE,
+                AiQualityItem.SOURCE_AUTO_SUGGESTION,
                 AiQualityItem.SOURCE_MANUAL)) {
             bySource.put(source, repository.countByStatusAndSource(
                     AiQualityItem.STATUS_ACTIVE, source));

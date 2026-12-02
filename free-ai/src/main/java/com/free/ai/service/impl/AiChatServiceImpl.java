@@ -1027,7 +1027,7 @@ public class AiChatServiceImpl implements AiChatService {
                 return;
             }
             exemplarReporter.report(state.userPrompt, parsed.getSchema(), state.sceneCode, 0,
-                    state.moduleId);
+                    state.moduleId, state.metricSource);
         } catch (RuntimeException e) {
             log.debug("范例上报跳过 scene={}: {}", state.sceneCode, e.getMessage());
         }

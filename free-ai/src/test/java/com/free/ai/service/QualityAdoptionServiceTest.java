@@ -29,7 +29,11 @@ import static org.mockito.Mockito.when;
 class QualityAdoptionServiceTest {
 
     private final AiGenMetricRepository repository = mock(AiGenMetricRepository.class);
-    private final QualityAdoptionServiceImpl service = new QualityAdoptionServiceImpl(repository);
+    /** 采集是旁路：这里 mock 掉，本用例只关心采纳回写本身 */
+    private final com.free.ai.service.SampleCaptureService captureService =
+            mock(com.free.ai.service.SampleCaptureService.class);
+    private final QualityAdoptionServiceImpl service =
+            new QualityAdoptionServiceImpl(repository, captureService);
 
     private AiGenMetric metric(String traceId, String messageId) {
         AiGenMetric item = new AiGenMetric();

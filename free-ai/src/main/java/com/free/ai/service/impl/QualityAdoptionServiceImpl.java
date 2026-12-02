@@ -2,6 +2,7 @@ package com.free.ai.service.impl;
 
 import com.free.ai.model.document.AiGenMetric;
 import com.free.ai.repository.AiGenMetricRepository;
+import com.free.ai.service.SampleCaptureService;
 import com.free.ai.service.QualityAdoptionService;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -29,6 +30,8 @@ public class QualityAdoptionServiceImpl implements QualityAdoptionService {
             AiGenMetric.ADOPTION_DISCARDED);
 
     private final AiGenMetricRepository repository;
+    /** 采集协作样本：旁路，失败不影响采纳上报 */
+    private final SampleCaptureService sampleCaptureService;
 
     @Override
     public Map<String, Object> report(Map<String, Object> body) {
@@ -86,6 +89,22 @@ public class QualityAdoptionServiceImpl implements QualityAdoptionService {
         log.info("采用结果已回写 traceId={}, messageId={}, action={}, editedRatio={}, pageId={}",
                 metric.getTraceId(), metric.getMessageId(), action, metric.getEditedRatio(),
                 metric.getPageId());
+
+        // ---- 采集协作样本（AI 初稿 vs 人最终保存版）
+        // 这是「不该有什么」的唯一来源：单样本只能推出"有什么"，一对样本才能推出"不该有什么"。
+        // 旁路调用：采集失败绝不影响采纳上报本身。
+        if (StringUtils.hasText(pageId)) {
+            Map<String, Object> captured = sampleCaptureService.capture(
+                    messageId, pageId, action, traceId);
+            result.put("captured", captured.get("captured"));
+            if (captured.get("sampleId") != null) {
+                result.put("sampleId", captured.get("sampleId"));
+            }
+            if (captured.get("reason") != null) {
+                result.put("captureReason", captured.get("reason"));
+            }
+        }
+
         result.put("updated", true);
         result.put("adoption", action);
         result.put("messageId", metric.getMessageId());

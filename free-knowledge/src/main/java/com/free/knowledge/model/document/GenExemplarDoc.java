@@ -19,13 +19,43 @@ import java.util.List;
  * 只收零校验错误的结果 —— 有 error 的产物不可信，拿它当范例会教坏模型。
  * <p>
  * 放 Mongo 而不是 MySQL：这是可随时重建的旁路语料，不值得为它加表与迁移脚本。
+ *
+ * <h3>它是 few-shot 语料，不是考题来源</h3>
+ * ⚠️ 2026-12-02 明确：**考题从 {@code ai_gen_samples}（AI 初稿 → 人最终版）派生，
+ * 不从范例池派生。** 两个池的筛选逻辑天生相反：
+ * <ul>
+ *   <li>few-shot 要**多**：样本越多模型越能学到"这类页面长什么样"，哪怕人后来改过；</li>
+ *   <li>考题要**少而准**：一条错题会训练出错误的判定，而判定错了整个评测都不可信。</li>
+ * </ul>
+ * 混在一起必然要折中，两头都不讨好。所以本类的 {@link #source} 只用于
+ * "这个样本该不该进 few-shot 检索"，不参与出题。
  */
 @Data
 @Document(collection = "rq_gen_exemplar")
 public class GenExemplarDoc {
 
+    /** 真实用户生成 */
+    public static final String SOURCE_USER = "user";
+    /** 评测跑出来的（固定题库，反复跑会产生大量重复样本） */
+    public static final String SOURCE_EVAL = "eval";
+    /** 迁移时无法判定来源的历史数据 */
+    public static final String SOURCE_UNKNOWN = "unknown";
+
     @Id
     private String id;
+
+    /**
+     * 来源：user / eval / unknown。
+     * <p>
+     * <b>为什么必须区分</b>：实测 172 条里 101 条是"生成类且 prompt 非空"，
+     * 但按 prompt 去重后只有 11 个不同需求 —— 就是现有题库那 11 条题被反复跑了多轮。
+     * 不区分来源时，这个池子看起来"很丰富"，实际全是复制品。
+     * <p>
+     * 回溯填的是 {@code unknown}：迁移时无法可靠判定，
+     * 编一个 {@code user} 会让统计虚高。
+     */
+    @Indexed
+    private String source;
 
     /** 需求原文（用户当时的 goal）。检索就按它做相似度。 */
     @Indexed

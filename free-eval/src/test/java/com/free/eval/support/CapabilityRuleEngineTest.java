@@ -1,6 +1,7 @@
 package com.free.eval.support;
 
 import com.fasterxml.jackson.databind.JsonNode;
+import com.free.common.schema.SchemaFacts;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.Test;
 
@@ -291,20 +292,6 @@ class CapabilityRuleEngineTest {
                         """), sampleFacts());
         assertThat(checks.get(0).ok()).isFalse();
         assertThat(checks.get(0).detail()).contains("未知动词");
-    }
-
-    /** 用例声明了库里没有的能力标签：必须暴露，不能静默跳过 */
-    @Test
-    void missingCapabilityIsReported() {
-        JsonNode rules = json("""
-                { "filter": { "checks": [ { "verb": "assert.hasType", "types": ["SearchForm"], "min": 1 } ] } }
-                """);
-        Map<String, List<CapabilityRuleEngine.Check>> result =
-                CapabilityRuleEngine.runAll(rules, List.of("filter", "tabs"), sampleFacts());
-        assertThat(result.get("filter")).allMatch(CapabilityRuleEngine.Check::ok);
-        assertThat(result.get("tabs")).hasSize(1);
-        assertThat(result.get("tabs").get(0).ok()).isFalse();
-        assertThat(result.get("tabs").get(0).detail()).contains("没有这个标签");
     }
 
     @Test

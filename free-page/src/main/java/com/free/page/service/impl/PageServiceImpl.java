@@ -6,6 +6,7 @@ import com.free.common.constant.ResultCode;
 import com.free.common.core.PageResult;
 import com.free.common.exception.BusinessException;
 import com.free.page.client.knowledge.KnowledgeIndexClient;
+import com.free.page.client.quality.QualitySampleClient;
 import com.free.page.client.system.UserNameClient;
 import com.free.page.client.system.UserRoleClient;
 import com.free.page.client.system.AuditClient;
@@ -75,6 +76,7 @@ public class PageServiceImpl implements PageService {
     private final MongoTemplate mongoTemplate;
     private final UserNameClient userNameClient;
     private final KnowledgeIndexClient knowledgeIndexClient;
+    private final QualitySampleClient qualitySampleClient;
     private final PageConverter pageConverter;
     private final PageAclService pageAclService;
     private final UserRoleClient userRoleClient;
@@ -502,11 +504,19 @@ public class PageServiceImpl implements PageService {
     }
 
     /**
-     * 事务提交后再回调知识域，避免在数据库事务里发 HTTP，也避免事务回滚后留下错误索引。
+     * 事务提交后再回调知识域与质量域，避免在数据库事务里发 HTTP，也避免事务回滚后留下错误索引。
+     * <p>
+     * 两个回调平行、互不阻塞、都 fail-open：发布这件事已经发生，
+     * 消费方各自去处理；谁失败都不该让发布回滚。
      */
     private void schedulePageIndex(Long pageId, String pageName, Long moduleId,
                                    PageSchemaDoc schema, Integer version) {
-        Runnable callback = () -> knowledgeIndexClient.indexPage(pageId, pageName, moduleId, schema, version);
+        Runnable callback = () -> {
+            knowledgeIndexClient.indexPage(pageId, pageName, moduleId, schema, version);
+            // 发布是比 adoption 更强的信号：adoption 只说明"我保存了"，
+            // 发布说明"我认可它上线"——飞轮筛样本时优先用发布过的。
+            qualitySampleClient.markPublished(pageId);
+        };
         if (TransactionSynchronizationManager.isSynchronizationActive()) {
             TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
                 @Override

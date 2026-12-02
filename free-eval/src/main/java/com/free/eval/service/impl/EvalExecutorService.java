@@ -9,7 +9,7 @@ import com.free.eval.model.document.AiEvalRunTask;
 import com.free.eval.repository.AiEvalRunRepository;
 import com.free.eval.service.EvalAiClient;
 import com.free.eval.service.EvalRenderService;
-import com.free.eval.service.EvalCapabilityRuleService;
+import com.free.eval.service.EvalCaseHealthService;
 import com.free.eval.service.EvalCaseService;
 import com.free.eval.service.EvalPolicyService;
 import com.free.eval.service.EvalRunTaskService;
@@ -52,8 +52,8 @@ public class EvalExecutorService {
 
     private final EvalRunTaskService taskService;
     private final EvalCaseService caseService;
+    private final EvalCaseHealthService caseHealthService;
     private final EvalPolicyService policyService;
-    private final EvalCapabilityRuleService capabilityRuleService;
     private final EvalAiClient aiClient;
     private final EvalRenderService renderService;
     private final boolean renderEnabled;
@@ -68,8 +68,8 @@ public class EvalExecutorService {
     public EvalExecutorService(
             EvalRunTaskService taskService,
             EvalCaseService caseService,
+            EvalCaseHealthService caseHealthService,
             EvalPolicyService policyService,
-            EvalCapabilityRuleService capabilityRuleService,
             EvalAiClient aiClient,
             EvalRenderService renderService,
             @Value("${eval.render.enabled:false}") boolean renderEnabled,
@@ -78,8 +78,8 @@ public class EvalExecutorService {
             @Value("${eval.runner.enabled:true}") boolean enabled) {
         this.taskService = taskService;
         this.caseService = caseService;
+        this.caseHealthService = caseHealthService;
         this.policyService = policyService;
-        this.capabilityRuleService = capabilityRuleService;
         this.aiClient = aiClient;
         this.renderService = renderService;
         this.renderEnabled = renderEnabled;
@@ -162,11 +162,20 @@ public class EvalExecutorService {
 
         String runId = LocalDateTime.now().format(RUN_ID_FORMAT);
         List<Map<String, Object>> samples = resolveSamples(claimed);
+        // 0 条样本必须**明确失败**，不能"成功地跑完 0 条" ——
+        // 后者会让任务显示 succeeded、看板上一切正常，实际什么都没测。
+        // 实测踩到过：拆表后 samples 形态从 JsonNode 变成 List，执行器不认，
+        // 于是 total=0 却报成功，只有去翻库才发现那次的 run 是空的。
+        if (samples.isEmpty()) {
+            String reason = describeEmptySamples(claimed);
+            taskService.report(taskId, runnerId, Map.of("status", "failed",
+                    "error", reason, "stage", EvalStage.DONE, "stageText", "无可跑用例"));
+            log.warn("评测任务无可跑用例 taskId={}: {}", taskId, reason);
+            return;
+        }
         Map<String, Object> policy = policyService.activePolicy();
         JsonNode policyNode = evalJson.valueToTree(policy);
         List<String> urlPrefixes = urlPrefixes(policy);
-        // 能力规则一轮只读一次：11 条用例共用同一份，别放进循环里
-        JsonNode capabilityRules = loadCapabilityRules();
 
         taskService.report(taskId, runnerId, Map.of("status", "running", "runId", runId,
                 "total", samples.size(), "done", 0, "stage", EvalStage.GENERATE, "stageText", "开始"));
@@ -191,7 +200,7 @@ public class EvalExecutorService {
             @SuppressWarnings("unchecked")
             JsonNode expect = evalJson.valueToTree(sample.getOrDefault("expect", Map.of()));
             List<EvalJudge.Issue> issues = new ArrayList<>(EvalJudge.judge(
-                    new EvalJudge.Input(runResult, expect, policyNode, urlPrefixes, capabilityRules)));
+                    new EvalJudge.Input(runResult, expect, policyNode, urlPrefixes)));
 
             // full 模式：真渲染一遍，把结果并成 applySmoke 检查项。
             // 这是原来那个"假 full"补上的地方 —— 旧脚本收了 -Mode full 只是声明能力，
@@ -212,9 +221,27 @@ public class EvalExecutorService {
 
         ObjectNode payload = buildPayload(runId, caseResults, lessonMode, policyNode);
         persistRun(runId, payload);
+        // 逐题结果单独落库：健康度（哪道题永远通过）要按题聚合，
+        // 而题目埋在 run 的大 JSON 里根本聚不了。
+        // 旁路：落库失败不影响 run 本身（汇总已在 ai_eval_runs 里）。
+        caseHealthService.recordRun(runId, activeSetVersion(), caseResults);
         taskService.report(taskId, runnerId, Map.of("status", "succeeded", "runId", runId,
                 "done", done, "total", samples.size(), "stage", EvalStage.DONE, "stageText", "完成"));
         log.info("评测完成 runId={} 用例 {} 条，结果已落库", runId, caseResults.size());
+    }
+
+    /** 当前生效题库版本：逐题结果要带上它，否则题目改过后跨版本通过率会被混算 */
+    private String activeSetVersion() {
+        try {
+            Object view = caseService.activeSetView();
+            if (view instanceof Map<?, ?> map) {
+                Object version = map.get("version");
+                return version == null ? null : String.valueOf(version);
+            }
+        } catch (RuntimeException e) {
+            log.debug("取生效题库版本失败: {}", e.getMessage());
+        }
+        return null;
     }
 
     /**
@@ -357,12 +384,35 @@ public class EvalExecutorService {
         return value instanceof List<?> list ? list.size() : 0;
     }
 
-    private List<Map<String, Object>> resolveSamples(Map<String, Object> claimed) {        Map<String, Object> active = caseService.activeSetView();
+    /**
+     * 从生效题库取出本次要跑的样本。
+     * <p>
+     * ⚠️ {@code samples} 有两种形态，**两种都要认**：
+     * <ul>
+     *   <li>{@code JsonNode}（旧实现：题库整份存 samplesJson，读出来是 JSON 节点）；</li>
+     *   <li>{@code List<Map>}（新实现：题目拆成独立文档后，服务直接返回列表）。</li>
+     * </ul>
+     * 只判 {@code JsonNode} 的话，新实现会静默取到 0 条样本 ——
+     * run 会"成功"跑完但 total=0，看板上一切正常，实际什么都没测。
+     * 这个坑实测踩到过（2026-12-02 拆表后第一次跑评测）。
+     */
+    @SuppressWarnings("unchecked")
+    private List<Map<String, Object>> resolveSamples(Map<String, Object> claimed) {
+        Map<String, Object> active = caseService.activeSetView();
         Object raw = active == null ? null : active.get("samples");
         List<Map<String, Object>> all = new ArrayList<>();
         if (raw instanceof JsonNode node && node.isArray()) {
             for (JsonNode item : node) {
                 all.add(evalJson.mapper().convertValue(item, Map.class));
+            }
+        } else if (raw instanceof List<?> list) {
+            for (Object item : list) {
+                if (item instanceof Map<?, ?> map) {
+                    all.add((Map<String, Object>) map);
+                } else if (item != null) {
+                    // 混合形态（List<JsonNode>）：逐个转
+                    all.add(evalJson.mapper().convertValue(item, Map.class));
+                }
             }
         }
         Object caseIds = claimed.get("caseIds");
@@ -375,7 +425,40 @@ public class EvalExecutorService {
             all.stream().filter(s -> target.equals(String.valueOf(s.get("id")))).findFirst()
                     .ifPresent(picked::add);
         }
-        return picked.isEmpty() ? all : picked;
+        // 指定的 caseId 一条都没命中时，**不能**退化成"跑全量" ——
+        // 那会用一整套题去跑一次本该只跑一条的请求，白烧 token 且结果无法归因。
+        // 宁可返回空并在上层报"没有可跑的用例"。
+        return picked;
+    }
+
+    /**
+     * 0 条样本时给一句能直接定位原因的话。
+     * <p>
+     * 三种成因完全不同，混成一句"没有用例"会让人挨个去猜：
+     * <ul>
+     *   <li>题库里没有生效版本；</li>
+     *   <li>生效版本里没有 active 的题；</li>
+     *   <li>指定了 caseIds 但一条都没命中（题被删/被禁用/id 写错）。</li>
+     * </ul>
+     */
+    private String describeEmptySamples(Map<String, Object> claimed) {
+        Object version = null;
+        try {
+            Map<String, Object> active = caseService.activeSetView();
+            version = active == null ? null : active.get("version");
+        } catch (RuntimeException e) {
+            return "读取题库失败：" + e.getMessage();
+        }
+        Object caseIds = claimed.get("caseIds");
+        boolean explicit = caseIds instanceof List<?> list && !list.isEmpty();
+        if (version == null) {
+            return "没有生效题库版本：先 POST /api/ai/eval/cases/sets 建一版并激活";
+        }
+        if (explicit) {
+            return "指定的 caseIds 在题库 " + version + " 里一条都没命中"
+                    + "（可能已被删除或禁用）：" + caseIds;
+        }
+        return "题库 " + version + " 里没有 active 的题目";
     }
 
     /** 按历史脚本的请求形状构造：scene + message + context{pageSchema, moduleId, locale} */
@@ -415,24 +498,6 @@ public class EvalExecutorService {
         schema.put("dicts", Map.of());
         schema.put("version", 1);
         return schema;
-    }
-
-    /**
-     * 读取当前生效的能力规则。
-     * <p>
-     * 读不到返回 {@code null}，由 {@code EvalJudge} 产出一条整体提示 ——
-     * 不在这里逐标签补假结果，也不静默当作"没有能力断言"：
-     * 后者正是 {@code expect.capabilities} 之前"写了却零结果"的原因。
-     * <p>
-     * 这里刻意**不缓存**：规则改动后要能立刻生效，而它一轮只读一次，成本可忽略。
-     */
-    private JsonNode loadCapabilityRules() {
-        try {
-            return capabilityRuleService.rulesOf(null);
-        } catch (RuntimeException e) {
-            log.warn("读取能力规则失败，本次不判能力断言: {}", e.getMessage());
-            return null;
-        }
     }
 
     private Map<String, Object> toCaseResult(String caseId, Map<String, Object> sample,

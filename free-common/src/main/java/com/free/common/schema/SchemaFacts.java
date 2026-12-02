@@ -1,8 +1,9 @@
-package com.free.eval.support;
+package com.free.common.schema;
 
 import com.fasterxml.jackson.databind.JsonNode;
 
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -527,5 +528,98 @@ public final class SchemaFacts {
 
     public List<String> knownApiSnippets() {
         return knownApiSnippets;
+    }
+
+    // ---------------------------------------------------------------- 序列化
+
+    /**
+     * 序列化成 Map，用于落库（{@code ai_gen_samples.aiFactsJson}）。
+     * <p>
+     * <b>为什么存 facts 而不是整份 schema</b>：facts 约 300 字节，两份 schema 约 15KB。
+     * 这张表要被批量扫描（{@code findTop2000}），存大字段会成为瓶颈。
+     * <p>
+     * <b>为什么只存派生字段，不存 {@code strings} / {@code rawPayloadText}</b>：
+     * 那两项是给 {@code field:*} / {@code metrics} 这类**判定时**用的，
+     * 捕获阶段不需要，且体积大（strings 可能是几 KB）。捕获只需要"结构长什么样"。
+     */
+    public Map<String, Object> toMap() {
+        Map<String, Object> map = new LinkedHashMap<>();
+        map.put("types", new ArrayList<>(types));
+        map.put("typeCounts", new LinkedHashMap<>(typeCounts));
+        map.put("childPairs", new ArrayList<>(childPairs));
+        map.put("seriesTypes", new ArrayList<>(seriesTypes));
+        map.put("apiUrls", new ArrayList<>(apiUrls));
+        map.put("dataSourceCodes", new ArrayList<>(dataSourceCodes));
+        map.put("dictTypes", new ArrayList<>(dictTypes));
+        map.put("variableCodes", new ArrayList<>(variableCodes));
+        map.put("declaredVariableCodes", new ArrayList<>(declaredVariableCodes));
+        map.put("styleKeys", new ArrayList<>(styleKeys));
+        map.put("columnCount", columnCount);
+        map.put("tableProColumnCount", tableProColumnCount);
+        map.put("dataComponents", dataComponents);
+        map.put("boundDataComponents", boundDataComponents);
+        map.put("selectWithOptions", selectWithOptions);
+        map.put("selectWithOptionsLoose", selectWithOptionsLoose);
+        map.put("dataCardCount", dataCardCount);
+        map.put("chartGrids", chartGrids);
+        return map;
+    }
+
+    /**
+     * 从 {@link #toMap()} 的产物还原。
+     * <p>
+     * 只还原"结构"部分；{@code strings} / {@code rawPayloadText} / {@code knownApiSnippets}
+     * 不进序列化，所以还原出来的对象**不能用于 {@code field:*} / {@code metrics} 判定**。
+     * 它的用途只有一个：跟另一份 facts 做差分（{@code SchemaDiff}），
+     * 以及从最终版派生断言 —— 两者都只依赖结构。
+     */
+    @SuppressWarnings("unchecked")
+    public static SchemaFacts fromMap(Map<String, Object> map) {
+        SchemaFacts facts = new SchemaFacts();
+        if (map == null || map.isEmpty()) {
+            return facts;
+        }
+        facts.types.addAll(strings(map.get("types")));
+        Object counts = map.get("typeCounts");
+        if (counts instanceof Map<?, ?> raw) {
+            raw.forEach((key, value) -> {
+                if (key != null && value instanceof Number number) {
+                    facts.typeCounts.put(String.valueOf(key), number.intValue());
+                }
+            });
+        }
+        facts.childPairs.addAll(strings(map.get("childPairs")));
+        facts.seriesTypes.addAll(strings(map.get("seriesTypes")));
+        facts.apiUrls.addAll(strings(map.get("apiUrls")));
+        facts.dataSourceCodes.addAll(strings(map.get("dataSourceCodes")));
+        facts.dictTypes.addAll(strings(map.get("dictTypes")));
+        facts.variableCodes.addAll(strings(map.get("variableCodes")));
+        facts.declaredVariableCodes.addAll(strings(map.get("declaredVariableCodes")));
+        facts.styleKeys.addAll(strings(map.get("styleKeys")));
+        facts.columnCount = intOf(map.get("columnCount"));
+        facts.tableProColumnCount = intOf(map.get("tableProColumnCount"));
+        facts.dataComponents = intOf(map.get("dataComponents"));
+        facts.boundDataComponents = intOf(map.get("boundDataComponents"));
+        facts.selectWithOptions = intOf(map.get("selectWithOptions"));
+        facts.selectWithOptionsLoose = intOf(map.get("selectWithOptionsLoose"));
+        facts.dataCardCount = intOf(map.get("dataCardCount"));
+        facts.chartGrids = intOf(map.get("chartGrids"));
+        return facts;
+    }
+
+    private static List<String> strings(Object raw) {
+        List<String> result = new ArrayList<>();
+        if (raw instanceof Collection<?> collection) {
+            for (Object item : collection) {
+                if (item != null && !String.valueOf(item).isBlank()) {
+                    result.add(String.valueOf(item));
+                }
+            }
+        }
+        return result;
+    }
+
+    private static int intOf(Object raw) {
+        return raw instanceof Number number ? number.intValue() : 0;
     }
 }

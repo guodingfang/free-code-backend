@@ -179,6 +179,36 @@ public class EvalRemoteClient {
         return data != null && data.isObject() ? data : null;
     }
 
+    /**
+     * 把一条候选题写进题库（`/api/ai/eval/cases/save`）。
+     * <p>
+     * 只有人点了 {@code accept} 才会走到这里 —— 派生是机器做的，
+     * 但"这条该不该考"是判断题，机器不替团队决定。
+     *
+     * @return 落库后的题目（含题库生成的 id）；失败返回 null
+     */
+    public JsonNode saveCase(String version, Map<String, Object> sample) {
+        if (version == null || version.isBlank() || sample == null) {
+            return null;
+        }
+        Map<String, Object> body = new java.util.LinkedHashMap<>();
+        body.put("version", version);
+        body.put("sample", sample);
+        JsonNode payload = post("/api/ai/eval/cases/save", body);
+        JsonNode data = payload == null ? null : payload.path("data");
+        return data != null && data.isObject() ? data : null;
+    }
+
+    /** 当前生效题库版本号；取不到返回 null */
+    public String activeCaseSetVersion() {
+        JsonNode body = get("/api/ai/eval/cases/active");
+        if (body == null) {
+            return null;
+        }
+        String version = body.path("data").path("version").asText("");
+        return version.isBlank() ? null : version;
+    }
+
     private JsonNode post(String path, Map<String, Object> body) {
         try {
             org.springframework.http.HttpHeaders headers = new org.springframework.http.HttpHeaders();

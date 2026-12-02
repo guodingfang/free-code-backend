@@ -64,6 +64,21 @@ public class ExemplarReporter {
      * @param moduleId 模块 id，可空（带上后检索时同模块范例会加权）
      */
     public void report(String prompt, JsonNode schema, String scene, int errors, Long moduleId) {
+        report(prompt, schema, scene, errors, moduleId, null);
+    }
+
+    /**
+     * 上报一条范例，并带上来源。
+     * <p>
+     * <b>为什么必须带 source</b>：实测 172 条里 101 条是评测跑出来的
+     * （去重后只有 11 个需求，就是现有题库那 11 条题被反复跑了多轮）。
+     * 不区分来源时这个池子看起来「很丰富」，实际全是复制品，
+     * few-shot 检索也会被这些复制品占满。
+     *
+     * @param source {@code user} / {@code eval}；为空时由知识域按 sourceRunId 兜底推断
+     */
+    public void report(String prompt, JsonNode schema, String scene, int errors,
+                       Long moduleId, String source) {
         try {
             if (errors > 0) {
                 return;
@@ -94,6 +109,9 @@ public class ExemplarReporter {
             item.put("scene", scene);
             if (moduleId != null) {
                 item.put("moduleId", moduleId);
+            }
+            if (StringUtils.hasText(source)) {
+                item.put("source", source);
             }
             Map<String, Object> body = new LinkedHashMap<>();
             body.put("items", List.of(item));

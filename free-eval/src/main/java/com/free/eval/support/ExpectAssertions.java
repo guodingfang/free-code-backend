@@ -1,6 +1,7 @@
 package com.free.eval.support;
 
 import com.fasterxml.jackson.databind.JsonNode;
+import com.free.common.schema.SchemaFacts;
 import com.fasterxml.jackson.databind.node.JsonNodeFactory;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 

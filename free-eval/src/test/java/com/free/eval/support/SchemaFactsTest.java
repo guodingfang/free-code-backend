@@ -1,6 +1,7 @@
 package com.free.eval.support;
 
 import com.fasterxml.jackson.databind.JsonNode;
+import com.free.common.schema.SchemaFacts;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.Test;
 
@@ -178,16 +179,5 @@ class SchemaFactsTest {
     void verbsWhitelistMatchesImplementation() {
         assertThat(CapabilityRuleEngine.verbs()).hasSize(20)
                 .contains("assert.hasType", "assert.apiContains", "assert.forbidInventedApis");
-    }
-
-    /** runAll 遇到用例声明的能力标签在库里不存在时，必须暴露而不是静默跳过 */
-    @Test
-    void runAllReportsMissingCapability() throws Exception {
-        Map<String, List<CapabilityRuleEngine.Check>> result = CapabilityRuleEngine.runAll(
-                mapper.readTree("{}"), List.of("filter"), facts());
-
-        assertThat(result).containsKey("filter");
-        assertThat(result.get("filter").get(0).ok()).isFalse();
-        assertThat(result.get("filter").get(0).detail()).contains("没有这个标签");
     }
 }

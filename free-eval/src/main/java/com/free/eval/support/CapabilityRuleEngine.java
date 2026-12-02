@@ -1,6 +1,7 @@
 package com.free.eval.support;
 
 import com.fasterxml.jackson.databind.JsonNode;
+import com.free.common.schema.SchemaFacts;
 
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
@@ -80,32 +81,6 @@ public final class CapabilityRuleEngine {
             }
         }
         return true;
-    }
-
-    /**
-     * 执行整份规则：{@code {capability: {checks: [...]}}}。
-     *
-     * @param capabilities 该用例声明具备的能力标签；为空表示不做能力断言（返回空结果）
-     * @return capability → 逐条结果
-     */
-    public static Map<String, List<Check>> runAll(JsonNode rules, List<String> capabilities,
-                                                  SchemaFacts facts) {
-        Map<String, List<Check>> result = new LinkedHashMap<>();
-        if (rules == null || !rules.isObject() || capabilities == null || capabilities.isEmpty()) {
-            return result;
-        }
-        for (String capability : capabilities) {
-            JsonNode rule = rules.get(capability);
-            if (rule == null) {
-                // 用例声明了库里没有的能力标签：这本身是配置错误，必须暴露出来，
-                // 否则"能力没被测"会静默发生（看起来全通过，其实什么都没验）。
-                result.put(capability, List.of(
-                        new Check("capability", false, "能力规则库里没有这个标签: " + capability)));
-                continue;
-            }
-            result.put(capability, run(rule.get("checks"), facts));
-        }
-        return result;
     }
 
     // ------------------------------------------------------------------ 动词实现

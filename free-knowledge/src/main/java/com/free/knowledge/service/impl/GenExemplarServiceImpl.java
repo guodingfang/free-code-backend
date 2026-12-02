@@ -107,6 +107,10 @@ public class GenExemplarServiceImpl implements GenExemplarService {
         doc.setPrompt(prompt.length() > PROMPT_MAX_CHARS ? prompt.substring(0, PROMPT_MAX_CHARS) : prompt);
         doc.setModuleId(asLong(item.get("moduleId"), extracted.moduleId()));
         doc.setSourceRunId(text(item.get("sourceRunId")));
+        // 来源必须记：实测 172 条里 101 条是评测跑出来的（去重后只有 11 个需求，
+        // 就是现有题库那 11 条题被反复跑了多轮）。不区分来源时这个池子看起来"很丰富"，
+        // 实际全是复制品 —— few-shot 检索也会被这些复制品占满。
+        doc.setSource(sourceOf(item));
         doc.setScene(text(item.get("scene")));
         doc.setSummary(extracted.summary());
         doc.setElementTypes(extracted.elementTypes());
@@ -123,6 +127,23 @@ public class GenExemplarServiceImpl implements GenExemplarService {
         doc.setCreatedAt(LocalDateTime.now());
         repository.save(doc);
         return true;
+    }
+
+    /**
+     * 来源：上报方显式给的优先，否则按 sourceRunId 推断。
+     * <p>
+     * 无 {@code source} 字段时按 {@code sourceRunId} 兜底的理由：
+     * 真实用户生成由 Agent 发起，一定带 runId；free-eval 直接调生成接口，不带。
+     * 两者都缺时给 {@code unknown} —— 编一个 {@code user} 会让统计虚高。
+     */
+    private static String sourceOf(Map<String, Object> item) {
+        String declared = text(item.get("source"));
+        if (GenExemplarDoc.SOURCE_USER.equals(declared)
+                || GenExemplarDoc.SOURCE_EVAL.equals(declared)) {
+            return declared;
+        }
+        String runId = text(item.get("sourceRunId"));
+        return StringUtils.hasText(runId) ? GenExemplarDoc.SOURCE_USER : GenExemplarDoc.SOURCE_UNKNOWN;
     }
 
     /**
@@ -248,18 +269,36 @@ public class GenExemplarServiceImpl implements GenExemplarService {
             List<GenExemplarDoc> all = repository.findByEnabledTrueOrderByQualityDesc();
             Set<Long> modules = new HashSet<>();
             long hits = 0;
+            // 按来源分：这个数直接决定 few-shot 检索里"真人有几条可选"。
+            // 不分的时候，172 条看起来很多，但去重后只有 11 个需求（全是评测跑出来的）。
+            Map<String, Integer> bySource = new LinkedHashMap<>();
+            bySource.put(GenExemplarDoc.SOURCE_USER, 0);
+            bySource.put(GenExemplarDoc.SOURCE_EVAL, 0);
+            bySource.put(GenExemplarDoc.SOURCE_UNKNOWN, 0);
+            Set<String> distinctPrompts = new HashSet<>();
             for (GenExemplarDoc doc : all) {
                 if (doc.getModuleId() != null) {
                     modules.add(doc.getModuleId());
                 }
                 hits += doc.getHitCount() == null ? 0 : doc.getHitCount();
+                String source = doc.getSource() == null
+                        ? GenExemplarDoc.SOURCE_UNKNOWN : doc.getSource();
+                bySource.merge(source, 1, Integer::sum);
+                if (doc.getPrompt() != null && !doc.getPrompt().isBlank()) {
+                    distinctPrompts.add(doc.getPrompt());
+                }
             }
             result.put("exemplarCount", all.size());
+            // 去重后的需求数：它与 exemplarCount 的差距就是"重复率"
+            result.put("distinctPrompts", distinctPrompts.size());
+            result.put("bySource", bySource);
             result.put("moduleCount", modules.size());
             result.put("hitTotal", hits);
         } catch (RuntimeException e) {
             log.warn("范例池统计失败: {}", e.getMessage());
             result.put("exemplarCount", 0);
+            result.put("distinctPrompts", 0);
+            result.put("bySource", Map.of());
             result.put("moduleCount", 0);
             result.put("hitTotal", 0);
         }

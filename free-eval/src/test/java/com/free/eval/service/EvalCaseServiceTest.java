@@ -1,14 +1,17 @@
 package com.free.eval.service;
 
-import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
-import com.fasterxml.jackson.databind.node.ObjectNode;
+import com.free.eval.model.document.AiEvalCase;
 import com.free.eval.model.document.AiEvalCaseSet;
+import com.free.eval.repository.AiEvalCaseRepository;
 import com.free.eval.repository.AiEvalCaseSetRepository;
 import com.free.eval.service.impl.EvalCaseServiceImpl;
 import org.junit.jupiter.api.Test;
 
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -19,149 +22,251 @@ import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
 /**
- * 单条用例的增删（前端编辑入口的后端支撑）。
+ * 题库：版本 + 题目（拆表后）。
  * <p>
- * 重点锁住两条「宁可报错也不产出坏数据」的规则：
- * 没有需求原文的用例测不出任何东西；删空用例集会让「生效版本」看起来正常但其实不可用。
+ * 与旧测试的差别：不再验证"samplesJson 这坨字符串怎么写"，
+ * 而是验证**题目粒度**的行为 —— 增删改、启用/禁用、版本归属。
  */
 class EvalCaseServiceTest {
 
-    private final AiEvalCaseSetRepository repository = mock(AiEvalCaseSetRepository.class);
-    private final ObjectMapper mapper = new ObjectMapper();
-    private final EvalCaseServiceImpl service =
-            new EvalCaseServiceImpl(repository, mapper);
+    private static final ObjectMapper MAPPER = new ObjectMapper();
 
-    private AiEvalCaseSet setWith(String version, String samplesJson) {
+    private final AiEvalCaseSetRepository setRepository = mock(AiEvalCaseSetRepository.class);
+    private final AiEvalCaseRepository caseRepository = mock(AiEvalCaseRepository.class);
+
+    /** 内存里的表，模拟仓储行为 */
+    private final Map<String, AiEvalCaseSet> sets = new LinkedHashMap<>();
+    private final Map<String, AiEvalCase> cases = new LinkedHashMap<>();
+
+    private EvalCaseServiceImpl service() {
+        when(setRepository.findByVersion(anyString()))
+                .thenAnswer(inv -> Optional.ofNullable(sets.get(inv.getArgument(0))));
+        when(setRepository.findFirstByActiveTrueOrderByUpdatedAtDesc())
+                .thenAnswer(inv -> sets.values().stream()
+                        .filter(s -> Boolean.TRUE.equals(s.getActive()))
+                        .findFirst());
+        when(setRepository.findAllByOrderByCreatedAtDesc())
+                .thenAnswer(inv -> new ArrayList<>(sets.values()));
+        when(setRepository.save(any(AiEvalCaseSet.class))).thenAnswer(inv -> {
+            AiEvalCaseSet set = inv.getArgument(0);
+            if (set.getId() == null) {
+                set.setId("set-" + (sets.size() + 1));
+            }
+            sets.put(set.getVersion(), set);
+            return set;
+        });
+
+        when(caseRepository.findById(anyString()))
+                .thenAnswer(inv -> Optional.ofNullable(cases.get(inv.getArgument(0))));
+        when(caseRepository.findBySetVersionOrderByIdAsc(anyString()))
+                .thenAnswer(inv -> cases.values().stream()
+                        .filter(c -> inv.getArgument(0).equals(c.getSetVersion()))
+                        .toList());
+        when(caseRepository.findBySetVersionAndStatusOrderByIdAsc(anyString(), anyString()))
+                .thenAnswer(inv -> cases.values().stream()
+                        .filter(c -> inv.getArgument(0).equals(c.getSetVersion()))
+                        .filter(c -> inv.getArgument(1).equals(c.getStatus()))
+                        .toList());
+        when(caseRepository.countBySetVersion(anyString()))
+                .thenAnswer(inv -> cases.values().stream()
+                        .filter(c -> inv.getArgument(0).equals(c.getSetVersion())).count());
+        when(caseRepository.countBySetVersionAndStatus(anyString(), anyString()))
+                .thenAnswer(inv -> cases.values().stream()
+                        .filter(c -> inv.getArgument(0).equals(c.getSetVersion()))
+                        .filter(c -> inv.getArgument(1).equals(c.getStatus())).count());
+        when(caseRepository.save(any(AiEvalCase.class))).thenAnswer(inv -> {
+            AiEvalCase item = inv.getArgument(0);
+            cases.put(item.getId(), item);
+            return item;
+        });
+        org.mockito.Mockito.doAnswer(inv -> {
+            cases.remove((String) inv.getArgument(0));
+            return null;
+        }).when(caseRepository).deleteById(anyString());
+
+        return new EvalCaseServiceImpl(setRepository, caseRepository, MAPPER);
+    }
+
+    private void givenSet(String version, boolean active) {
         AiEvalCaseSet set = new AiEvalCaseSet();
-        set.setId("id-1");
+        set.setId("set-" + version);
         set.setVersion(version);
-        set.setSamplesJson(samplesJson);
-        set.setSampleCount(2);
-        set.setActive(Boolean.TRUE);
-        return set;
+        set.setActive(active);
+        sets.put(version, set);
     }
 
-    private ObjectNode sample(String id, String prompt) {
-        ObjectNode node = mapper.createObjectNode();
-        node.put("id", id);
-        node.put("name", "用例 " + id);
-        if (prompt != null) {
-            node.put("prompt", prompt);
+    private static com.fasterxml.jackson.databind.JsonNode json(String text) {
+        try {
+            return MAPPER.readTree(text);
+        } catch (Exception e) {
+            throw new IllegalStateException(e);
         }
-        return node;
     }
 
-    private void givenActive(String samplesJson) {
-        AiEvalCaseSet set = setWith("p2-test", samplesJson);
-        when(repository.findFirstByActiveTrueOrderByUpdatedAtDesc()).thenReturn(Optional.of(set));
-        when(repository.findByVersion(anyString())).thenReturn(Optional.of(set));
-        when(repository.save(any(AiEvalCaseSet.class))).thenAnswer(inv -> inv.getArgument(0));
+    // ------------------------------------------------------------------ 版本
+
+    /** 没有生效题库时返回空视图，而不是 null 或抛错 —— "还没建题库"是正常状态 */
+    @Test
+    void emptyWhenNoActiveSet() {
+        Map<String, Object> view = service().activeSetView();
+        assertThat(view.get("version")).isNull();
+        assertThat(view.get("active")).isEqualTo(false);
+        assertThat((List<?>) view.get("samples")).isEmpty();
+        assertThat(view.get("note")).asString().contains("未建题库");
     }
 
     @Test
-    void appendsNewSample() {
-        givenActive("[{\"id\":\"G01\",\"prompt\":\"做一个页面\"}]");
+    void createSetAndActivate() {
+        EvalCaseService service = service();
+        service.createSet("v1", "初版", "admin", true);
+        service.createSet("v2", "第二版", "admin", true);
 
-        var result = service.upsertSample(null, sample("G02", "做一个表格页"), "tester");
-
-        assertThat(result.get("created")).isEqualTo(true);
-        assertThat(result.get("sampleCount")).isEqualTo(2);
-        assertThat(result.get("version")).isEqualTo("p2-test");
+        // 只有一个生效
+        assertThat(sets.get("v1").getActive()).isEqualTo(false);
+        assertThat(sets.get("v2").getActive()).isEqualTo(true);
+        assertThat(service.activeSetView().get("version")).isEqualTo("v2");
     }
 
+    // ------------------------------------------------------------------ 题目
+
+    /** 新增题目：id 自动生成，默认 active */
     @Test
-    void overwritesExistingSampleById() {
-        givenActive("[{\"id\":\"G01\",\"prompt\":\"旧需求\"},{\"id\":\"G02\",\"prompt\":\"另一个\"}]");
+    void upsertCreatesCaseWithDefaults() {
+        EvalCaseService service = service();
+        service.createSet("v1", null, "admin", true);
 
-        var result = service.upsertSample(null, sample("G01", "新需求"), "tester");
+        Map<String, Object> row = service.upsertCase("v1", json("""
+                {"prompt": "做一个持仓明细页，按交易单元和日期查询",
+                 "expect": {"requiredTypes": ["TablePro"], "maxErrors": 0}}
+                """), "admin");
 
-        assertThat(result.get("created")).isEqualTo(false);
-        // 覆盖不新增条数
-        assertThat(result.get("sampleCount")).isEqualTo(2);
+        assertThat(row.get("id")).asString().startsWith("C-");
+        assertThat(row.get("status")).isEqualTo(AiEvalCase.STATUS_ACTIVE);
+        assertThat(row.get("source")).isEqualTo(AiEvalCase.SOURCE_MANUAL);
+        // 没给名字时用需求前 30 字兜底，避免列表里全是空标题
+        assertThat(row.get("name")).asString().contains("做一个持仓明细页");
     }
 
+    /** 同 id 再保存 = 覆盖，不产生第二条 */
     @Test
-    void rejectsSampleWithoutPrompt() {
-        givenActive("[{\"id\":\"G01\",\"prompt\":\"做一个页面\"}]");
+    void upsertSameIdOverwrites() {
+        EvalCaseService service = service();
+        service.createSet("v1", null, "admin", true);
+        Map<String, Object> first = service.upsertCase("v1", json("""
+                {"id": "C-1", "prompt": "做一个表格页", "expect": {"maxErrors": 0}}
+                """), "admin");
+        assertThat(first.get("id")).isEqualTo("C-1");
 
-        assertThatThrownBy(() -> service.upsertSample(null, sample("G03", null), "tester"))
+        service.upsertCase("v1", json("""
+                {"id": "C-1", "prompt": "改过的需求", "expect": {"maxErrors": 0}}
+                """), "admin");
+
+        assertThat(cases).hasSize(1);
+        assertThat(cases.get("C-1").getPrompt()).isEqualTo("改过的需求");
+    }
+
+    /** 版本不存在时不能静默建一个 —— 题目的版本归属必须明确 */
+    @Test
+    void upsertRequiresExistingSet() {
+        assertThatThrownBy(() -> service().upsertCase("nope", json("""
+                {"prompt": "做一个表格页"}
+                """), "admin"))
                 .isInstanceOf(IllegalArgumentException.class)
-                .hasMessageContaining("prompt");
+                .hasMessageContaining("题库版本不存在");
+    }
+
+    /** 禁用题目：不参与评测（samples 里没有），但仍留在库里供历史 run 对上 */
+    @Test
+    void disabledCaseStaysButIsNotEvaluated() {
+        EvalCaseService service = service();
+        service.createSet("v1", null, "admin", true);
+        service.upsertCase("v1", json("""
+                {"id": "C-1", "prompt": "做一个表格页", "expect": {"maxErrors": 0}}
+                """), "admin");
+
+        service.setCaseStatus("C-1", AiEvalCase.STATUS_DISABLED, "admin");
+
+        Map<String, Object> view = service.activeSetView();
+        assertThat((List<?>) view.get("samples")).isEmpty();
+        assertThat(view.get("totalCases")).isEqualTo(1L);
+        // 题目本身还在
+        assertThat(cases).containsKey("C-1");
+        assertThat(cases.get("C-1").getStatus()).isEqualTo(AiEvalCase.STATUS_DISABLED);
     }
 
     @Test
-    void rejectsSampleWithoutId() {
-        givenActive("[{\"id\":\"G01\",\"prompt\":\"做一个页面\"}]");
-
-        assertThatThrownBy(() -> service.upsertSample(null, sample("", "需求"), "tester"))
+    void rejectsUnknownStatus() {
+        EvalCaseService service = service();
+        service.createSet("v1", null, "admin", true);
+        service.upsertCase("v1", json("""
+                {"id": "C-1", "prompt": "做一个表格页"}
+                """), "admin");
+        assertThatThrownBy(() -> service.setCaseStatus("C-1", "archived", "admin"))
                 .isInstanceOf(IllegalArgumentException.class)
-                .hasMessageContaining("id");
+                .hasMessageContaining("active / disabled");
+    }
+
+    /** 删除题目后版本计数跟着降 —— 否则列表上的数字会长期对不上 */
+    @Test
+    void deleteCaseUpdatesCount() {
+        EvalCaseService service = service();
+        service.createSet("v1", null, "admin", true);
+        service.upsertCase("v1", json("""
+                {"id": "C-1", "prompt": "做一个表格页"}
+                """), "admin");
+        service.upsertCase("v1", json("""
+                {"id": "C-2", "prompt": "做一个图表页"}
+                """), "admin");
+
+        service.deleteCase("C-1", "admin");
+
+        assertThat(cases).hasSize(1);
+        assertThat(sets.get("v1").getCaseCount()).isEqualTo(1);
+    }
+
+    /** 允许删光：题库为空是合法状态，执行器会返回 0 样本 */
+    @Test
+    void allowsEmptyCaseSet() {
+        EvalCaseService service = service();
+        service.createSet("v1", null, "admin", true);
+        service.upsertCase("v1", json("{\"id\": \"C-1\", \"prompt\": \"x\"}"), "admin");
+        service.deleteCase("C-1", "admin");
+        assertThat(cases).isEmpty();
+        assertThat(service.activeSetView().get("sampleCount")).isEqualTo(0);
     }
 
     @Test
-    void deletesExistingSample() {
-        givenActive("[{\"id\":\"G01\",\"prompt\":\"a\"},{\"id\":\"G02\",\"prompt\":\"b\"}]");
-
-        var result = service.deleteSample(null, "G01", "tester");
-
-        assertThat(result.get("deleted")).isEqualTo(true);
-        assertThat(result.get("sampleCount")).isEqualTo(1);
-    }
-
-    @Test
-    void refusesToEmptyTheCaseSet() {
-        givenActive("[{\"id\":\"G01\",\"prompt\":\"a\"}]");
-
-        assertThatThrownBy(() -> service.deleteSample(null, "G01", "tester"))
+    void rejectsDeleteUnknownCase() {
+        assertThatThrownBy(() -> service().deleteCase("nope", "admin"))
                 .isInstanceOf(IllegalArgumentException.class)
-                .hasMessageContaining("最后一条");
+                .hasMessageContaining("题目不存在");
+    }
+
+    // ------------------------------------------------------------------ expect
+
+    /** expectNotes 要能存能读 —— 它是"这条断言凭什么"的唯一记录 */
+    @Test
+    void storesExpectNotesAndProvenance() {
+        EvalCaseService service = service();
+        service.createSet("v1", null, "admin", true);
+        service.upsertCase("v1", json("""
+                {"id": "C-1", "prompt": "做一个表格页",
+                 "expect": {"forbiddenTypes": ["Button"], "maxErrors": 0},
+                 "expectNotes": {"forbiddenTypes": "AI 初稿有 3 个 Button，人删光了"},
+                 "source": "sample",
+                 "provenance": {"sampleId": "S-1", "candidateId": "K-1"}}
+                """), "admin");
+
+        Map<String, Object> row = service.caseDetail("C-1");
+        assertThat(row.get("source")).isEqualTo(AiEvalCase.SOURCE_SAMPLE);
+        assertThat(row.get("expectNotes").toString()).contains("人删光了");
+        assertThat(row.get("provenance").toString()).contains("S-1");
     }
 
     @Test
-    void rejectsUnknownSampleOnDelete() {
-        givenActive("[{\"id\":\"G01\",\"prompt\":\"a\"},{\"id\":\"G02\",\"prompt\":\"b\"}]");
-
-        assertThatThrownBy(() -> service.deleteSample(null, "G99", "tester"))
+    void rejectsUnknownCaseOnStatusChange() {
+        assertThatThrownBy(() -> service().setCaseStatus("nope", "active", "admin"))
                 .isInstanceOf(IllegalArgumentException.class)
-                .hasMessageContaining("不存在");
-    }
-
-    /** 库为空时给出可执行的提示，而不是 NPE */
-    @Test
-    void explainsWhenNoActiveCaseSet() {
-        when(repository.findFirstByActiveTrueOrderByUpdatedAtDesc()).thenReturn(Optional.empty());
-
-        assertThatThrownBy(() -> service.upsertSample(null, sample("G01", "需求"), "tester"))
-                .isInstanceOf(IllegalArgumentException.class)
-                .hasMessageContaining("没有生效用例集");
-    }
-
-    /** 解析不了的历史 JSON 不能让保存直接崩：当作空集合继续（结果里会体现） */
-    @Test
-    void toleratesBrokenSamplesJson() {
-        givenActive("not-json");
-
-        var result = service.upsertSample(null, sample("G01", "需求"), "tester");
-
-        assertThat(result.get("sampleCount")).isEqualTo(1);
-        assertThat(result.get("created")).isEqualTo(true);
-    }
-
-    @Test
-    void sumOfSamplesMatchesWrittenJson() throws Exception {
-        givenActive("[{\"id\":\"G01\",\"prompt\":\"a\"}]");
-
-        service.upsertSample(null, sample("G02", "b"), "tester");
-
-        JsonNode captured = null;
-        // 从 mock 的 save 调用里取回真实写入的 JSON，确认条数与数组长度一致
-        var captor = org.mockito.ArgumentCaptor.forClass(AiEvalCaseSet.class);
-        org.mockito.Mockito.verify(repository, org.mockito.Mockito.atLeastOnce()).save(captor.capture());
-        AiEvalCaseSet saved = captor.getValue();
-        captured = mapper.readTree(saved.getSamplesJson());
-        assertThat(captured.size()).isEqualTo(2);
-        assertThat(saved.getSampleCount()).isEqualTo(2);
-        assertThat(List.of("G01", "G02"))
-                .containsExactly(captured.get(0).get("id").asText(), captured.get(1).get("id").asText());
+                .hasMessageContaining("题目不存在");
     }
 }

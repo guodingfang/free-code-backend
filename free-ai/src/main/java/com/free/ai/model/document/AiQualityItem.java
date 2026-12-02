@@ -83,8 +83,16 @@ public class AiQualityItem {
     public static final String SOURCE_AUTO_METRIC = "auto-metric";
     /** 评测失败断言挖出来的 */
     public static final String SOURCE_AUTO_EVAL = "auto-eval";
-    /** 从「改进建议」采纳时转来的 */
+    /** 从「改进建议」采纳时转来的（建议队列已删，仅为历史数据保留） */
     public static final String SOURCE_AUTO_SUGGESTION = "auto-suggestion";
+    /**
+     * 人改动的观察：{@code ai_gen_samples.diff} 跨样本聚类挖出来的。
+     * <p>
+     * 与 {@link #SOURCE_AUTO_METRIC} 的分工是**互补**的：
+     * 那个挖「机器为什么错」（校验器报出来的错），
+     * 这个挖「人为什么不满意」（校验器不报、但人会手动改掉的东西）。
+     */
+    public static final String SOURCE_AUTO_SAMPLE = "auto-sample";
     /** 人手写的 */
     public static final String SOURCE_MANUAL = "manual";
 
