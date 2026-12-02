@@ -4,6 +4,7 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.free.ai.client.page.PageSchemaClient;
 import com.free.ai.model.document.AiGenMetric;
 import com.free.ai.model.document.AiGenSample;
+import com.free.ai.model.document.AiQualityCandidate;
 import com.free.ai.model.document.AiMessageDoc;
 import com.free.ai.repository.AiGenMetricRepository;
 import com.free.ai.repository.AiGenSampleRepository;
@@ -204,6 +205,17 @@ public class SampleCaptureServiceImpl implements SampleCaptureService {
             result.put("captured", true);
             result.put("sampleId", sample.getId());
             result.put("source", AiGenSample.SOURCE_MANUAL);
+            // 带上待审总数：前端登记完可以直接提示「候选已有 N 条」，
+            // 不必等用户去评测页才发现。
+            try {
+                Object counts = candidateService.stats().get("counts");
+                Object pending = counts instanceof java.util.Map<?, ?> map
+                        ? map.get(AiQualityCandidate.STATUS_CANDIDATE) : null;
+                result.put("pendingCandidates", pending == null ? 0 : pending);
+            } catch (RuntimeException e) {
+                // 计数取不到不影响登记结果
+                result.put("pendingCandidates", null);
+            }
             if (candidate != null) {
                 result.put("candidateId", candidate.get("id"));
                 // 直接把派生出的断言也带回去：前端可以当场预览"这题会考什么"，
@@ -211,7 +223,7 @@ public class SampleCaptureServiceImpl implements SampleCaptureService {
                 result.put("expect", candidate.get("expect"));
                 result.put("expectNotes", candidate.get("expectNotes"));
                 result.put("gaps", candidate.get("gaps"));
-                result.put("note", "已派生候选题，去「评测 → 候选题」确认后才会进题库");
+                result.put("note", "已派生候选题，去「评测 → 题库」顶部「待审候选」确认后才会进题库");
             } else {
                 result.put("note", "样本已登记，但未能派生候选（请检查候选列表或日志）");
             }

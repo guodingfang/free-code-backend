@@ -24,7 +24,10 @@ import static org.mockito.Mockito.when;
 class EvalGrowthServiceTest {
 
     private final AiGenMetricRepository repository = mock(AiGenMetricRepository.class);
-    private final EvalGrowthServiceImpl service = new EvalGrowthServiceImpl(repository);
+    private final com.free.ai.repository.AiQualityItemRepository itemRepository =
+            mock(com.free.ai.repository.AiQualityItemRepository.class);
+    private final EvalGrowthServiceImpl service =
+            new EvalGrowthServiceImpl(repository, itemRepository);
 
     private AiGenMetric row(String scene, int errors, String propTypeIssuePath) {
         AiGenMetric metric = new AiGenMetric();

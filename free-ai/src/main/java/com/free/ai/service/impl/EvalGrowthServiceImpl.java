@@ -59,6 +59,8 @@ public class EvalGrowthServiceImpl implements EvalGrowthService {
     private static final int MAX_WINDOW_DAYS = 180;
 
     private final AiGenMetricRepository repository;
+    /** 用来回答「这条高频问题是否已有规则项」 */
+    private final com.free.ai.repository.AiQualityItemRepository itemRepository;
 
     @Override
     public void record(AiGenMetric metric) {
@@ -191,6 +193,9 @@ public class EvalGrowthServiceImpl implements EvalGrowthService {
             // 「具体哪些属性总出错」：按 码+路径 聚合，取前 10。
             // 没有它，统计只能告诉你「有 PROP_TYPE 问题」，说不出改哪里。
             result.put("topIssuePaths", topIssuePaths(rows, 10));
+        // 稳定签名版：类型 + 属性路径，能直接对上 ai_quality_items.dedupKey，
+        // 所以每条都能告诉你「有没有被规则覆盖」。前端应优先用它渲染按钮状态。
+        result.put("topIssueSignatures", topIssueSignatures(rows, 10));
         }
         // 指纹取「主指纹」而不是"最后一条"：同一天里通常混着多个场景
         // （page_generate / page_modify / page_generate_from_plan），
@@ -609,7 +614,82 @@ public class EvalGrowthServiceImpl implements EvalGrowthService {
      *
      * @return {@code [{item, count}]}，item 形如 {@code "PROP_TYPE props.configField"}
      */
-    private static List<Map<String, Object>> topIssuePaths(List<AiGenMetric> rows, int limit) {
+    /**
+     * 高频问题 → 是否已经有规则项覆盖它。
+     * <p>
+     * <b>为什么必须带上「有没有覆盖」</b>：前端在每条问题旁边放了「汇入自成长」按钮，
+     * 但那条问题可能**早就有规则项了**（挖掘器上一轮就挖过了）。
+     * 此时点下去只会「归正」已有项（{@code refreshed++}），待处理不会多出一条 ——
+     * 人看到的就是「点了汇入，自成长里没有增加」，以为功能坏了。
+     * <p>
+     * 实测就是这样：页面上的 {@code UNKNOWN_PROP ... legendPosition} 与自成长里
+     * 「ChartPro 没有 legendPosition 这个属性」是同一条，已经 active 了。
+     * <p>
+     * 所以每个问题都带 {@code covered / itemStatus}，前端据此把按钮换成
+     * 「已在自成长（生效中）」，而不是给一个点不出结果的按钮。
+     */
+    private List<Map<String, Object>> topIssueSignatures(List<AiGenMetric> rows, int limit) {
+        Map<String, Integer> counter = new LinkedHashMap<>();
+        for (AiGenMetric row : rows) {
+            if (!AiGenMetric.OUTCOME_SUCCESS.equals(outcomeOf(row))
+                    || row.getIssueSignatures() == null) {
+                continue;
+            }
+            for (String signature : row.getIssueSignatures()) {
+                if (signature == null || signature.isBlank()) {
+                    continue;
+                }
+                counter.merge(signature, 1, Integer::sum);
+            }
+        }
+        List<Map<String, Object>> result = new ArrayList<>();
+        counter.entrySet().stream()
+                .sorted(Map.Entry.<String, Integer>comparingByValue().reversed())
+                .limit(limit)
+                .forEach(entry -> {
+                    Map<String, Object> item = new LinkedHashMap<>();
+                    // 用稳定签名（类型 + 属性路径）而不是带元素 id 的原始路径：
+                    // id 每次生成都变，按它列出来的"高频"永远只有 1 次
+                    item.put("item", entry.getKey());
+                    item.put("count", entry.getValue());
+                    item.put("dedupKey", "item:metric:" + entry.getKey());
+                    String status = itemStatusOf("item:metric:" + entry.getKey());
+                    item.put("covered", status != null);
+                    item.put("itemStatus", status);
+                    result.add(item);
+                });
+        return result;
+    }
+
+    /** 查这条签名对应的规则项状态；没有则 null */
+    private String itemStatusOf(String dedupKey) {
+        try {
+            return itemRepository.findByDedupKey(dedupKey)
+                    .map(com.free.ai.model.document.AiQualityItem::getStatus)
+                    .orElse(null);
+        } catch (RuntimeException e) {
+            // 查不到不影响列表本身：只是按钮退化成"可汇入"
+            return null;
+        }
+    }
+
+    /**
+     * 高频问题属性（按原始路径列，带「是否已有规则覆盖」）。
+     * <p>
+     * <b>为什么这里要判覆盖</b>：前端在每条问题旁放了「汇入自成长」按钮，
+     * 但那条问题可能**早就有规则项了**。此时点下去只会归正已有项，
+     * 待处理不会多一条 —— 人看到的就是「点了汇入，自成长里没有增加」，以为坏了。
+     * 实测就是：页面上的 {@code UNKNOWN_PROP … legendPosition} 与自成长里
+     * 「ChartPro 没有 legendPosition 这个属性」是同一条，且已 active。
+     * <p>
+     * <b>怎么在不查 schema 的情况下判断覆盖</b>：规则项的 dedupKey 形如
+     * {@code item:metric:UNKNOWN_PROP|ChartPro|config.props.legendPosition}，
+     * 而这里展示的路径形如 {@code UNKNOWN_PROP /elementsMap/el_x/config/props/legendPosition}。
+     * 两者共享「错误码 + 属性路径」，只是中间的类型/元素 id 不同
+     * （元素 id 每次生成都变，类型要查 schema 才知道）。所以按
+     * {@code |code|propPath} 后缀匹配即可 —— 同一属性同一错误码，就是同一条规则。
+     */
+    private List<Map<String, Object>> topIssuePaths(List<AiGenMetric> rows, int limit) {
         Map<String, Integer> counter = new LinkedHashMap<>();
         for (AiGenMetric row : rows) {
             if (!AiGenMetric.OUTCOME_SUCCESS.equals(outcomeOf(row)) || row.getIssuePaths() == null) {
@@ -622,16 +702,74 @@ public class EvalGrowthServiceImpl implements EvalGrowthService {
                 counter.merge(item, 1, Integer::sum);
             }
         }
-        return counter.entrySet().stream()
+        // 现有规则项的 dedupKey 后缀集合：一次取全（条数是个位数到几十）
+        java.util.Set<String> coveredSuffixes = new java.util.HashSet<>();
+        Map<String, String> statusBySuffix = new LinkedHashMap<>();
+        try {
+            for (com.free.ai.model.document.AiQualityItem item : itemRepository.findAll()) {
+                String key = item.getDedupKey();
+                if (key != null && key.startsWith("item:metric:")) {
+                    String suffix = key.substring("item:metric:".length());
+                    // suffix = CODE|Type|propPath → 取首段与末段拼成匹配键
+                    String[] parts = suffix.split("\\|", 3);
+                    if (parts.length == 3) {
+                        String matchKey = parts[0] + "|" + parts[2];
+                        coveredSuffixes.add(matchKey);
+                        statusBySuffix.putIfAbsent(matchKey, item.getStatus());
+                    }
+                }
+            }
+        } catch (RuntimeException e) {
+            // 取不到就当全部未覆盖：按钮退化成"可汇入"，不会误报"已覆盖"
+        }
+        List<Map<String, Object>> result = new ArrayList<>();
+        counter.entrySet().stream()
                 .sorted(Map.Entry.<String, Integer>comparingByValue().reversed())
                 .limit(limit)
-                .map(entry -> {
+                .forEach(entry -> {
                     Map<String, Object> item = new LinkedHashMap<>();
                     item.put("item", entry.getKey());
                     item.put("count", entry.getValue());
-                    return item;
-                })
-                .toList();
+                    String matchKey = matchKeyOf(entry.getKey());
+                    String status = matchKey == null ? null : statusBySuffix.get(matchKey);
+                    item.put("covered", status != null);
+                    item.put("itemStatus", status);
+                    result.add(item);
+                });
+        return result;
+    }
+
+    /**
+     * {@code "UNKNOWN_PROP /elementsMap/el_x/config/props/grids"}
+     * → {@code "UNKNOWN_PROP|config.props.grids"}，与规则项后缀同构。
+     * <p>
+     * 路径归一化与 {@code IssueSignatures.normalizePath} 保持一致：
+     * 去掉 {@code /elementsMap/<id>} 或 {@code /elements/<i>} 前缀，剩余部分用点连接。
+     * 两处规则必须一致，否则「覆盖」永远判不出来。
+     */
+    public static String matchKeyOf(String issuePath) {
+        if (issuePath == null) {
+            return null;
+        }
+        int space = issuePath.indexOf(' ');
+        if (space <= 0) {
+            return null;
+        }
+        String code = issuePath.substring(0, space).trim();
+        String path = issuePath.substring(space + 1).trim();
+        String relative = path;
+        if (relative.startsWith("/elementsMap/")) {
+            int slash = relative.indexOf('/', "/elementsMap/".length());
+            relative = slash < 0 ? "" : relative.substring(slash);
+        } else if (relative.startsWith("/elements/")) {
+            int slash = relative.indexOf('/', "/elements/".length());
+            relative = slash < 0 ? "" : relative.substring(slash);
+        }
+        if (relative.startsWith("/")) {
+            relative = relative.substring(1);
+        }
+        String propPath = relative.isBlank() ? "-" : relative.replace('/', '.');
+        return code + "|" + propPath;
     }
 
     private static int clampDays(int days) {

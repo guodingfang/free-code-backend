@@ -29,7 +29,9 @@ import static org.mockito.Mockito.when;
 class EvalGrowthAdoptionRateTest {
 
     private final AiGenMetricRepository repository = mock(AiGenMetricRepository.class);
-    private final EvalGrowthServiceImpl service = new EvalGrowthServiceImpl(repository);
+    private final com.free.ai.repository.AiQualityItemRepository itemRepository =
+            mock(com.free.ai.repository.AiQualityItemRepository.class);
+    private final EvalGrowthServiceImpl service = new EvalGrowthServiceImpl(repository, itemRepository);
 
     private AiGenMetric metric(String adoption, String outcome) {
         AiGenMetric item = new AiGenMetric();

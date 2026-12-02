@@ -2,6 +2,7 @@ package com.free.ai.service.impl;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.free.ai.client.eval.EvalRemoteClient;
+import com.free.ai.model.document.AiQualityCandidate;
 import com.free.ai.model.document.AiQualityItem;
 import com.free.ai.repository.AiQualityItemRepository;
 import com.free.ai.service.EvalGrowthService;
@@ -66,6 +67,8 @@ public class QualityOverviewServiceImpl implements QualityOverviewService {
     private final AiQualityItemRepository itemRepository;
     /** 人工改动幅度来自协作样本 */
     private final com.free.ai.repository.AiGenSampleRepository sampleRepository;
+    /** 待审候选题数（与规则项是两条通道，必须分开统计） */
+    private final com.free.ai.repository.AiQualityCandidateRepository candidateRepository;
 
     @Override
     public Map<String, Object> overview(int days) {
@@ -280,6 +283,15 @@ public class QualityOverviewServiceImpl implements QualityOverviewService {
             // null 而不是 0：「取不到」与「真的是 0 条」必须能分开，
             // 否则服务异常时总览会显示「待处理 0」，看起来一切正常。
             view.put("items", null);
+        }
+        // 待审候选题：与 items 是**两条完全不同的通道**，必须分开给。
+        // 前端曾在提示里把两者混成一句，人点了「汇入自成长」看不到东西就来问。
+        // 放在总览里还有一个用处：候选题的入口在评测页，总览这边也能看到"有 N 条在等"。
+        try {
+            view.put("candidates", candidateRepository.countByStatus(
+                    AiQualityCandidate.STATUS_CANDIDATE));
+        } catch (RuntimeException e) {
+            view.put("candidates", null);
         }
         try {
             List<Map<String, Object>> tasks = evalRemoteClient.recentTasks(3);

@@ -38,12 +38,14 @@ class QualityUsableThresholdTest {
     private final EvalRemoteClient remoteClient = mock(EvalRemoteClient.class);
     private final com.free.ai.repository.AiGenSampleRepository sampleRepository =
             mock(com.free.ai.repository.AiGenSampleRepository.class);
+    private final com.free.ai.repository.AiQualityCandidateRepository candidateRepository =
+            mock(com.free.ai.repository.AiQualityCandidateRepository.class);
     private final AiQualityItemRepository itemRepository =
             mock(AiQualityItemRepository.class);
 
     private QualityOverviewServiceImpl service() {
         return new QualityOverviewServiceImpl(growthService, remoteClient, itemRepository,
-                sampleRepository);
+                sampleRepository, candidateRepository);
     }
 
     /** 一次可用率 0.85 的评测结果（regression/latest 响应的形状） */
