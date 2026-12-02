@@ -52,6 +52,43 @@ public class CandidateServiceImpl implements CandidateService {
     // ------------------------------------------------------------------ 生成
 
     @Override
+    public Map<String, Object> deriveFromSample(String sampleId) {
+        if (!StringUtils.hasText(sampleId)) {
+            return null;
+        }
+        AiGenSample sample = sampleRepository.findById(sampleId).orElse(null);
+        if (sample == null) {
+            return null;
+        }
+        // 已有候选就返回既有的（幂等）：人重复点「登记为考题」不该堆出多条候选
+        if (StringUtils.hasText(sample.getPromptHash())) {
+            AiQualityCandidate existing = candidateRepository
+                    .findByPromptHash(sample.getPromptHash()).orElse(null);
+            if (existing != null) {
+                return view(existing);
+            }
+        }
+        if (!sample.isPairingOk()) {
+            // 配对不可信时 diff 不代表"人改了什么"，而手工登记本来就没有 diff，
+            // 所以只拦"配错了对"的那种，不拦手工样本。
+            return null;
+        }
+        try {
+            AiQualityCandidate candidate = deriveCandidate(sample);
+            candidateRepository.save(candidate);
+            sample.setStatus(AiGenSample.STATUS_CANDIDATE);
+            sample.setCandidateId(candidate.getId());
+            sample.setUpdatedAt(LocalDateTime.now());
+            sampleRepository.save(sample);
+            log.info("已从样本 {} 立即派生候选 {}", sampleId, candidate.getId());
+            return view(candidate);
+        } catch (RuntimeException e) {
+            log.warn("从样本 {} 派生候选失败: {}", sampleId, e.getMessage());
+            return null;
+        }
+    }
+
+    @Override
     public Map<String, Object> generate(int days, int limit, boolean requireEdited) {
         int window = Math.max(1, Math.min(days <= 0 ? 30 : days, 180));
         int cap = Math.max(1, Math.min(limit <= 0 ? 20 : limit, 100));
@@ -186,10 +223,17 @@ public class CandidateServiceImpl implements CandidateService {
             throw new IllegalStateException("候选已处理（" + candidate.getStatus() + "），不能重复接受");
         }
         String version = evalRemoteClient.activeCaseSetVersion();
+        // 允许人指定目标版本：默认落当前生效版，但也可以先建好 v2 往里攒题、
+        // 攒够了再切 —— 否则「想给下一版加题」就必须先把 v2 设为生效，
+        // 那会让一版空题库短暂变成评测的参照系。
+        String requested = text(overrides, "setVersion", null);
+        if (StringUtils.hasText(requested)) {
+            version = requested;
+        }
         if (!StringUtils.hasText(version)) {
             throw new IllegalStateException(
                     "当前没有生效题库版本：先在评测页建一版（POST /api/ai/eval/cases/sets），"
-                            + "否则候选无处可落");
+                            + "或在 accept 时用 setVersion 指定目标版本");
         }
 
         ObjectNode expect = readObject(candidate.getDerivedExpectJson());

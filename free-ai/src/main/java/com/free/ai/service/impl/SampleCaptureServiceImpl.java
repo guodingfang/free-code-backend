@@ -8,6 +8,7 @@ import com.free.ai.model.document.AiMessageDoc;
 import com.free.ai.repository.AiGenMetricRepository;
 import com.free.ai.repository.AiGenSampleRepository;
 import com.free.ai.repository.AiMessageRepository;
+import com.free.ai.service.CandidateService;
 import com.free.ai.service.SampleCaptureService;
 import com.free.ai.support.AiJson;
 import com.free.common.schema.SchemaDiff;
@@ -19,6 +20,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.util.StringUtils;
 
 import java.time.LocalDateTime;
+import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -40,6 +42,7 @@ public class SampleCaptureServiceImpl implements SampleCaptureService {
     private final AiGenSampleRepository sampleRepository;
     private final AiMessageRepository messageRepository;
     private final AiGenMetricRepository metricRepository;
+    private final CandidateService candidateService;
     private final PageSchemaClient pageSchemaClient;
     private final AiJson aiJson;
 
@@ -185,8 +188,33 @@ public class SampleCaptureServiceImpl implements SampleCaptureService {
             sample.setUpdatedAt(now);
             save(sample);
 
+            // ---- 立即派生候选
+            // 人点「登记为考题」是**明确意图**：他就是在说"这个页面要当考题"。
+            // 如果只落一条样本、等定时扫描或等人去点「生成候选」，
+            // 表现就是"登记完什么都没出现"，他会认为没生效（实测就是这个问题）。
+            // 派生规则与自动扫描完全一致，差别只在"谁来发起"。
+            Map<String, Object> candidate = null;
+            try {
+                candidate = candidateService.deriveFromSample(sample.getId());
+            } catch (RuntimeException e) {
+                // 派生失败不影响登记本身：样本人已经在库里了
+                log.warn("登记后派生候选失败 sample={}: {}", sample.getId(), e.getMessage());
+            }
+
             result.put("captured", true);
             result.put("sampleId", sample.getId());
+            result.put("source", AiGenSample.SOURCE_MANUAL);
+            if (candidate != null) {
+                result.put("candidateId", candidate.get("id"));
+                // 直接把派生出的断言也带回去：前端可以当场预览"这题会考什么"，
+                // 不必再跳一次详情接口
+                result.put("expect", candidate.get("expect"));
+                result.put("expectNotes", candidate.get("expectNotes"));
+                result.put("gaps", candidate.get("gaps"));
+                result.put("note", "已派生候选题，去「评测 → 候选题」确认后才会进题库");
+            } else {
+                result.put("note", "样本已登记，但未能派生候选（请检查候选列表或日志）");
+            }
             return result;
         } catch (RuntimeException e) {
             log.warn("手动登记样本失败 pageId={}: {}", pageId, e.getMessage());
@@ -218,6 +246,59 @@ public class SampleCaptureServiceImpl implements SampleCaptureService {
             result.put("updated", 0);
             return result;
         }
+    }
+
+    @Override
+    public List<Map<String, Object>> list(String source, String status, int limit) {
+        int cap = Math.max(1, Math.min(limit <= 0 ? 50 : limit, 200));
+        List<AiGenSample> rows;
+        try {
+            rows = sampleRepository
+                    .findTop1000ByCreatedAtAfterOrderByCreatedAtDesc(LocalDateTime.now().minusYears(10));
+        } catch (RuntimeException e) {
+            log.warn("读取样本列表失败: {}", e.getMessage());
+            return List.of();
+        }
+        List<Map<String, Object>> result = new ArrayList<>();
+        for (AiGenSample sample : rows) {
+            if (StringUtils.hasText(source) && !source.equals(sample.getSource())) {
+                continue;
+            }
+            if (StringUtils.hasText(status) && !status.equals(sample.getStatus())) {
+                continue;
+            }
+            if (result.size() >= cap) {
+                break;
+            }
+            result.add(view(sample));
+        }
+        return result;
+    }
+
+    /** 样本 → 对外视图（不返回两份 facts 原文，只给摘要与关键判定） */
+    private Map<String, Object> view(AiGenSample sample) {
+        Map<String, Object> row = new LinkedHashMap<>();
+        row.put("id", sample.getId());
+        row.put("pageId", sample.getPageId());
+        row.put("messageId", sample.getMessageId());
+        row.put("traceId", sample.getTraceId());
+        row.put("scene", sample.getScene());
+        row.put("prompt", sample.getPrompt());
+        row.put("source", sample.getSource());
+        row.put("status", sample.getStatus());
+        row.put("adoption", sample.getAdoption());
+        row.put("published", sample.isPublished());
+        row.put("magnitude", sample.getMagnitude());
+        row.put("diffSummary", sample.getDiffSummary());
+        // 有没有初稿决定"能不能派生 negative 断言"，这是人最该看到的一个布尔
+        row.put("hasAiDraft", StringUtils.hasText(sample.getAiFactsJson()));
+        row.put("pairingOk", sample.isPairingOk());
+        row.put("pairingNote", sample.getPairingNote());
+        row.put("aiElementCount", sample.getAiElementCount());
+        row.put("finalElementCount", sample.getFinalElementCount());
+        row.put("candidateId", sample.getCandidateId());
+        row.put("createdAt", sample.getCreatedAt());
+        return row;
     }
 
     @Override

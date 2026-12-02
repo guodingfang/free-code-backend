@@ -1,5 +1,6 @@
 package com.free.ai.service;
 
+import java.util.List;
 import java.util.Map;
 
 /**
@@ -49,4 +50,17 @@ public interface SampleCaptureService {
 
     /** 样本统计（给页面看采集是否真的在跑） */
     Map<String, Object> stats();
+
+    /**
+     * 样本列表（按创建时间倒序）。
+     * <p>
+     * <b>为什么需要它</b>：样本是整条链路的原料，但原来只有 {@link #stats()} 的计数，
+     * 没有任何接口能把它们列出来。于是「登记为考题」之后人看不到任何痕迹，
+     * 只能看到计数 +1 —— 而计数涨了却找不到东西，比不涨更让人困惑。
+     *
+     * @param source 可空：user / eval / manual
+     * @param status 可空：observed / candidate / accepted / rejected
+     * @param limit  最多返回几条（默认 50，上限 200）
+     */
+    List<Map<String, Object>> list(String source, String status, int limit);
 }

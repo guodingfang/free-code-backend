@@ -5,6 +5,7 @@ import com.free.ai.client.eval.EvalRemoteClient;
 import com.free.ai.client.knowledge.ComponentContractProvider;
 import com.free.ai.config.AiProperties;
 import com.free.ai.model.document.AiGenMetric;
+import com.free.ai.model.document.AiQualityCandidate;
 import com.free.ai.model.document.AiQualityItem;
 import com.free.ai.model.document.AiGenSample;
 import com.free.ai.repository.AiGenMetricRepository;
@@ -77,6 +78,8 @@ public class ItemMinerServiceImpl implements ItemMinerService {
     private final ComponentContractProvider contractProvider;
     private final EvalRemoteClient evalRemoteClient;
     private final AiGenSampleRepository sampleRepository;
+    /** 只用来回答「待审候选题有几条」，与规则项是两条链路 */
+    private final com.free.ai.repository.AiQualityCandidateRepository candidateRepository;
     private final AiProperties properties;
 
     @Override
@@ -119,11 +122,34 @@ public class ItemMinerServiceImpl implements ItemMinerService {
 
         Map<String, Object> result = new LinkedHashMap<>();
         result.put("windowDays", window);
+        // ⚠️ 这里产出的**只有「规则项」**（ai_quality_items），不产出候选题。
+        // 候选题来自 `ai_quality_candidates`（由协作样本派生，人确认后进题库），
+        // 是另一条链路 —— 但两者在中文里都曾叫「候选」，导致过真实的误解：
+        // 前端提示「候选在自成长 → 待处理里等人确认」，而待处理其实是规则项，
+        // 用户点了汇入看到「刷新 1」就跑去待处理，发现是 0，以为数据不一致。
+        // 所以：字段名显式带 rules，并把两个数字分开给。
+        result.put("scope", "rules");
         result.put("created", stats.created);
         result.put("refreshed", stats.refreshed);
         result.put("skipped", stats.skipped);
-        result.put("candidates", stats.candidates);
+        // 原 `candidates` 改名：它的真身是「本次触及的聚类数」（含证据不足没成项的）。
+        // 叫 candidates 会让人以为"生成了 N 条候选"。
+        result.put("clusters", stats.candidates);
+        // 挖掘后「待处理规则项」的真实条数：直接回答"待处理里现在有没有东西"，
+        // 前端不必自己再去查一次，也不会把 refreshed 误读成待处理。
+        result.put("pendingAfter", pendingCount());
+        // 待审候选题条数（另一条链路）：有值也不代表规则项进了待处理
+        result.put("candidatesAfter", candidateRepository.countByStatus(
+                AiQualityCandidate.STATUS_CANDIDATE));
         return result;
+    }
+
+    private long pendingCount() {
+        try {
+            return itemRepository.countByStatus(AiQualityItem.STATUS_PENDING);
+        } catch (RuntimeException e) {
+            return -1;
+        }
     }
 
     // ------------------------------------------------------------------ 来源一：线上错误签名

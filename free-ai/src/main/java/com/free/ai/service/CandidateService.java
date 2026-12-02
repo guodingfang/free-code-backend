@@ -20,6 +20,21 @@ import java.util.Map;
 public interface CandidateService {
 
     /**
+     * 从一条样本**立即**派生候选（不等定时扫描）。
+     * <p>
+     * <b>为什么需要它</b>：人点「登记为考题」是一个**明确意图** ——
+     * 他就是在说"这个页面要当考题"。如果只落一条样本、等他去点「生成候选」，
+     * 表现就是"登记完什么都没出现"，他会认为没生效。
+     * <p>
+     * 自动触发（{@link #generate}）与手动触发走**同一套派生规则**，
+     * 差别只在"谁来发起"：自动扫描要过 requireEdited 等闸门，
+     * 手动登记是人的直接指令，直接派生。
+     *
+     * @return 派生的候选；样本不存在或已配错对时返回 {@code null}
+     */
+    Map<String, Object> deriveFromSample(String sampleId);
+
+    /**
      * 从样本生成候选。
      *
      * @param days          观察窗口（天）

@@ -41,6 +41,8 @@ class ItemMinerTest {
             mock(com.free.ai.client.eval.EvalRemoteClient.class);
     private final com.free.ai.repository.AiGenSampleRepository sampleRepository =
             mock(com.free.ai.repository.AiGenSampleRepository.class);
+    private final com.free.ai.repository.AiQualityCandidateRepository candidateRepository =
+            mock(com.free.ai.repository.AiQualityCandidateRepository.class);
     private final AiProperties properties = new AiProperties();
 
     private final Map<String, AiQualityItem> store = new HashMap<>();
@@ -60,7 +62,7 @@ class ItemMinerTest {
         when(sampleRepository.findTop1000ByCreatedAtAfterOrderByCreatedAtDesc(any()))
                 .thenReturn(List.of());
         return new ItemMinerServiceImpl(itemRepository, metricRepository, contractProvider,
-                evalRemoteClient, sampleRepository, properties);
+                evalRemoteClient, sampleRepository, candidateRepository, properties);
     }
 
     /** 构造一份"契约可读"的返回：props schema 给定了才能推出期望类型 */

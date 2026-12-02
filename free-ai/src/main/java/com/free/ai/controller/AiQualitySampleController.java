@@ -10,8 +10,10 @@ import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
+import java.util.List;
 import java.util.Map;
 
 /**
@@ -65,6 +67,20 @@ public class AiQualitySampleController {
     @GetMapping("/stats")
     public R<?> stats() {
         return R.ok(sampleCaptureService.stats());
+    }
+
+    @Operation(summary = "样本列表",
+            description = "按创建时间倒序。query: source（user/eval/manual）、"
+                    + "status（observed/candidate/accepted/rejected）、limit。"
+                    + "**每个样本都带 hasAiDraft** —— 它决定这条能不能派生"
+                    + "「不要有什么」，是判断样本池「有没有料」的唯一判据")
+    @RequirePerm("ai:eval:manage")
+    @GetMapping("/list")
+    public R<?> list(@RequestParam(required = false) String source,
+                     @RequestParam(required = false) String status,
+                     @RequestParam(defaultValue = "50") int limit) {
+        List<Map<String, Object>> rows = sampleCaptureService.list(source, status, limit);
+        return R.ok(Map.of("list", rows, "total", rows.size()));
     }
 
     private static String asText(Object value) {
