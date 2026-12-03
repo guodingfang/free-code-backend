@@ -82,6 +82,19 @@ public class EvalRunTaskServiceImpl implements EvalRunTaskService {
         List<String> caseIds = caseIdsOf(body);
         int repeat = repeatOf(body);
         int total = totalOf(caseIds, repeat, mode);
+        // 两种"跑不了"必须在启动前就说清，而不是留到执行时才发现：
+        //   -1 读不到题库规模；0 题库里没有可跑的题。
+        // 继续往下走会建出一个 total=0/-1 的任务，界面上进度条永远不动。
+        if (total < 0) {
+            throw new IllegalStateException(
+                    "读不到生效题库的可跑题数，无法启动评测。请稍后重试；"
+                            + "若持续失败，检查题库服务与数据库连通性");
+        }
+        if (total == 0) {
+            throw new IllegalStateException(
+                    "生效题库里没有可跑的题，无法启动评测。"
+                            + "先建题库并加题（评测 → 题库），或在页面上指定要跑的用例");
+        }
 
         Map<String, Object> estimate = estimateMap(total, mode);
 
@@ -349,17 +362,57 @@ public class EvalRunTaskServiceImpl implements EvalRunTaskService {
                 && caseIds.equals(readIds(task.getCaseIdsJson()));
     }
 
-    /** 总生成次数 = 用例数 × 重复轮次（每次生成一条结果） */
+    /**
+     * 总生成次数 = 用例数 × 重复轮次（每次生成一条结果）。
+     *
+     * @return {@code -1} 读不到题库规模（未知）；{@code 0} 题库里没有可跑的题；
+     *         其余为真实次数。
+     *         <p>
+     *         <b>原来这里用 {@code Math.max(1, count)}</b>，把"0 题"兜成"1 次"——
+     *         于是预估说"跑 1 次"，真跑起来却一条都不执行（执行器那边会明确失败），
+     *         两边说法矛盾。空题库必须在**预估阶段**就说清，而不是留到执行时才暴露。
+     */
     private int totalOf(List<String> caseIds, int repeat, String mode) {
-        int count = caseIds.size();
+        int count = caseIds == null ? 0 : caseIds.size();
         if (count == 0) {
             count = activeCaseCount();
         }
-        return Math.max(1, count) * repeat;
+        if (count < 0) {
+            return -1;
+        }
+        if (count == 0) {
+            return 0;
+        }
+        return count * repeat;
     }
 
     private Map<String, Object> estimateMap(int total, String mode) {
         Map<String, Object> estimate = new LinkedHashMap<>();
+        if (total < 0) {
+            // 读不到题库规模：三个数字都给 null + 明确原因。
+            // 编一个兜底值（原来是 11）会让"数字偏大，仅作参考"这句提示
+            // 替真实错误背锅 —— 人不会去查为什么偏偏是 11。
+            estimate.put("generations", null);
+            estimate.put("minutes", null);
+            estimate.put("tokens", null);
+            estimate.put("unknown", true);
+            estimate.put("unknownReason", "读不到生效题库的可跑题数，无法预估；"
+                    + "不影响实际执行（执行时按题库真实内容跑）");
+            estimate.put("mode", mode);
+            estimate.put("needsBrowser", AiEvalRunTask.MODE_FULL.equals(mode));
+            return estimate;
+        }
+        if (total == 0) {
+            estimate.put("generations", 0);
+            estimate.put("minutes", 0);
+            estimate.put("tokens", 0);
+            estimate.put("empty", true);
+            estimate.put("emptyReason", "生效题库里没有可跑的题：先建题库、加题并启用，"
+                    + "或者在页面上指定要跑的用例");
+            estimate.put("mode", mode);
+            estimate.put("needsBrowser", AiEvalRunTask.MODE_FULL.equals(mode));
+            return estimate;
+        }
         estimate.put("generations", total);
         // ⚠️ 必须是 int 而不是 long：free-common 的 JacksonConfig 把 Long 全局序列化成字符串
         // （防 JS 大整数精度丢失），于是 Math.round(long) 会让本字段变成 "22"，
@@ -438,17 +491,25 @@ public class EvalRunTaskServiceImpl implements EvalRunTaskService {
                 + "它是后端仓库的独立 Node 进程（scripts/run-eval-runner.ps1），与前端服务无关";
     }
 
+    /**
+     * 生效题库里可跑的题数。
+     * <p>
+     * <b>这里曾经返回写死的 11</b>（注释写「读不到时给个保守值：宁可在预告里多说一点」），
+     * 而"读不到"是因为它按 {@code active.get("samples") instanceof JsonNode} 取长度 ——
+     * 题库拆表后 samples 变成了 {@code List<Map>}，于是**每一次**都判成读不到，
+     * 任何题库规模都显示 11 次。题库 2 题时偏大 5 倍，题库 20 题时又偏小 ——
+     * 而且界面上那句"数字偏大，仅作参考"让人以为这是刻意的保守估计，不会去查。
+     * <p>
+     * 现在走 {@link EvalCaseService#activeCaseCount()}（直接查表 count），
+     * 并且读不到时如实返回 -1，由上层显示"无法预估"。
+     */
     private int activeCaseCount() {
         try {
-            Map<String, Object> active = evalCaseService.activeSetView();
-            if (active != null && active.get("samples") instanceof JsonNode samples) {
-                return samples.size();
-            }
+            return evalCaseService.activeCaseCount();
         } catch (RuntimeException e) {
-            log.warn("读取生效用例集条数失败，按 11 估算: {}", e.getMessage());
+            log.warn("读取生效题库可跑题数失败: {}", e.getMessage());
+            return -1;
         }
-        // 读不到时给个保守值：宁可在预告里多说一点
-        return 11;
     }
 
     private static String normalizeMode(String mode) {

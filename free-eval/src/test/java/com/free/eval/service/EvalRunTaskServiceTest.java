@@ -42,19 +42,16 @@ class EvalRunTaskServiceTest {
         when(repository.save(any(AiEvalRunTask.class))).thenAnswer(inv -> inv.getArgument(0));
     }
 
+    /**
+     * 题库规模现在走 {@code activeCaseCount()}（直接查表 count），
+     * 不再让调用方去数 {@code activeSetView().samples}。
+     * <p>
+     * <b>这个改动是修 bug 的结果</b>：原来按 {@code samples instanceof JsonNode}
+     * 取长度，题库拆表后 samples 变成 {@code List<Map>}，判成"读不到"，
+     * 于是任何题库规模都返回写死的 11 次预估。
+     */
     private void givenActiveCaseSet(int count) {
-        ObjectNode samples = objectMapper.createObjectNode();
-        Map<String, Object> view = new LinkedHashMap<>();
-        view.put("samples", buildArray(count));
-        when(evalCaseService.activeSetView()).thenReturn(view);
-    }
-
-    private com.fasterxml.jackson.databind.JsonNode buildArray(int count) {
-        var array = objectMapper.createArrayNode();
-        for (int i = 0; i < count; i++) {
-            array.addObject().put("id", "P2-G" + i);
-        }
-        return array;
+        when(evalCaseService.activeCaseCount()).thenReturn(count);
     }
 
     private AiEvalRunTask queuedTask(String taskId, String mode, int repeat, String caseIdsJson,
@@ -302,4 +299,106 @@ class EvalRunTaskServiceTest {
         assertThat(typo.get("generations")).isEqualTo(4);
     }
 
+    // ---------------------------------------------------------------- 预估的真实性
+
+    /**
+     * ★ 预估必须按题库真实条数算，不能是写死的兜底值。
+     * <p>
+     * 实测踩到：题库 2 题，弹窗写「后端预估按 11 次估算」。11 是 activeCaseCount()
+     * 读不到规模时的兜底常量，而"读不到"是因为它按 {@code samples instanceof JsonNode}
+     * 取长度 —— 拆表后 samples 变成 {@code List<Map>}，永远判成读不到。
+     * <p>
+     * 后果：任何题库规模都显示 11 次（2 题偏大 5 倍，20 题又偏小），
+     * 而界面上那句「数字偏大，仅作参考」替这个错误背了锅。
+     */
+    @Test
+    void estimateUsesRealCaseCount() {
+        givenNoActiveTask();
+        givenActiveCaseSet(2);
+
+        // estimate() 返回的就是 data 本身（扁平），不是 {estimate: {...}}
+        Map<String, Object> estimate = service.estimate(null, 1, "struct");
+
+        assertThat(estimate.get("generations")).isEqualTo(2);
+        assertThat(estimate.get("minutes")).isEqualTo(2);
+        assertThat(estimate.get("tokens")).isEqualTo(36_000);
+        assertThat(estimate.containsKey("unknown")).isFalse();
+    }
+
+    /** 题库规模不同，预估必须跟着变（这条能直接抓出"写死常量"） */
+    @Test
+    void estimateScalesWithCaseCount() {
+        givenNoActiveTask();
+        for (int count : new int[]{1, 5, 20}) {
+            givenActiveCaseSet(count);
+            Map<String, Object> estimate = service.estimate(null, 1, "struct");
+            assertThat(estimate.get("generations")).isEqualTo(count);
+            assertThat(estimate.get("tokens")).isEqualTo(count * 18_000);
+        }
+    }
+
+    /** 读不到规模时给 null + 原因，不编数字 */
+    @Test
+    void estimateReportsUnknownInsteadOfGuessing() {
+        givenNoActiveTask();
+        when(evalCaseService.activeCaseCount()).thenReturn(-1);
+
+        Map<String, Object> estimate = service.estimate(null, 1, "struct");
+
+        assertThat(estimate.get("generations")).isNull();
+        assertThat(estimate.get("minutes")).isNull();
+        assertThat(estimate.get("tokens")).isNull();
+        assertThat(estimate.get("unknown")).isEqualTo(true);
+        assertThat(String.valueOf(estimate.get("unknownReason"))).contains("无法预估");
+    }
+
+    /**
+     * ★ 空题库：预估必须说"0 次/没有可跑的题"，不能兜成"1 次"。
+     * <p>
+     * 原来用 {@code Math.max(1, count)}，把 0 题兜成 1 次 ——
+     * 预告说"跑 1 次"，真跑起来一条都不执行，两边说法矛盾。
+     */
+    @Test
+    void emptyLibraryIsReportedAsEmptyNotOne() {
+        givenNoActiveTask();
+        givenActiveCaseSet(0);
+
+        Map<String, Object> estimate = service.estimate(null, 1, "struct");
+
+        assertThat(estimate.get("generations")).isEqualTo(0);
+        assertThat(estimate.get("empty")).isEqualTo(true);
+        assertThat(String.valueOf(estimate.get("emptyReason"))).contains("没有可跑的题");
+    }
+
+    /** 空题库也不能启动 —— 启动就会建出一个 total=0、进度条永远不动的任务 */
+    @Test
+    void startRejectsEmptyLibrary() {
+        givenNoActiveTask();
+        givenActiveCaseSet(0);
+
+        assertThatThrownBy(() -> service.start(new LinkedHashMap<>(), "admin"))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("没有可跑的题");
+    }
+
+    /** 读不到规模也不能启动 */
+    @Test
+    void startRejectsUnknownCaseCount() {
+        givenNoActiveTask();
+        when(evalCaseService.activeCaseCount()).thenReturn(-1);
+
+        assertThatThrownBy(() -> service.start(new LinkedHashMap<>(), "admin"))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("无法启动");
+    }
+
+    /** 显式指定 caseIds 时不查题库规模（人已经点了具体哪几条） */
+    @Test
+    void explicitCaseIdsSkipLibraryCount() {
+        givenNoActiveTask();
+
+        // estimate(caseIds,...) 直接给 caseIds，不再查题库规模
+        Map<String, Object> est = service.estimate(List.of("C-1", "C-2", "C-3"), 2, "struct");
+        assertThat(est.get("generations")).isEqualTo(6);
+    }
 }

@@ -187,6 +187,26 @@ public class EvalCaseServiceImpl implements EvalCaseService {
     }
 
     @Override
+    public int activeCaseCount() {
+        try {
+            AiEvalCaseSet set = setRepository.findFirstByActiveTrueOrderByUpdatedAtDesc()
+                    .orElse(null);
+            if (set == null) {
+                // 没有生效版本 = 真的没有题，0 是准确的
+                return 0;
+            }
+            // 直接查 count：不读 samples 容器，绕开 JsonNode / List 的形态问题。
+            // 预估接口原来按 instanceof JsonNode 取长度，拆表后永远走兜底值 11，
+            // 于是任何题库规模都显示「11 次」—— 题库有 2 题时偏大，有 20 题时偏小。
+            return (int) caseRepository.countBySetVersionAndStatus(
+                    set.getVersion(), AiEvalCase.STATUS_ACTIVE);
+        } catch (RuntimeException e) {
+            log.warn("读取生效题库可跑题数失败: {}", e.getMessage());
+            return -1;
+        }
+    }
+
+    @Override
     public Map<String, Object> activate(String version, String username) {
         AiEvalCaseSet set = setRepository.findByVersion(version)
                 .orElseThrow(() -> new IllegalArgumentException("题库版本不存在: " + version));

@@ -20,6 +20,22 @@ public interface EvalCaseService {
      */
     Map<String, Object> activeSetView();
 
+    /**
+     * 生效题库里**可跑**的题数（active 状态）。
+     * <p>
+     * <b>为什么单独给一个方法，而不是让调用方去读 {@code activeSetView().samples} 的长度</b>：
+     * {@code samples} 的容器类型变过（原来整份存 {@code samplesJson} 读出来是 {@code JsonNode}，
+     * 拆表后是 {@code List<Map>}）。凡是按 {@code instanceof JsonNode} 去取长度的调用方
+     * 都会静默失效 —— 预估接口就这样给所有题库都报"11 次"（那是写死的兜底值），
+     * 而不是真实条数。这类"看起来正常、数字全错"的 bug 极难发现。
+     * <p>
+     * 这里直接查表 count，完全不依赖 samples 的序列化形态。
+     *
+     * @return 可跑题数；读不到时返回 {@code -1}（**不要编一个数字**，
+     *         调用方据此显示"无法预估"比显示错误数字诚实）
+     */
+    int activeCaseCount();
+
     /** 版本列表 */
     List<Map<String, Object>> versions();
 
