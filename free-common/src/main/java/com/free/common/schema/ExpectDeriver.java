@@ -202,12 +202,33 @@ public final class ExpectDeriver {
                     "最终版有 " + finalFacts.dataCardCount() + " 个指标卡（需确认是否要求这么多）");
             needsConfirm.add("minDataCards");
         }
+        // 人**删过**指标卡时才给上限，与 maxChartGrids 同一原则：
+        // 样本恰好 1 个不代表只许 1 个，只有"人主动减掉"才是要求。
+        // （实测踩到：AI 初稿 21 个元素、人删掉 1 个指标卡，原实现什么上限都不派生，
+        //   "人做过减法"这个最强信号被浪费掉，题只能测"至少有几个"。）
+        if (hasDiff && diff.dataCardDelta() < 0) {
+            int remaining = finalFacts.dataCardCount();
+            expect.put("maxDataCards", remaining);
+            notes.put("maxDataCards",
+                    "人在最终版里删掉了 " + (-diff.dataCardDelta()) + " 个指标卡，只留 "
+                            + remaining + " 个（需确认是否作为上限）");
+            needsConfirm.add("maxDataCards");
+        }
         if (finalFacts.tableProColumnCount() > 0) {
             int columns = finalFacts.tableProColumnCount();
             expect.put("minTableColumns", columns);
             notes.put("minTableColumns",
                     "最终版表格 " + columns + " 列（需确认是否要求这么多列）");
             needsConfirm.add("minTableColumns");
+        }
+        // 人删过列同理：那是"这些列不需要"的直接证据
+        if (hasDiff && diff.columnDelta() < 0) {
+            int columns = finalFacts.tableProColumnCount();
+            expect.put("maxTableColumns", columns);
+            notes.put("maxTableColumns",
+                    "人在最终版里删掉了 " + (-diff.columnDelta()) + " 列表格列，只留 "
+                            + columns + " 列（需确认是否作为上限）");
+            needsConfirm.add("maxTableColumns");
         }
         if (finalFacts.chartGrids() > 0) {
             // 上限只在人**删过**网格时才给：样本恰好 1 个网格不代表只许 1 个

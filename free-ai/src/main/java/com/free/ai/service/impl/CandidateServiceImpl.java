@@ -60,11 +60,30 @@ public class CandidateServiceImpl implements CandidateService {
         if (sample == null) {
             return null;
         }
-        // 已有候选就返回既有的（幂等）：人重复点「登记为考题」不该堆出多条候选
+        // 已有候选：**用当前规则重新派生并更新**，而不是原样返回。
+        //
+        // 为什么必须重新派生：派生规则会随版本改进（比如新支持「人删了指标卡 →
+        // 派生 maxDataCards」）。如果这里直接返回旧的，那么规则改好了，
+        // 人重新登记一次看到的还是旧断言 —— 而且没有任何提示说明"这是旧规则的结果"。
+        // 实测踩到：修好 maxDataCards 后重新登记，候选里依然没有这个键。
+        //
+        // 已处理（accepted / rejected）的不动：那是人做过的决定，不能被机器改写。
         if (StringUtils.hasText(sample.getPromptHash())) {
             AiQualityCandidate existing = candidateRepository
                     .findByPromptHash(sample.getPromptHash()).orElse(null);
             if (existing != null) {
+                if (!AiQualityCandidate.STATUS_CANDIDATE.equals(existing.getStatus())) {
+                    return view(existing);
+                }
+                try {
+                    refreshDerived(existing, sample);
+                    candidateRepository.save(existing);
+                    log.info("候选 {} 已按当前规则重新派生", existing.getId());
+                } catch (RuntimeException e) {
+                    // 重新派生失败就返回旧内容：总比什么都不给好
+                    log.warn("候选 {} 重新派生失败，保留旧内容: {}",
+                            existing.getId(), e.getMessage());
+                }
                 return view(existing);
             }
         }
@@ -85,6 +104,34 @@ public class CandidateServiceImpl implements CandidateService {
         } catch (RuntimeException e) {
             log.warn("从样本 {} 派生候选失败: {}", sampleId, e.getMessage());
             return null;
+        }
+    }
+
+    /**
+     * 用当前规则重算一条已存在候选的派生字段。
+     * <p>
+     * 只改**机器派生**的字段（expect / notes / needsConfirm / gaps / diff 摘要 /
+     * 类型对比 / magnitude）。不碰 status、id、sampleId、caseId、decidedBy ——
+     * 那些是人的决定或身份，重算规则不该动它们。
+     */
+    private void refreshDerived(AiQualityCandidate target, AiGenSample sample) {
+        SchemaFacts finalFacts = readFacts(sample.getFinalFactsJson());
+        SchemaFacts aiFacts = readFacts(sample.getAiFactsJson());
+        SchemaDiff diff = readDiff(sample.getDiffJson());
+        ExpectDeriver.Derived derived = ExpectDeriver.derive(finalFacts, diff);
+
+        target.setDerivedExpectJson(write(derived.expect()));
+        target.setDerivedNotesJson(write(derived.notes()));
+        target.setNeedsConfirmJson(write(derived.needsConfirm()));
+        target.setGapsJson(write(derived.gaps()));
+        target.setDiffSummary(sample.getDiffSummary());
+        target.setMagnitude(sample.getMagnitude());
+        target.setAiTypesJson(write(sortedTypes(aiFacts)));
+        target.setFinalTypesJson(write(sortedTypes(finalFacts)));
+        // 题面可能也变了（人重新登记时改了措辞）
+        if (StringUtils.hasText(sample.getPrompt())) {
+            target.setPrompt(sample.getPrompt());
+            target.setName(nameOf(sample.getPrompt()));
         }
     }
 

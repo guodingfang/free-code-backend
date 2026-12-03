@@ -8,6 +8,7 @@ import com.free.ai.model.document.AiQualityCandidate;
 import com.free.ai.model.document.AiMessageDoc;
 import com.free.ai.repository.AiGenMetricRepository;
 import com.free.ai.repository.AiGenSampleRepository;
+import com.free.ai.repository.AiQualityCandidateRepository;
 import com.free.ai.repository.AiMessageRepository;
 import com.free.ai.service.CandidateService;
 import com.free.ai.service.SampleCaptureService;
@@ -44,6 +45,8 @@ public class SampleCaptureServiceImpl implements SampleCaptureService {
     private final AiMessageRepository messageRepository;
     private final AiGenMetricRepository metricRepository;
     private final CandidateService candidateService;
+    /** 登记时反查该页面的 AI 生成记录（决定有没有初稿） */
+    private final AiQualityCandidateRepository candidateRepository;
     private final PageSchemaClient pageSchemaClient;
     private final AiJson aiJson;
 
@@ -157,56 +160,91 @@ public class SampleCaptureServiceImpl implements SampleCaptureService {
             return result;
         }
         try {
-            JsonNode schema = pageSchemaClient.fetch(pageId);
-            if (schema == null) {
-                result.put("reason", "page_not_found");
+            // ---- 1. 先判断这个页面到底有没有 AI 初稿
+            //
+            // **这里曾经是错的**：原实现无条件把 aiFacts 置空，理由写的是
+            // 「手搭页面没有初稿」。但人点「登记为考题」的真实场景里，
+            // 最常见的是「agent 生成了页面 → 人手动改 → 登记成考题」——
+            // 那个页面**有初稿**，只是登记接口没去查。
+            // 结果界面上显示「手搭页面，无 AI 初稿可比」，diff 与 forbiddenTypes
+            // 全部丢失，题目质量凭空降一档，而人完全看不出原因。
+            //
+            // 判据就是埋点：能按 pageId 反查到生成记录，就说明有初稿。
+            AiGenMetric metric = latestMetricOfPage(pageId);
+            String messageId = metric == null ? null : metric.getMessageId();
+
+            AiGenSample sample;
+            String mode;
+            if (StringUtils.hasText(messageId)) {
+                // 有生成记录 → 走**完整采集**（与自动采集同一条路径），
+                // 这样 aiFacts / diff / forbiddenTypes 都能拿到。
+                // 先清掉可能已经存在的「手搭」错误记录，否则会与新的成对样本并存。
+                removeStaleManualSample(pageId);
+                Map<String, Object> captured = capture(messageId, pageId,
+                        metric.getAdoption(), metric.getTraceId());
+                if (Boolean.TRUE.equals(captured.get("captured"))
+                        && captured.get("sampleId") != null) {
+                    sample = sampleRepository.findById(String.valueOf(captured.get("sampleId")))
+                            .orElse(null);
+                    mode = "paired";
+                } else {
+                    // 采集失败（页面读不到等）时退回手搭逻辑：
+                    // 至少把题面记下来，不要让人白填一次
+                    log.warn("登记时找到了生成记录 {} 但采集失败 {}，退回手搭模式",
+                            messageId, captured.get("reason"));
+                    sample = saveManualSample(pageId, prompt, moduleId);
+                    mode = "manual";
+                }
+            } else {
+                // 确实没有生成记录 → 真手搭页面
+                sample = saveManualSample(pageId, prompt, moduleId);
+                mode = "manual";
+            }
+            if (sample == null) {
+                result.put("reason", "样本落库失败");
                 return result;
             }
-            SchemaFacts finalFacts = SchemaFacts.of(schema);
-            LocalDateTime now = LocalDateTime.now();
 
-            String dedupKey = "manual|" + pageId;
-            AiGenSample sample = sampleRepository.findByDedupKey(dedupKey)
-                    .orElseGet(AiGenSample::new);
-            if (sample.getId() == null) {
-                sample.setCreatedAt(now);
+            // ---- 2. 人填的题面优先
+            // capture 用的是对话里那条 user 消息的原话；而人在这里填的是
+            // **他认可的题面**（可能更简洁、可能补了背景）。题面是人给的，就该以人为准。
+            String wanted = prompt.trim();
+            boolean promptChanged = !wanted.equals(sample.getPrompt());
+            boolean sourceFixed = !AiGenSample.SOURCE_MANUAL.equals(sample.getSource());
+            if (promptChanged) {
+                sample.setPrompt(wanted);
+                sample.setPromptHash(promptHash(wanted));
             }
-            sample.setDedupKey(dedupKey);
-            sample.setPageId(pageId);
-            sample.setPrompt(prompt.trim());
-            sample.setPromptHash(promptHash(prompt));
-            sample.setModuleId(moduleId);
-            // 手搭页面：没有初稿 → aiFacts 与 diff 都为空。
-            // 这是逻辑上无法绕过的：没有初稿就没有"人改了什么"，
-            // 所以这类样本只能派生正向断言（有什么），派生不出 negative。
-            sample.setAiFactsJson(null);
-            sample.setFinalFactsJson(write(finalFacts.toMap()));
-            sample.setDiffJson(null);
-            sample.setMagnitude(0);
-            sample.setDiffSummary("手搭页面，无 AI 初稿可比");
-            sample.setSource(AiGenSample.SOURCE_MANUAL);
-            sample.setStatus(AiGenSample.STATUS_OBSERVED);
-            sample.setUpdatedAt(now);
-            save(sample);
+            if (moduleId != null) {
+                sample.setModuleId(moduleId);
+            }
+            if (promptChanged || sourceFixed || moduleId != null) {
+                // source 标成 manual：它表示**这条是怎么进来的**（人主动登记），
+                // 与原料来自哪无关。候选生成接受 user 与 manual 两种，
+                // 而 eval（评测跑出来的）必须排除，所以这里不能留着 eval。
+                sample.setSource(AiGenSample.SOURCE_MANUAL);
+                sample.setUpdatedAt(LocalDateTime.now());
+                sampleRepository.save(sample);
+            }
 
-            // ---- 立即派生候选
-            // 人点「登记为考题」是**明确意图**：他就是在说"这个页面要当考题"。
-            // 如果只落一条样本、等定时扫描或等人去点「生成候选」，
-            // 表现就是"登记完什么都没出现"，他会认为没生效（实测就是这个问题）。
-            // 派生规则与自动扫描完全一致，差别只在"谁来发起"。
+            // ---- 3. 立即派生候选（人点登记就是明确意图，不等定时扫描）
             Map<String, Object> candidate = null;
             try {
                 candidate = candidateService.deriveFromSample(sample.getId());
             } catch (RuntimeException e) {
-                // 派生失败不影响登记本身：样本人已经在库里了
                 log.warn("登记后派生候选失败 sample={}: {}", sample.getId(), e.getMessage());
             }
 
             result.put("captured", true);
             result.put("sampleId", sample.getId());
-            result.put("source", AiGenSample.SOURCE_MANUAL);
-            // 带上待审总数：前端登记完可以直接提示「候选已有 N 条」，
-            // 不必等用户去评测页才发现。
+            result.put("source", sample.getSource());
+            result.put("mode", mode);
+            // 明确告诉前端有没有初稿：这一个布尔直接决定题目能不能派生
+            // 「不要有什么」，界面必须如实显示。
+            result.put("hasAiDraft", StringUtils.hasText(sample.getAiFactsJson()));
+            result.put("aiElementCount", sample.getAiElementCount());
+            result.put("finalElementCount", sample.getFinalElementCount());
+            result.put("diffSummary", sample.getDiffSummary());
             try {
                 Object counts = candidateService.stats().get("counts");
                 Object pending = counts instanceof java.util.Map<?, ?> map
@@ -218,12 +256,15 @@ public class SampleCaptureServiceImpl implements SampleCaptureService {
             }
             if (candidate != null) {
                 result.put("candidateId", candidate.get("id"));
-                // 直接把派生出的断言也带回去：前端可以当场预览"这题会考什么"，
-                // 不必再跳一次详情接口
                 result.put("expect", candidate.get("expect"));
                 result.put("expectNotes", candidate.get("expectNotes"));
                 result.put("gaps", candidate.get("gaps"));
-                result.put("note", "已派生候选题，去「评测 → 题库」顶部「待审候选」确认后才会进题库");
+                result.put("note", "paired".equals(mode)
+                        ? "找到了这个页面的 AI 初稿，已按「初稿 → 人改后」比对，"
+                        + "可派生完整断言（含「不要有什么」）。去「评测 → 题库」顶部确认后进题库"
+                        : "未找到该页面的 AI 生成记录，按手搭页面处理："
+                        + "只能派生「要有什么」，派生不出「不要有什么」。"
+                        + "去「评测 → 题库」顶部确认后进题库");
             } else {
                 result.put("note", "样本已登记，但未能派生候选（请检查候选列表或日志）");
             }
@@ -233,6 +274,96 @@ public class SampleCaptureServiceImpl implements SampleCaptureService {
             result.put("reason", "error:" + e.getMessage());
             return result;
         }
+    }
+
+    /** 该页面最近一次 AI 生成记录；没有则 null */
+    private AiGenMetric latestMetricOfPage(String pageId) {
+        try {
+            List<AiGenMetric> rows = metricRepository.findByPageIdOrderByCreatedAtDesc(pageId);
+            for (AiGenMetric row : rows) {
+                // 只认带 messageId 的：没有 messageId 就取不回初稿，等于没有
+                if (row != null && StringUtils.hasText(row.getMessageId())) {
+                    return row;
+                }
+            }
+        } catch (RuntimeException e) {
+            log.debug("按页面查生成记录失败 pageId={}: {}", pageId, e.getMessage());
+        }
+        return null;
+    }
+
+    /**
+     * 清掉该页面的「手搭」错误记录。
+     * <p>
+     * 早期版本把所有手动登记都记成 {@code manual|pageId} 且无初稿。
+     * 现在能识别出初稿后会生成 {@code messageId|pageId} 的成对样本，
+     * 两条并存的话，人会在列表里看到同一页面两个来源、其中一个永远"无初稿"。
+     * <p>
+     * 已经进了题库的候选**不动**（那是人确认过的成果，不该被悄悄撤掉），
+     * 只删还在待审的 —— 它是基于"无初稿"这个错误前提派生的，留着会误导人两头比对。
+     */
+    private void removeStaleManualSample(String pageId) {
+        try {
+            String dedupKey = "manual|" + pageId;
+            AiGenSample stale = sampleRepository.findByDedupKey(dedupKey).orElse(null);
+            if (stale == null) {
+                return;
+            }
+            if (StringUtils.hasText(stale.getAiFactsJson())) {
+                // 已经有初稿了，说明这条本来就是成对样本，不用动
+                return;
+            }
+            sampleRepository.deleteById(stale.getId());
+            // 连带清掉它派生、但还没被接受的候选
+            for (AiQualityCandidate candidate : candidateRepository.findBySampleId(stale.getId())) {
+                if (AiQualityCandidate.STATUS_CANDIDATE.equals(candidate.getStatus())) {
+                    candidateRepository.deleteById(candidate.getId());
+                    log.info("清掉基于「无初稿」派生且未处理的候选 {}", candidate.getId());
+                }
+            }
+            log.info("清掉「手搭」错误样本 pageId={}（现在能识别出 AI 初稿）", pageId);
+        } catch (RuntimeException e) {
+            log.debug("清理旧手搭样本失败 pageId={}: {}", pageId, e.getMessage());
+        }
+    }
+
+    /** 真手搭页面：落一条只有最终版事实的样本 */
+    private AiGenSample saveManualSample(String pageId, String prompt, Long moduleId) {
+        JsonNode schema = pageSchemaClient.fetch(pageId);
+        if (schema == null) {
+            return null;
+        }
+        SchemaFacts finalFacts = SchemaFacts.of(schema);
+        LocalDateTime now = LocalDateTime.now();
+
+        String dedupKey = "manual|" + pageId;
+        AiGenSample sample = sampleRepository.findByDedupKey(dedupKey)
+                .orElseGet(AiGenSample::new);
+        if (sample.getId() == null) {
+            sample.setCreatedAt(now);
+        }
+        sample.setDedupKey(dedupKey);
+        sample.setPageId(pageId);
+        sample.setPrompt(prompt.trim());
+        sample.setPromptHash(promptHash(prompt));
+        sample.setModuleId(moduleId);
+        // 手搭页面：没有初稿 → aiFacts 与 diff 都为空。
+        // 这时只能派生正向断言（有什么），派生不出 negative —— 这是逻辑决定的。
+        sample.setAiFactsJson(null);
+        sample.setFinalFactsJson(write(finalFacts.toMap()));
+        sample.setDiffJson(null);
+        sample.setMagnitude(0);
+        sample.setDiffSummary("手搭页面，无 AI 初稿可比");
+        sample.setAiSchemaPageId(null);
+        sample.setAiElementCount(0);
+        sample.setFinalElementCount(countElements(schema));
+        sample.setPairingOk(true);
+        sample.setPairingNote(null);
+        sample.setSource(AiGenSample.SOURCE_MANUAL);
+        sample.setStatus(AiGenSample.STATUS_OBSERVED);
+        sample.setUpdatedAt(now);
+        save(sample);
+        return sample;
     }
 
     @Override

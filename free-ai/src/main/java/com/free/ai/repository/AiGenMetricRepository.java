@@ -39,4 +39,16 @@ public interface AiGenMetricRepository extends MongoRepository<AiGenMetric, Stri
      * 用户采纳的是最后一版页面，对应最后一次生成。
      */
     List<AiGenMetric> findByTraceIdOrderByCreatedAtDesc(String traceId);
+
+    /**
+     * 按页面反查它的生成记录（最新在前）。
+     * <p>
+     * <b>为什么需要它</b>：人点「登记为考题」时只知道 pageId。如果这个页面是
+     * AI 生成后人工改的，它其实**有初稿**，必须先找到那次生成的 messageId
+     * 才能算出 diff。原来这条路径直接把 {@code aiFacts} 置空，把
+     * 「agent 生成 + 人改」误判成「纯手搭」，界面上就显示「无 AI 初稿可比」。
+     * <p>
+     * 取最新一条：页面被改过多次时，最终版对应**最后一次**生成。
+     */
+    List<AiGenMetric> findByPageIdOrderByCreatedAtDesc(String pageId);
 }

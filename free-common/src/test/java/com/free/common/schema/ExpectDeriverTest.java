@@ -243,4 +243,77 @@ class ExpectDeriverTest {
         assertThat(derived.gaps()).isNotEmpty();
     }
 
+    // ---------------------------------------------------------------- 人做过的减法
+
+    /**
+     * ★ 人删掉指标卡 → 必须派生 maxDataCards。
+     * <p>
+     * 这是实测踩到的：AI 初稿 21 个元素、人删掉 1 个指标卡，原实现什么上限都不派生 ——
+     * 「人做过减法」是比「人有这个」更强的信号，却被浪费掉，题只能测「至少有几个」。
+     */
+    @Test
+    void removedDataCardsBecomeMaxDataCards() {
+        String ai = """
+                {"elementsMap": {
+                  "root": {"id": "root", "type": "PageContainer"},
+                  "c1": {"id": "c1", "type": "DataCard"},
+                  "c2": {"id": "c2", "type": "DataCard"},
+                  "c3": {"id": "c3", "type": "DataCard"}
+                }}
+                """;
+        String fin = """
+                {"elementsMap": {
+                  "root": {"id": "root", "type": "PageContainer"},
+                  "c1": {"id": "c1", "type": "DataCard"},
+                  "c2": {"id": "c2", "type": "DataCard"}
+                }}
+                """;
+        ExpectDeriver.Derived derived = ExpectDeriver.derive(
+                facts(fin), SchemaDiff.of(facts(ai), facts(fin)));
+
+        assertThat(derived.expect().hasNonNull("maxDataCards")).isTrue();
+        assertThat(derived.expect().get("maxDataCards").asInt()).isEqualTo(2);
+        assertThat(derived.needsConfirm()).contains("maxDataCards");
+        assertThat(derived.notes().get("maxDataCards").asText()).contains("删掉了");
+    }
+
+    /** 人删掉表格列 → 派生 maxTableColumns（同 maxDataCards 的原则） */
+    @Test
+    void removedColumnsBecomeMaxTableColumns() {
+        String ai = """
+                {"elementsMap": {
+                  "t": {"id": "t", "type": "TablePro", "config": {"props": {"columns": [
+                        {"field": "a"}, {"field": "b"}, {"field": "c"}, {"field": "d"}]}}}
+                }}
+                """;
+        String fin = """
+                {"elementsMap": {
+                  "t": {"id": "t", "type": "TablePro", "config": {"props": {"columns": [
+                        {"field": "a"}, {"field": "b"}]}}}
+                }}
+                """;
+        ExpectDeriver.Derived derived = ExpectDeriver.derive(
+                facts(fin), SchemaDiff.of(facts(ai), facts(fin)));
+
+        assertThat(derived.expect().hasNonNull("maxTableColumns")).isTrue();
+        assertThat(derived.expect().get("maxTableColumns").asInt()).isEqualTo(2);
+        assertThat(derived.needsConfirm()).contains("maxTableColumns");
+    }
+
+    /** 人没做过减法时不能凭空给上限 —— 样本恰好 2 个不代表只许 2 个 */
+    @Test
+    void noMaxWhenNothingWasRemoved() {
+        String schema = """
+                {"elementsMap": {
+                  "root": {"id": "root", "type": "PageContainer"},
+                  "c1": {"id": "c1", "type": "DataCard"},
+                  "c2": {"id": "c2", "type": "DataCard"}
+                }}
+                """;
+        ExpectDeriver.Derived derived = ExpectDeriver.derive(
+                facts(schema), SchemaDiff.of(facts(schema), facts(schema)));
+
+        assertThat(derived.expect().has("maxDataCards")).isFalse();
+        assertThat(derived.expect().has("maxTableColumns")).isFalse();
+    }
 }

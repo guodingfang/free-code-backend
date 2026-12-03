@@ -316,4 +316,57 @@ class CandidateServiceTest {
                 .isInstanceOf(IllegalStateException.class)
                 .hasMessageContaining("已处理");
     }
+
+    // ---------------------------------------------------------------- 规则改进后重新派生
+
+    /**
+     * ★ 已存在的未审候选，要按**当前规则**重新派生，而不是原样返回。
+     * <p>
+     * 实测踩到：修好「人删了指标卡 → 派生 maxDataCards」之后重新登记，
+     * 候选里依然没有这个键 —— 因为这里直接返回了旧对象。
+     * 后果是规则改进了，人重新登记一次看到的还是旧断言，而且没有任何提示。
+     */
+    @Test
+    void reDerivesExistingPendingCandidate() {
+        sample("S1", "h1", AiGenSample.SOURCE_USER, AI_FACTS, FINAL_FACTS, DIFF, 2);
+        CandidateServiceImpl service = service();
+        service.generate(30, 20, false);
+        AiQualityCandidate candidate = candidates.values().iterator().next();
+        String originalId = candidate.getId();
+        // 模拟"这条候选是旧规则派生的"：把派生字段清空
+        candidate.setDerivedExpectJson("{}");
+        candidate.setDerivedNotesJson("{}");
+        candidateRepository.save(candidate);
+
+        service.deriveFromSample("S1");
+
+        AiQualityCandidate refreshed = candidates.get(originalId);
+        assertThat(refreshed).as("不该新建候选").isNotNull();
+        assertThat(candidates).as("不该堆出第二条").hasSize(1);
+        assertThat(refreshed.getDerivedExpectJson())
+                .as("必须用当前规则重新派生")
+                .contains("forbiddenTypes")
+                .contains("Button");
+        assertThat(refreshed.getId()).isEqualTo(originalId);
+    }
+
+    /** 已接受 / 已拒绝的候选不能被重新派生改写 —— 那是人做过的决定 */
+    @Test
+    void doesNotOverwriteDecidedCandidate() {
+        sample("S1", "h1", AiGenSample.SOURCE_USER, AI_FACTS, FINAL_FACTS, DIFF, 2);
+        CandidateServiceImpl service = service();
+        service.generate(30, 20, false);
+        AiQualityCandidate candidate = candidates.values().iterator().next();
+        candidate.setStatus(AiQualityCandidate.STATUS_ACCEPTED);
+        candidate.setCaseId("C-1");
+        String frozen = candidate.getDerivedExpectJson();
+
+        service.deriveFromSample("S1");
+
+        assertThat(candidates.get(candidate.getId()).getStatus())
+                .isEqualTo(AiQualityCandidate.STATUS_ACCEPTED);
+        assertThat(candidates.get(candidate.getId()).getDerivedExpectJson())
+                .as("已决定的候选内容不该被机器改写").isEqualTo(frozen);
+        assertThat(candidates.get(candidate.getId()).getCaseId()).isEqualTo("C-1");
+    }
 }
