@@ -59,6 +59,15 @@ eval:
     nav-timeout: ${EVAL_RENDER_NAV_TIMEOUT:60s}
     settle-millis: ${EVAL_RENDER_SETTLE:9000}
 
+# 服务间内部凭证（free-eval → free-ai 的删题解绑回调要用）。
+# 与 free-ai / free-knowledge 是同一把 —— 同一部署里没必要配两份，
+# 配两份必然出现「一处改了另一处没改」的漂移。
+# ⚠️ 留空不报错，但删题后不会解绑候选，那个页面会永久锁死
+#    （详见 StartupConfigCheck 的启动警告）
+knowledge:
+  internal:
+    token: ${KNOWLEDGE_INTERNAL_TOKEN:}
+
 logging:
   level:
     com.free.eval: ${EVAL_LOG_LEVEL:INFO}

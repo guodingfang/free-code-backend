@@ -417,6 +417,13 @@ services:
       EVAL_AI_USERNAME: ${EVAL_AI_USERNAME:-admin}
       EVAL_AI_PASSWORD: ${EVAL_AI_PASSWORD:-}
       EVAL_RUNNER_ENABLED: ${EVAL_RUNNER_ENABLED:-true}
+      # 删题后回调 free-ai 解绑候选用的内部凭证。
+      # ⚠️ 缺了它不会报错，而是**静默失效**：删题不通知 free-ai，
+      # 候选停在 accepted 并挂着已失效 caseId，那个页面就永久锁死
+      # （再「登记为考题」会被「已是一道题」挡住，而题库里其实已经没有那道题）。
+      # 表现是"删了题还是登记不上"，与 token 毫无关联，极难排查。
+      # 兜底：POST /api/ai/eval/candidates/{id}/reset 可人工解除，但那只是补救。
+      KNOWLEDGE_INTERNAL_TOKEN: ${KNOWLEDGE_INTERNAL_TOKEN:-}
       # 容器里通常没有 Chrome、也没有编辑器地址；需要渲染的部署应单独跑一台带 Chrome 的实例
       EVAL_RENDER_ENABLED: ${EVAL_RENDER_ENABLED:-false}
       EVAL_RENDER_EDITOR: ${EVAL_RENDER_EDITOR:-}
