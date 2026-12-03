@@ -53,4 +53,18 @@ public class R<T> implements Serializable {
     public static <T> R<T> fail(ResultCode resultCode, String message) {
         return new R<>(resultCode.getCode(), null, message);
     }
+
+    /**
+     * 带数据的失败响应。
+     * <p>
+     * <b>为什么需要它</b>：有些"失败"要携带足以让前端正确提示的上下文 ——
+     * 比如「这个页面已经是一道题了」必须告诉人它是**哪个 caseId**，
+     * 否则人只看到一句 already_in_library，不知道去哪改。
+     * <p>
+     * 只塞进 message 也能用，但那是在拼字符串给人看；
+     * 前端要拿它做跳转（跳到那道题）就必须是结构化字段。
+     */
+    public static <T> R<T> fail(ResultCode resultCode, String message, T data) {
+        return new R<>(resultCode.getCode(), data, message);
+    }
 }

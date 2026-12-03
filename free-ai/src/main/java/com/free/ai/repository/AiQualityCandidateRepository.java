@@ -10,6 +10,17 @@ public interface AiQualityCandidateRepository extends MongoRepository<AiQualityC
 
     Optional<AiQualityCandidate> findByPromptHash(String promptHash);
 
+    /**
+     * 按页面查候选（最新在前）。
+     * <p>
+     * <b>这是「一个页面最多一道题」的判重入口</b>。
+     * 不能按 promptHash 判重 —— 那只看题面文字，改一下措辞就是另一条候选。
+     */
+    List<AiQualityCandidate> findByPageIdOrderByCreatedAtDesc(String pageId);
+
+    /** 该页面有没有已进题库的候选（用于拒绝重复登记） */
+    List<AiQualityCandidate> findByPageIdAndStatus(String pageId, String status);
+
     List<AiQualityCandidate> findByStatusOrderByMagnitudeDesc(String status);
 
     List<AiQualityCandidate> findAllByOrderByCreatedAtDesc();

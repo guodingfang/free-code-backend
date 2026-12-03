@@ -37,6 +37,9 @@ class EvalCaseServiceTest {
     /** 内存里的表，模拟仓储行为 */
     private final Map<String, AiEvalCaseSet> sets = new LinkedHashMap<>();
     private final Map<String, AiEvalCase> cases = new LinkedHashMap<>();
+    /** 删题后通知 free-ai 解绑候选；本测试不关心回调，mock 掉即可 */
+    private final com.free.eval.client.CandidateUnlinkClient unlinkClient =
+            mock(com.free.eval.client.CandidateUnlinkClient.class);
 
     private EvalCaseServiceImpl service() {
         when(setRepository.findByVersion(anyString()))
@@ -84,7 +87,7 @@ class EvalCaseServiceTest {
             return null;
         }).when(caseRepository).deleteById(anyString());
 
-        return new EvalCaseServiceImpl(setRepository, caseRepository, MAPPER);
+        return new EvalCaseServiceImpl(setRepository, caseRepository, MAPPER, unlinkClient);
     }
 
     private void givenSet(String version, boolean active) {

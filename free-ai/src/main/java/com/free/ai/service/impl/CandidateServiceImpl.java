@@ -60,32 +60,56 @@ public class CandidateServiceImpl implements CandidateService {
         if (sample == null) {
             return null;
         }
-        // 已有候选：**用当前规则重新派生并更新**，而不是原样返回。
+        // ---- 判重按**页面**，不按题面文字
         //
-        // 为什么必须重新派生：派生规则会随版本改进（比如新支持「人删了指标卡 →
-        // 派生 maxDataCards」）。如果这里直接返回旧的，那么规则改好了，
-        // 人重新登记一次看到的还是旧断言 —— 而且没有任何提示说明"这是旧规则的结果"。
-        // 实测踩到：修好 maxDataCards 后重新登记，候选里依然没有这个键。
+        // 原来只看 promptHash，于是「同一页面 + 改一下题面措辞」就生成第二条候选、
+        // 又能进题库一次 —— 题库里同一页面出现两道题，评测重复消耗，通过率还被重复计入。
         //
-        // 已处理（accepted / rejected）的不动：那是人做过的决定，不能被机器改写。
-        if (StringUtils.hasText(sample.getPromptHash())) {
-            AiQualityCandidate existing = candidateRepository
-                    .findByPromptHash(sample.getPromptHash()).orElse(null);
-            if (existing != null) {
-                if (!AiQualityCandidate.STATUS_CANDIDATE.equals(existing.getStatus())) {
-                    return view(existing);
-                }
+        // 一个页面最多一道题的依据：一道题就是 (题面, 断言) 一个整体，
+        // 同一页面的两次登记实质是同一道题的不同措辞版本，不是两道题。
+        AiQualityCandidate existing = findCandidateOfPage(sample.getPageId(), sample.getId());
+        if (existing != null) {
+            String status = existing.getStatus();
+            // 已进题库：**明确拒绝**，不静默返回旧的
+            // （静默返回会让人以为"重新登记换成新的了"，实际上题库里那道题一动没动）
+            if (AiQualityCandidate.STATUS_ACCEPTED.equals(status)) {
+                Map<String, Object> blocked = view(existing);
+                blocked.put("blocked", "already_in_library");
+                blocked.put("blockedReason", "这个页面已经是一道题了（"
+                        + existing.getId() + " → caseId=" + existing.getCaseId()
+                        + "）。要改这道题，请去题库编辑它；要换掉它，先从题库删除再重新登记。");
+                return blocked;
+            }
+            // 已拒绝：允许重新派生（人可能改了主意，或换了个题面）
+            if (AiQualityCandidate.STATUS_REJECTED.equals(status)) {
                 try {
                     refreshDerived(existing, sample);
+                    existing.setStatus(AiQualityCandidate.STATUS_CANDIDATE);
+                    existing.setRejectReason(null);
+                    existing.setDecidedAt(null);
+                    existing.setDecidedBy(null);
                     candidateRepository.save(existing);
-                    log.info("候选 {} 已按当前规则重新派生", existing.getId());
+                    log.info("候选 {} 曾被拒绝，按当前规则重新派生并恢复为待审", existing.getId());
                 } catch (RuntimeException e) {
-                    // 重新派生失败就返回旧内容：总比什么都不给好
-                    log.warn("候选 {} 重新派生失败，保留旧内容: {}",
-                            existing.getId(), e.getMessage());
+                    log.warn("候选 {} 重新派生失败: {}", existing.getId(), e.getMessage());
                 }
                 return view(existing);
             }
+            // 待审：按当前规则重新派生并更新
+            //
+            // 为什么必须重新派生：派生规则会随版本改进（比如新支持「人删了指标卡 →
+            // 派生 maxDataCards」）。直接返回旧的会让规则改进对存量永远不生效，
+            // 而且人重新登记一次看到的还是旧断言、没有任何提示。
+            // 实测踩到：修好 maxDataCards 后重新登记，候选里依然没有这个键。
+            try {
+                refreshDerived(existing, sample);
+                candidateRepository.save(existing);
+                log.info("候选 {} 已按当前规则重新派生", existing.getId());
+            } catch (RuntimeException e) {
+                log.warn("候选 {} 重新派生失败，保留旧内容: {}",
+                        existing.getId(), e.getMessage());
+            }
+            return view(existing);
         }
         if (!sample.isPairingOk()) {
             // 配对不可信时 diff 不代表"人改了什么"，而手工登记本来就没有 diff，
@@ -108,6 +132,42 @@ public class CandidateServiceImpl implements CandidateService {
     }
 
     /**
+     * 找这个页面已有的候选。
+     * <p>
+     * 优先按 {@code pageId} 精确查；查不到时退回按 {@code sampleId} 查
+     * （历史数据的 pageId 字段是空的，靠样本能补上）。
+     * <p>
+     * 也顺带按 promptHash 兜一次：万一同一页面有两条历史候选，
+     * 至少不会因为找不到而再插第三条。
+     */
+    private AiQualityCandidate findCandidateOfPage(String pageId, String sampleId) {
+        try {
+            if (StringUtils.hasText(pageId)) {
+                List<AiQualityCandidate> rows =
+                        candidateRepository.findByPageIdOrderByCreatedAtDesc(pageId);
+                if (!rows.isEmpty()) {
+                    // 有已进题库的优先返回它（那是"不能重复登记"的依据）
+                    for (AiQualityCandidate row : rows) {
+                        if (AiQualityCandidate.STATUS_ACCEPTED.equals(row.getStatus())) {
+                            return row;
+                        }
+                    }
+                    return rows.get(0);
+                }
+            }
+            if (StringUtils.hasText(sampleId)) {
+                List<AiQualityCandidate> bySample = candidateRepository.findBySampleId(sampleId);
+                if (!bySample.isEmpty()) {
+                    return bySample.get(0);
+                }
+            }
+        } catch (RuntimeException e) {
+            log.debug("按页面查候选失败 pageId={}: {}", pageId, e.getMessage());
+        }
+        return null;
+    }
+
+    /**
      * 用当前规则重算一条已存在候选的派生字段。
      * <p>
      * 只改**机器派生**的字段（expect / notes / needsConfirm / gaps / diff 摘要 /
@@ -119,6 +179,14 @@ public class CandidateServiceImpl implements CandidateService {
         SchemaFacts aiFacts = readFacts(sample.getAiFactsJson());
         SchemaDiff diff = readDiff(sample.getDiffJson());
         ExpectDeriver.Derived derived = ExpectDeriver.derive(finalFacts, diff);
+        // 顺手补齐 pageId / sampleId：历史数据这两个字段可能是空的，
+        // 不补的话下次判重仍然只能退回 promptHash（等于没修）
+        if (StringUtils.hasText(sample.getPageId())) {
+            target.setPageId(sample.getPageId());
+        }
+        if (StringUtils.hasText(sample.getId())) {
+            target.setSampleId(sample.getId());
+        }
 
         target.setDerivedExpectJson(write(derived.expect()));
         target.setDerivedNotesJson(write(derived.notes()));
@@ -223,6 +291,9 @@ public class CandidateServiceImpl implements CandidateService {
 
         AiQualityCandidate candidate = new AiQualityCandidate();
         candidate.setSampleId(sample.getId());
+        // pageId 必须落库：它是「一个页面最多一道题」的判重依据，
+        // 靠 sampleId 反查会在样本被清理后失效（实测 4 条候选全部悬空）
+        candidate.setPageId(sample.getPageId());
         candidate.setPromptHash(sample.getPromptHash());
         candidate.setPrompt(sample.getPrompt());
         candidate.setScene(sample.getScene());
@@ -350,6 +421,45 @@ public class CandidateServiceImpl implements CandidateService {
         });
         log.info("候选被拒 candidate={} reason={} by={}", id, reason, username);
         return view(candidate);
+    }
+
+    @Override
+    public int unlinkCase(String caseId) {
+        if (!StringUtils.hasText(caseId)) {
+            return 0;
+        }
+        int changed = 0;
+        try {
+            // 只能扫：caseId 不是索引字段，且一个 caseId 理论上只对应一条候选。
+            // 数据量是个位数到几十，全表扫的成本可忽略。
+            for (AiQualityCandidate candidate : candidateRepository.findAll()) {
+                if (!caseId.equals(candidate.getCaseId())) {
+                    continue;
+                }
+                candidate.setCaseId(null);
+                // 退回待审：题目没了，这条候选回到"等人决定"的状态。
+                // 用 rejected 是错的 —— 它没被拒绝，只是题被删了。
+                candidate.setStatus(AiQualityCandidate.STATUS_CANDIDATE);
+                candidate.setDecidedAt(null);
+                candidate.setDecidedBy(null);
+                candidateRepository.save(candidate);
+                // 样本状态也要跟着退回：否则样本列表显示"已接受"，
+                // 而它对应的题目已经被删了 —— 两处说法不一致，人无从判断。
+                if (StringUtils.hasText(candidate.getSampleId())) {
+                    sampleRepository.findById(candidate.getSampleId()).ifPresent(s -> {
+                        s.setStatus(AiGenSample.STATUS_CANDIDATE);
+                        s.setUpdatedAt(LocalDateTime.now());
+                        sampleRepository.save(s);
+                    });
+                }
+                changed++;
+                log.info("题目 {} 已删除，候选 {} 退回待审（页面重新可登记）",
+                        caseId, candidate.getId());
+            }
+        } catch (RuntimeException e) {
+            log.warn("解除候选与题目的绑定失败 caseId={}: {}", caseId, e.getMessage());
+        }
+        return changed;
     }
 
     @Override

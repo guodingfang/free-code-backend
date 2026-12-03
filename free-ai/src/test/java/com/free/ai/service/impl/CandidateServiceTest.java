@@ -52,6 +52,17 @@ class CandidateServiceTest {
         when(candidateRepository.findByPromptHash(anyString()))
                 .thenAnswer(inv -> candidates.values().stream()
                         .filter(c -> inv.getArgument(0).equals(c.getPromptHash())).findFirst());
+        // 判重现按 pageId（改题面措辞不该产生第二条候选），mock 要与真实仓储一致
+        when(candidateRepository.findByPageIdOrderByCreatedAtDesc(anyString()))
+                .thenAnswer(inv -> candidates.values().stream()
+                        .filter(c -> inv.getArgument(0).equals(c.getPageId())).toList());
+        when(candidateRepository.findByPageIdAndStatus(anyString(), anyString()))
+                .thenAnswer(inv -> candidates.values().stream()
+                        .filter(c -> inv.getArgument(0).equals(c.getPageId()))
+                        .filter(c -> inv.getArgument(1).equals(c.getStatus())).toList());
+        when(candidateRepository.findBySampleId(anyString()))
+                .thenAnswer(inv -> candidates.values().stream()
+                        .filter(c -> inv.getArgument(0).equals(c.getSampleId())).toList());
         when(candidateRepository.findById(anyString()))
                 .thenAnswer(inv -> Optional.ofNullable(candidates.get(inv.getArgument(0))));
         when(candidateRepository.findByStatusOrderByMagnitudeDesc(anyString()))
@@ -119,6 +130,8 @@ class CandidateServiceTest {
                                String aiFacts, String finalFacts, String diff, int magnitude) {
         AiGenSample s = new AiGenSample();
         s.setId(id);
+        // 同一页面最多一道题的判重依赖 pageId
+        s.setPageId("page-" + id);
         s.setPromptHash(hash);
         s.setPrompt("做一个持仓明细页，按交易单元和日期查询 #" + id);
         s.setSource(source);

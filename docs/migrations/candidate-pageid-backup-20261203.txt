@@ -1,0 +1,104 @@
+=== 备份：全部候选原文 ===
+[
+  {
+    _id: ObjectId('6b0faffe446fb22404f91387'),
+    sampleId: '6b0fadb8446fb22404f91386',
+    promptHash: '11a883b4-11',
+    name: '做一个「营收总览」页面',
+    category: '未分类',
+    prompt: '做一个「营收总览」页面',
+    derivedExpectJson: '{"requiredAnyTypes":[["ChartPro","LineChart","BarChart","ColumnChart","TinyLine","TinyColumn","PieChart"],["TablePro","Table"],["SearchForm","FilterForm"],["DataCard","MetricCard"]],"requiredTypes":["PageContainer","Select","DatePickerRange","Space","CardPro","Descriptions","Text"],"childRules":[{"parentType":"PageContainer","childType":"SearchForm"},{"parentType":"SearchForm","childType":"Select"},{"parentType":"SearchForm","childType":"DatePickerRange"},{"parentType":"SearchForm","childType":"Space"},{"parentType":"PageContainer","childType":"CardPro"},{"parentType":"CardPro","childType":"DataCard"},{"parentType":"CardPro","childType":"ColumnChart"},{"parentType":"CardPro","childType":"LineChart"},{"parentType":"CardPro","childType":"TablePro"},{"parentType":"CardPro","childType":"Descriptions"},{"parentType":"CardPro","childType":"Text"}],"requiredDicts":["trade_cycle"],"requiredVariables":["searchParams","overviewData","trendData","detailData","dataUpdateTime"],"minDataCards":1,"minTableColumns":6,"maxErrors":0,"forbidInventedApis":true}',
+    derivedNotesJson: '{"requiredAnyTypes":"最终版包含 图表（ChartPro 等同族）、表格（TablePro 等同族）、筛选表单（SearchForm 等同族）、指标卡（DataCard 等同族）；用等价组表达，不绑死具体组件名","requiredTypes":"最终版包含这些组件（都是单实现组件，不存在等价写法）","childRules":"最终版的父子嵌套关系（子元素要放进正确的父级）","requiredDicts":"最终版引用的字典：trade_cycle","requiredVariables":"最终版声明的变量：searchParams、overviewData、trendData、detailData、dataUpdateTime","minDataCards":"最终版有 1 个指标卡（需确认是否要求这么多）","minTableColumns":"最终版表格 6 列（需确认是否要求这么多列）","maxErrors":"结构校验必须零错误","forbidInventedApis":"只能引用平台真实存在的接口"}',
+    needsConfirmJson: '["minDataCards","minTableColumns"]',
+    gapsJson: '["capabilities 不自动派生：它已退役，被 requiredAnyTypes 等价组取代","没有 AI 初稿（手搭页面）：无法派生任何 negative 断言（forbiddenTypes / forbiddenSeriesTypes）"]',
+    diffSummary: '手搭页面，无 AI 初稿可比',
+    magnitude: 0,
+    aiTypesJson: '[]',
+    finalTypesJson: '["SearchForm","DataCard","ColumnChart","LineChart","TablePro","PageContainer","Select","DatePickerRange","Space","CardPro","Descriptions","Text"]',
+    status: 'candidate',
+    caseId: null,
+    createdAt: ISODate('2026-12-02T05:43:26.971Z'),
+    decidedAt: null,
+    decidedBy: null,
+    _class: 'com.free.ai.model.document.AiQualityCandidate'
+  },
+  {
+    _id: ObjectId('6b0fbef5360c5a64fbb0d4c4'),
+    sampleId: '6b0fadaa446fb22404f91385',
+    promptHash: 'd051dee5-28',
+    name: '做一个「Agent对比测试页-1794900036」页面',
+    category: '未分类',
+    prompt: '做一个「Agent对比测试页-1794900036」页面',
+    derivedExpectJson: '{"requiredAnyTypes":[["TablePro","Table"],["ChartPro","LineChart","BarChart","ColumnChart","TinyLine","TinyColumn","PieChart"],["DataCard","MetricCard"],["SearchForm","FilterForm"]],"requiredTypes":["PageContainer","DatePickerRange","Select","Cascader","Grid","CardPro","Tabs","TabPanelPage","Pagination"],"requiredSeriesTypes":["bar","line"],"childRules":[{"parentType":"PageContainer","childType":"SearchForm"},{"parentType":"SearchForm","childType":"DatePickerRange"},{"parentType":"SearchForm","childType":"Select"},{"parentType":"SearchForm","childType":"Cascader"},{"parentType":"PageContainer","childType":"Grid"},{"parentType":"Grid","childType":"DataCard"},{"parentType":"PageContainer","childType":"CardPro"},{"parentType":"CardPro","childType":"Tabs"},{"parentType":"Tabs","childType":"TabPanelPage"},{"parentType":"TabPanelPage","childType":"ChartPro"},{"parentType":"TabPanelPage","childType":"LineChart"},{"parentType":"TabPanelPage","childType":"ColumnChart"},{"parentType":"CardPro","childType":"TablePro"},{"parentType":"TablePro","childType":"Pagination"},{"parentType":"CardPro","childType":"Pagination"}],"requiredApis":[{"urlContains":"sum"},{"urlContains":"analysis"},{"urlContains":"details"},{"urlContains":"list"},{"urlContains":"selectTree"}],"requiredDataSources":["trading_unit_list","schedule_select_tree"],"requiredDicts":["trade_cycle","unitType"],"requiredVariables":["searchParams","overviewData"],"minDataCards":5,"minTableColumns":6,"maxErrors":0,"forbidInventedApis":true}',
+    derivedNotesJson: '{"requiredAnyTypes":"最终版包含 表格（TablePro 等同族）、图表（ChartPro 等同族）、指标卡（DataCard 等同族）、筛选表单（SearchForm 等同族）；用等价组表达，不绑死具体组件名","requiredTypes":"最终版包含这些组件（都是单实现组件，不存在等价写法）","requiredSeriesTypes":"最终版的图表系列为 bar/line","childRules":"最终版的父子嵌套关系（子元素要放进正确的父级）","requiredApis":"最终版引用的接口是 /api/newEnergyShaanxi/neMediumLongPositionOverview/sum、/api/newEnergyShaanxi/neMediumLongPositionOverview/analysis、/api/newEnergyShaanxi/neMediumLongPositionOverview/details、/api/newEnergyShaanxi/manage/tradingUnit/list、/api/newEnergyShaanxi/schedule/selectTree","requiredDataSources":"最终版引用的数据源：trading_unit_list、schedule_select_tree","requiredDicts":"最终版引用的字典：trade_cycle、unitType","requiredVariables":"最终版声明的变量：searchParams、overviewData","minDataCards":"最终版有 5 个指标卡（需确认是否要求这么多）","minTableColumns":"最终版表格 6 列（需确认是否要求这么多列）","maxErrors":"结构校验必须零错误","forbidInventedApis":"只能引用平台真实存在的接口"}',
+    needsConfirmJson: '["minDataCards","minTableColumns"]',
+    gapsJson: '["已观测到 1 个图表网格，但人没有删除动作 → 没有派生 maxChartGrids 上限（样本恰好 1 个不代表只许 1 个）","capabilities 不自动派生：它已退役，被 requiredAnyTypes 等价组取代","没有 AI 初稿（手搭页面）：无法派生任何 negative 断言（forbiddenTypes / forbiddenSeriesTypes）"]',
+    diffSummary: '手搭页面，无 AI 初稿可比',
+    magnitude: 0,
+    aiTypesJson: '[]',
+    finalTypesJson: '["SearchForm","DataCard","ChartPro","LineChart","ColumnChart","TablePro","PageContainer","DatePickerRange","Select","Cascader","Grid","CardPro","Tabs","TabPanelPage","Pagination"]',
+    status: 'accepted',
+    caseId: 'C-1796196311988',
+    createdAt: ISODate('2026-12-02T06:47:17.343Z'),
+    decidedAt: ISODate('2026-12-02T07:25:11.998Z'),
+    decidedBy: 'admin',
+    _class: 'com.free.ai.model.document.AiQualityCandidate'
+  },
+  {
+    _id: ObjectId('6b10bfb89af1526fe562c915'),
+    sampleId: '6b10bfb89af1526fe562c914',
+    promptHash: '9b24bbd6-11',
+    name: '做一个「测试 2」页面',
+    category: '按规划生成',
+    scene: 'page_generate_from_plan',
+    prompt: '做一个「测试 2」页面',
+    derivedExpectJson: '{"requiredAnyTypes":[["SearchForm","FilterForm"],["TablePro","Table"],["ChartPro","LineChart","BarChart","ColumnChart","TinyLine","TinyColumn","PieChart"],["DataCard","MetricCard"]],"requiredTypes":["PageContainer","DatePickerRange","Select","CardPro","Grid","Tabs","TabPanelPage","Pagination"],"requiredSeriesTypes":["bar","line"],"childRules":[{"parentType":"PageContainer","childType":"SearchForm"},{"parentType":"SearchForm","childType":"DatePickerRange"},{"parentType":"SearchForm","childType":"Select"},{"parentType":"PageContainer","childType":"CardPro"},{"parentType":"CardPro","childType":"Grid"},{"parentType":"Grid","childType":"DataCard"},{"parentType":"CardPro","childType":"Tabs"},{"parentType":"Tabs","childType":"TabPanelPage"},{"parentType":"TabPanelPage","childType":"ChartPro"},{"parentType":"TabPanelPage","childType":"LineChart"},{"parentType":"CardPro","childType":"TablePro"},{"parentType":"TablePro","childType":"Pagination"}],"requiredApis":[{"urlContains":"sum"},{"urlContains":"analysis"},{"urlContains":"details"},{"urlContains":"list"}],"requiredDataSources":["trading_unit_list"],"requiredDicts":["trade_cycle"],"requiredVariables":["searchParams","overviewData"],"minDataCards":4,"maxDataCards":4,"minTableColumns":7,"maxErrors":0,"forbidInventedApis":true}',
+    derivedNotesJson: '{"requiredAnyTypes":"最终版包含 筛选表单（SearchForm 等同族）、表格（TablePro 等同族）、图表（ChartPro 等同族）、指标卡（DataCard 等同族）；用等价组表达，不绑死具体组件名","requiredTypes":"最终版包含这些组件（都是单实现组件，不存在等价写法）","requiredSeriesTypes":"最终版的图表系列为 bar/line","childRules":"最终版的父子嵌套关系（子元素要放进正确的父级）","requiredApis":"最终版引用的接口是 /api/newEnergyShaanxi/neMediumLongPositionOverview/sum、/api/newEnergyShaanxi/neMediumLongPositionOverview/analysis、/api/newEnergyShaanxi/neMediumLongPositionOverview/details、/api/newEnergyShaanxi/manage/tradingUnit/list","requiredDataSources":"最终版引用的数据源：trading_unit_list","requiredDicts":"最终版引用的字典：trade_cycle","requiredVariables":"最终版声明的变量：searchParams、overviewData","minDataCards":"最终版有 4 个指标卡（需确认是否要求这么多）","maxDataCards":"人在最终版里删掉了 1 个指标卡，只留 4 个（需确认是否作为上限）","minTableColumns":"最终版表格 7 列（需确认是否要求这么多列）","maxErrors":"结构校验必须零错误","forbidInventedApis":"只能引用平台真实存在的接口"}',
+    needsConfirmJson: '["minDataCards","maxDataCards","minTableColumns"]',
+    gapsJson: '["已观测到 1 个图表网格，但人没有删除动作 → 没有派生 maxChartGrids 上限（样本恰好 1 个不代表只许 1 个）","capabilities 不自动派生：它已退役，被 requiredAnyTypes 等价组取代"]',
+    diffSummary: '数据源有增删；指标卡 -1',
+    magnitude: 1,
+    aiTypesJson: '["SearchForm","DataCard","ChartPro","LineChart","TablePro","PageContainer","DatePickerRange","Select","CardPro","Grid","Tabs","TabPanelPage","Pagination"]',
+    finalTypesJson: '["SearchForm","DataCard","ChartPro","LineChart","TablePro","PageContainer","DatePickerRange","Select","CardPro","Grid","Tabs","TabPanelPage","Pagination"]',
+    status: 'candidate',
+    createdAt: ISODate('2026-12-03T01:02:48.850Z'),
+    _class: 'com.free.ai.model.document.AiQualityCandidate'
+  },
+  {
+    _id: ObjectId('6b10c248ca3ad21152d5e38d'),
+    sampleId: '6b10c247ca3ad21152d5e38c',
+    promptHash: '55f55a52-40',
+    name: '做一个持仓明细页，按交易单元和日期查询，只放筛选条件和明细表',
+    category: '按规划生成',
+    scene: 'page_generate_from_plan',
+    prompt: '做一个持仓明细页，按交易单元和日期查询，只放筛选条件和明细表，不要指标卡和图表。',
+    derivedExpectJson: '{"requiredAnyTypes":[["SearchForm","FilterForm"],["TablePro","Table"],["ChartPro","LineChart","BarChart","ColumnChart","TinyLine","TinyColumn","PieChart"],["DataCard","MetricCard"]],"requiredTypes":["PageContainer","DatePickerRange","Select","Cascader","Grid","CardPro","Tabs","TabPanelPage","Pagination"],"requiredSeriesTypes":["bar","line"],"childRules":[{"parentType":"PageContainer","childType":"SearchForm"},{"parentType":"SearchForm","childType":"DatePickerRange"},{"parentType":"SearchForm","childType":"Select"},{"parentType":"SearchForm","childType":"Cascader"},{"parentType":"PageContainer","childType":"Grid"},{"parentType":"Grid","childType":"DataCard"},{"parentType":"PageContainer","childType":"CardPro"},{"parentType":"CardPro","childType":"Tabs"},{"parentType":"Tabs","childType":"TabPanelPage"},{"parentType":"TabPanelPage","childType":"ChartPro"},{"parentType":"TabPanelPage","childType":"LineChart"},{"parentType":"TabPanelPage","childType":"ColumnChart"},{"parentType":"CardPro","childType":"TablePro"},{"parentType":"TablePro","childType":"Pagination"},{"parentType":"CardPro","childType":"Pagination"}],"requiredApis":[{"urlContains":"sum"},{"urlContains":"analysis"},{"urlContains":"details"},{"urlContains":"list"},{"urlContains":"selectTree"}],"requiredDataSources":["trading_unit_list","schedule_select_tree"],"requiredDicts":["trade_cycle","unitType"],"requiredVariables":["searchParams","overviewData"],"minDataCards":5,"minTableColumns":6,"maxErrors":0,"forbidInventedApis":true}',
+    derivedNotesJson: '{"requiredAnyTypes":"最终版包含 筛选表单（SearchForm 等同族）、表格（TablePro 等同族）、图表（ChartPro 等同族）、指标卡（DataCard 等同族）；用等价组表达，不绑死具体组件名","requiredTypes":"最终版包含这些组件（都是单实现组件，不存在等价写法）","requiredSeriesTypes":"最终版的图表系列为 bar/line","childRules":"最终版的父子嵌套关系（子元素要放进正确的父级）","requiredApis":"最终版引用的接口是 /api/newEnergyShaanxi/neMediumLongPositionOverview/sum、/api/newEnergyShaanxi/neMediumLongPositionOverview/analysis、/api/newEnergyShaanxi/neMediumLongPositionOverview/details、/api/newEnergyShaanxi/manage/tradingUnit/list、/api/newEnergyShaanxi/schedule/selectTree","requiredDataSources":"最终版引用的数据源：trading_unit_list、schedule_select_tree","requiredDicts":"最终版引用的字典：trade_cycle、unitType","requiredVariables":"最终版声明的变量：searchParams、overviewData","minDataCards":"最终版有 5 个指标卡（需确认是否要求这么多）","minTableColumns":"最终版表格 6 列（需确认是否要求这么多列）","maxErrors":"结构校验必须零错误","forbidInventedApis":"只能引用平台真实存在的接口"}',
+    needsConfirmJson: '["minDataCards","minTableColumns"]',
+    gapsJson: '["已观测到 1 个图表网格，但人没有删除动作 → 没有派生 maxChartGrids 上限（样本恰好 1 个不代表只许 1 个）","capabilities 不自动派生：它已退役，被 requiredAnyTypes 等价组取代"]',
+    diffSummary: '数据源有增删；父子结构有调整',
+    magnitude: 3,
+    aiTypesJson: '["SearchForm","DataCard","ChartPro","LineChart","ColumnChart","TablePro","PageContainer","DatePickerRange","Select","Cascader","Grid","CardPro","Tabs","TabPanelPage","Pagination"]',
+    finalTypesJson: '["SearchForm","DataCard","ChartPro","LineChart","ColumnChart","TablePro","PageContainer","DatePickerRange","Select","Cascader","Grid","CardPro","Tabs","TabPanelPage","Pagination"]',
+    status: 'candidate',
+    createdAt: ISODate('2026-12-03T01:13:44.001Z'),
+    _class: 'com.free.ai.model.document.AiQualityCandidate'
+  }
+]
+=== 第 1 步：按 sampleId 回填 pageId ===
+  回填 0 条
+=== 第 2 步：样本已删的，看还能不能定位页面 ===
+  仍无 pageId 的候选 = 4
+    6b0faffe446fb22404f91387  status=candidate  caseId=null  prompt="做一个「营收总览」页面"
+    6b0fbef5360c5a64fbb0d4c4  status=accepted  caseId=C-1796196311988  prompt="做一个「Agent对比测试页-1794900036」页面"
+    6b10bfb89af1526fe562c915  status=candidate  caseId=null  prompt="做一个「测试 2」页面"
+    6b10c248ca3ad21152d5e38d  status=candidate  caseId=null  prompt="做一个持仓明细页，按交易单元和日期查询，只放筛选条件和明细表，不要指标卡和图表。"
+=== 第 3 步：按页面合并重复 ===
+  共删除 0 条重复候选
+=== 结果 ===
+  候选总数 = 4
+    [candidate] pageId=(无)  caseId=null  "做一个「营收总览」页面"
+    [accepted] pageId=(无)  caseId=C-1796196311988  "做一个「Agent对比测试页-1794900036」页面"
+    [candidate] pageId=(无)  caseId=null  "做一个「测试 2」页面"
+    [candidate] pageId=(无)  caseId=null  "做一个持仓明细页，按交易单元和日期查询，只放筛选条件和明细表"
+  题库题目 = 1

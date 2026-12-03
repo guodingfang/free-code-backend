@@ -40,6 +40,8 @@ public class EvalCaseServiceImpl implements EvalCaseService {
     private final AiEvalCaseSetRepository setRepository;
     private final AiEvalCaseRepository caseRepository;
     private final ObjectMapper objectMapper;
+    /** 删题后通知 free-ai 解绑候选（否则页面被永久锁住） */
+    private final com.free.eval.client.CandidateUnlinkClient candidateUnlinkClient;
 
     // ------------------------------------------------------------------ 读
 
@@ -162,11 +164,20 @@ public class EvalCaseServiceImpl implements EvalCaseService {
         }
         // 先删题再删版本：反过来的话中途失败会留下一批孤儿题目
         // （它们的 setVersion 指向一个已不存在的版本，界面上再也看不到、也删不掉）
+        List<String> deletedCaseIds = new ArrayList<>();
         for (AiEvalCase item : caseRepository.findBySetVersionOrderByIdAsc(version)) {
             caseRepository.deleteById(item.getId());
+            deletedCaseIds.add(item.getId());
         }
         setRepository.deleteById(set.getId());
         log.info("题库版本已删除: {}（含 {} 道题）by={}", version, cases, username);
+
+        // 每道题都要通知 free-ai 解绑候选。
+        // 不做这件事的话，那些题对应的页面会被**永久锁住**：
+        // 候选仍是 accepted 且挂着已失效的 caseId，人重新登记会被「已是一道题」挡住。
+        for (String caseId : deletedCaseIds) {
+            candidateUnlinkClient.unlink(caseId);
+        }
 
         Map<String, Object> result = new LinkedHashMap<>();
         result.put("version", version);
@@ -274,6 +285,9 @@ public class EvalCaseServiceImpl implements EvalCaseService {
             setRepository.save(set);
         });
         log.info("题目删除: {} by={}", id, username);
+        // 通知 free-ai 解绑候选：题目没了，那个页面要能重新登记。
+        // 不做的话候选仍是 accepted + 挂着失效 caseId，页面被永久锁住。
+        candidateUnlinkClient.unlink(id);
         Map<String, Object> result = new LinkedHashMap<>();
         result.put("id", id);
         result.put("deleted", true);

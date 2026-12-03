@@ -43,9 +43,12 @@ public class AiQualitySampleController {
     private final SampleCaptureService sampleCaptureService;
 
     @Operation(summary = "手动登记一道考题来源",
-            description = "body: {pageId, prompt, moduleId?}。用于**手搭页面**："
-                    + "这类页面没有 AI 初稿，所以没有 diff，只能派生正向断言（有什么）。"
-                    + "这是逻辑上无法绕过的 —— 没有初稿就没有「人改了什么」")
+            description = "body: {pageId, prompt, moduleId?}。"
+                    + "接口会**自动反查该页面的 AI 生成记录**："
+                    + "找到 → 按「初稿 → 人改后」比对，可派生完整断言（含 forbiddenTypes）；"
+                    + "找不到 → 才算手搭页面，只能派生「要有什么」。"
+                    + "返回的 mode（paired/manual）与 hasAiDraft 明确说明是哪种。"
+                    + "**一个页面最多一道题**：已进题库的页面会被拒绝（1200 + blockedReason）")
     @RequirePerm("ai:eval:manage")
     @PostMapping("/manual")
     public R<?> manual(@RequestBody Map<String, Object> body) {
@@ -54,9 +57,16 @@ public class AiQualitySampleController {
         Long moduleId = body != null && body.get("moduleId") instanceof Number n
                 ? n.longValue() : null;
         Map<String, Object> result = sampleCaptureService.registerManual(pageId, prompt, moduleId);
-        return Boolean.TRUE.equals(result.get("captured"))
-                ? R.ok(result)
-                : R.fail(com.free.common.constant.ResultCode.PARAM_ERROR,
+        if (Boolean.TRUE.equals(result.get("captured"))) {
+            return R.ok(result);
+        }
+        // 「已进题库」不是参数错误，是业务拒绝 —— 必须把详情带回去，
+        // 前端才能告诉人「它已经是 caseId=X 了」，而不是只看到一句 already_in_library。
+        if ("already_in_library".equals(String.valueOf(result.get("reason")))) {
+            return R.fail(com.free.common.constant.ResultCode.BUSINESS_ERROR,
+                    String.valueOf(result.get("blockedReason")), result);
+        }
+        return R.fail(com.free.common.constant.ResultCode.PARAM_ERROR,
                 String.valueOf(result.get("reason")));
     }
 

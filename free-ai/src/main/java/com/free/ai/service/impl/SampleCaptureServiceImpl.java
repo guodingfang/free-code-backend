@@ -159,6 +159,22 @@ public class SampleCaptureServiceImpl implements SampleCaptureService {
             result.put("reason", "pageId 与 prompt 都必填");
             return result;
         }
+        // ---- 0. 一个页面最多一道题：先进题库的就挡住，且**不做任何写入**
+        //
+        // 放在最前面而不是派生之后：否则会先落样本、再发现不能登记，
+        // 留下一条"登记了但没候选"的半途状态，人下次来看又是一头雾水。
+        // 挡的依据是 pageId（不是题面文字）—— 改措辞不该绕过这道闸。
+        Map<String, Object> blocked = existingQuestionOf(pageId);
+        if (blocked != null) {
+            result.put("captured", false);
+            result.put("reason", "already_in_library");
+            result.put("blocked", "already_in_library");
+            result.put("blockedReason", blocked.get("blockedReason"));
+            result.put("candidateId", blocked.get("candidateId"));
+            result.put("caseId", blocked.get("caseId"));
+            result.put("note", "这个页面已经是一道题了，没有重复登记");
+            return result;
+        }
         try {
             // ---- 1. 先判断这个页面到底有没有 AI 初稿
             //
@@ -274,6 +290,38 @@ public class SampleCaptureServiceImpl implements SampleCaptureService {
             result.put("reason", "error:" + e.getMessage());
             return result;
         }
+    }
+
+    /**
+     * 这个页面是否已经是一道题（已进题库）。
+     * <p>
+     * <b>为什么必须有这道闸</b>：原来判重按 {@code promptHash}，只看题面文字 ——
+     * 同一页面只要把题面改个措辞，就能生成新候选、再进题库一次。
+     * 后果是题库里同一页面出现两道题：评测重复消耗、通过率重复计入，
+     * 而列表上看起来是"两道不同的题"，没人会发现。
+     *
+     * @return {@code null} 表示还没进题库；否则返回 {candidateId, caseId, blockedReason}
+     */
+    private Map<String, Object> existingQuestionOf(String pageId) {
+        try {
+            for (AiQualityCandidate candidate : candidateRepository
+                    .findByPageIdAndStatus(pageId, AiQualityCandidate.STATUS_ACCEPTED)) {
+                if (!StringUtils.hasText(candidate.getCaseId())) {
+                    continue;
+                }
+                Map<String, Object> info = new LinkedHashMap<>();
+                info.put("candidateId", candidate.getId());
+                info.put("caseId", candidate.getCaseId());
+                info.put("blockedReason", "这个页面已经是一道题了（候选 " + candidate.getId()
+                        + " → 题目 " + candidate.getCaseId()
+                        + "）。要改这道题请去题库编辑它；要换掉它请先从题库删除再重新登记。");
+                return info;
+            }
+        } catch (RuntimeException e) {
+            // 查不到就当没进题库：宁可放过一次重复登记，也不要让人完全无法登记
+            log.debug("按页面查已进题库的候选失败 pageId={}: {}", pageId, e.getMessage());
+        }
+        return null;
     }
 
     /** 该页面最近一次 AI 生成记录；没有则 null */

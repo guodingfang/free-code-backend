@@ -121,6 +121,9 @@ public class AiMongoIndexInitializer implements ApplicationRunner {
             // ---- 候选题
             mongoTemplate.indexOps(AiQualityCandidate.class).ensureIndex(
                     new Index().on("promptHash", Sort.Direction.ASC).named("idx_candidate_prompt"));
+            // pageId 是「一个页面最多一道题」的判重键，必须能快速反查
+            mongoTemplate.indexOps(AiQualityCandidate.class).ensureIndex(
+                    new Index().on("pageId", Sort.Direction.ASC).named("idx_candidate_page"));
             mongoTemplate.indexOps(AiQualityCandidate.class).ensureIndex(
                     new Index().on("status", Sort.Direction.ASC).named("idx_candidate_status"));
             mongoTemplate.indexOps(AiQualityCandidate.class).ensureIndex(

@@ -61,5 +61,19 @@ public interface CandidateService {
     /** 候选详情（含完整 expect 与每条的 why） */
     Map<String, Object> detail(String id);
 
+    /**
+     * 题目被删除后，解除候选与它的绑定。
+     * <p>
+     * <b>为什么必须有这一步</b>：删题只删 {@code ai_eval_cases}，候选仍是
+     * {@code accepted} 且挂着已失效的 {@code caseId}。于是那个页面被**永久锁住** ——
+     * 人想重新登记会被"已是一道题"挡住，而题库里其实已经没有那道题了。
+     * <p>
+     * 处理：把该 caseId 的候选退回 {@code candidate} 并清空 caseId，
+     * 这样页面重新可登记（而且不需要它重新采集样本）。
+     *
+     * @return 受影响的候选数
+     */
+    int unlinkCase(String caseId);
+
     Map<String, Object> stats();
 }

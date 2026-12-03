@@ -33,6 +33,21 @@ public class AiQualityCandidate {
     @Indexed
     private String sampleId;
 
+    /**
+     * 来源页面。
+     * <p>
+     * <b>为什么它必须单独存一份</b>：一个页面最多只该对应一道题。
+     * 原来判重只看 {@code promptHash}（题面文字），于是「同一页面 + 改一下题面措辞」
+     * 就会生成第二条候选、再进题库一次 —— 题库里同一页面出现两道题，
+     * 评测时重复消耗，通过率还被重复计入。
+     * <p>
+     * 也不能靠 {@code sampleId} 反查：样本会被清理（比如早期误判成手搭的那批），
+     * 反查会得到悬空引用（实测 4 条候选的 sampleId 全部指向已删样本）。
+     * 所以 pageId 要作为候选自己的字段留下来。
+     */
+    @Indexed
+    private String pageId;
+
     /** 需求原文的指纹：同一需求反复编辑只出一条候选 */
     @Indexed
     private String promptHash;
