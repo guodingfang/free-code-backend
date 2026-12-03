@@ -463,6 +463,54 @@ public class CandidateServiceImpl implements CandidateService {
     }
 
     @Override
+    public Map<String, Object> reset(String id, String username) {
+        AiQualityCandidate candidate = candidateRepository.findById(id)
+                .orElseThrow(() -> new IllegalArgumentException("候选不存在: " + id));
+        if (!AiQualityCandidate.STATUS_ACCEPTED.equals(candidate.getStatus())) {
+            // 没进过题库就没什么可解的：既不是错误也不需要动作
+            Map<String, Object> noop = view(candidate);
+            noop.put("reset", false);
+            noop.put("note", "候选当前是 " + candidate.getStatus() + "，没有需要解除的题库绑定");
+            return noop;
+        }
+        String caseId = candidate.getCaseId();
+        // 先确认那道题**真的**不在了。只看 caseId 非空没有意义：
+        // 它只说明"曾经进过题库"，而删题是另一个服务做的，回调可能失败。
+        Boolean exists = evalRemoteClient.caseExists(caseId);
+        if (exists == null) {
+            throw new IllegalStateException(
+                    "无法确认题目 " + caseId + " 是否还在题库（评测服务不可达），"
+                            + "为避免同一页面出现两道题，本次未解除。请稍后重试");
+        }
+        if (Boolean.TRUE.equals(exists)) {
+            throw new IllegalStateException(
+                    "题目 " + caseId + " 还在题库里，不能解除 —— "
+                            + "解除后这个页面能再收一道题，同一页面就会有两道。"
+                            + "要换掉它请先在题库删除该题，再回来解除");
+        }
+        candidate.setCaseId(null);
+        candidate.setStatus(AiQualityCandidate.STATUS_CANDIDATE);
+        candidate.setDecidedAt(null);
+        candidate.setDecidedBy(null);
+        candidateRepository.save(candidate);
+        if (StringUtils.hasText(candidate.getSampleId())) {
+            sampleRepository.findById(candidate.getSampleId()).ifPresent(s -> {
+                s.setStatus(AiGenSample.STATUS_CANDIDATE);
+                s.setUpdatedAt(LocalDateTime.now());
+                sampleRepository.save(s);
+            });
+        }
+        log.info("候选 {} 已手动解除题库绑定（原 caseId={}，题目已不存在）by={}",
+                id, caseId, username);
+
+        Map<String, Object> result = view(candidate);
+        result.put("reset", true);
+        result.put("previousCaseId", caseId);
+        result.put("note", "已解除，这个页面现在可以重新登记为考题");
+        return result;
+    }
+
+    @Override
     public Map<String, Object> stats() {
         Map<String, Object> result = new LinkedHashMap<>();
         try {
@@ -651,6 +699,10 @@ public class CandidateServiceImpl implements CandidateService {
         Map<String, Object> row = new LinkedHashMap<>();
         row.put("id", candidate.getId());
         row.put("sampleId", candidate.getSampleId());
+        // pageId 必须回给前端：它是「一个页面最多一道题」的判重键，
+        // 前端要靠它把「页面列表」和「已是题目的页面」做交集，提前标出不可登记的项。
+        // sampleId 不可靠 —— 样本会被清理，实测曾有 4 条候选的 sampleId 全部悬空。
+        row.put("pageId", candidate.getPageId());
         row.put("name", candidate.getName());
         row.put("category", candidate.getCategory());
         row.put("scene", candidate.getScene());

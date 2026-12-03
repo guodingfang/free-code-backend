@@ -120,4 +120,23 @@ public class AiQualityCandidateController {
             return R.fail(com.free.common.constant.ResultCode.BUSINESS_ERROR, e.getMessage());
         }
     }
+
+    @Operation(summary = "解除候选的题库绑定（人自救）",
+            description = "用在一个页面被「已是一道题」锁死、而题库里其实已经没有那道题的时候"
+                    + "（删题后的自动回调失败会造成这个状态 —— token 未配或服务临时不可用时"
+                    + "回调会静默失效，那时人没有任何出路）。"
+                    + "**会先确认那道题真的不在题库**：还在就拒绝（否则同一页面会有两道题）；"
+                    + "题库查不到也拒绝（不能把「查不到」当成「不存在」）。"
+                    + "正常情况不需要用它 —— 删题会自动解绑")
+    @RequirePerm("ai:eval:manage")
+    @PostMapping("/{id}/reset")
+    public R<?> reset(@PathVariable String id) {
+        try {
+            return R.ok(candidateService.reset(id, UserContext.getUsername()));
+        } catch (IllegalArgumentException e) {
+            return R.fail(com.free.common.constant.ResultCode.PARAM_ERROR, e.getMessage());
+        } catch (IllegalStateException e) {
+            return R.fail(com.free.common.constant.ResultCode.BUSINESS_ERROR, e.getMessage());
+        }
+    }
 }

@@ -49,7 +49,12 @@ public class CandidateUnlinkClient {
             return;
         }
         if (internalToken == null || internalToken.isBlank()) {
-            log.debug("未配置 knowledge.internal.token，跳过候选解绑通知 caseId={}", caseId);
+            // ⚠️ 必须是 warn 而不是 debug：token 没配意味着解绑**永远不会生效**，
+            // 于是每次删题都会留下一个被锁死的页面（候选仍 accepted、挂着失效 caseId），
+            // 而人想重新登记会被「已是一道题」挡住。用 debug 的话这个故障完全不可见，
+            // 只能靠用户报「删了题还是登记不上」才发现。
+            log.warn("未配置 knowledge.internal.token，删题后无法解绑候选 caseId={} —— "
+                    + "该页面会锁死（重新登记被拒）。请在 free-eval 的环境里配置该 token", caseId);
             return;
         }
         try {
@@ -66,7 +71,8 @@ public class CandidateUnlinkClient {
             log.info("候选解绑通知已发出 caseId={} resp={}", caseId,
                     response == null ? "-" : response.substring(0, Math.min(120, response.length())));
         } catch (RuntimeException e) {
-            log.warn("候选解绑通知失败 caseId={}: {}（题目已删，候选状态需人工确认）",
+            log.warn("候选解绑通知失败 caseId={}: {}（题目已删，候选状态需人工确认）"
+                    + " —— 可在页面上调 POST /api/ai/eval/candidates/{id}/reset 自救",
                     caseId, e.getMessage());
         }
     }

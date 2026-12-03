@@ -75,5 +75,24 @@ public interface CandidateService {
      */
     int unlinkCase(String caseId);
 
+    /**
+     * 手动解除某条候选的「已进题库」状态（人自救用）。
+     * <p>
+     * <b>为什么需要一个手动接口</b>：解绑依赖 free-eval 删题后回调 free-ai。
+     * 回调是旁路（token 未配、服务临时不可用都会失败），一旦失败那个页面就**永久锁死** ——
+     * 人想重新登记会被「已是一道题」挡住，而题库里其实已经没有那道题。
+     * 自动回调 + 手动兜底，缺一条用户在故障时就没有任何出路。
+     * <p>
+     * <b>会先问题库那道题还在不在</b>：
+     * <ul>
+     *   <li>题还在 → 拒绝。否则候选退回后可再收一次，同一页面就会有两道题；</li>
+     *   <li>题已不在 → 退回 candidate，页面重新可登记；</li>
+     *   <li>题库查不了 → 拒绝（不能把"查不到"当成"不存在"）。</li>
+     * </ul>
+     *
+     * @return {id, reset, caseId, pageId, status}
+     */
+    Map<String, Object> reset(String id, String username);
+
     Map<String, Object> stats();
 }

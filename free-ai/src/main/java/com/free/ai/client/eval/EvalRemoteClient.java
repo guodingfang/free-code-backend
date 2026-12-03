@@ -209,6 +209,48 @@ public class EvalRemoteClient {
         return version.isBlank() ? null : version;
     }
 
+    /**
+     * 这道题在题库里是否**真的还存在**。
+     * <p>
+     * <b>为什么需要它</b>：候选上挂着 {@code caseId} 只能说明"曾经进过题库"，
+     * 不能说明题目现在还在 —— 删题是另一个服务做的事，回调可能失败
+     * （token 没配、服务临时不可用）。所以"页面是否被锁"这件事必须以题库为准。
+     * <p>
+     * 三态返回，因为"查不到"和"不存在"必须分开：
+     * <ul>
+     *   <li>{@code TRUE} 题还在；</li>
+     *   <li>{@code FALSE} 题确实不在了（可以安全解绑）；</li>
+     *   <li>{@code null} 查不了（服务不可达）—— 此时**不能**当作"不在"，
+     *       否则会在题还在的情况下允许重复登记。</li>
+     * </ul>
+     * <p>
+     * ⚠️ 这里**不能**用 {@link #get}：它把 code≠0 一律压成 null，
+     * 而 1100（题不存在）恰恰是这里最需要的确定答复 —— 用它会把
+     * "题没了"和"服务挂了"混成同一种 null，于是 reset 永远拒绝。
+     */
+    public Boolean caseExists(String caseId) {
+        if (caseId == null || caseId.isBlank()) {
+            return Boolean.FALSE;
+        }
+        JsonNode body = getAllowingBusinessError("/api/ai/eval/cases/case?id="
+                + java.net.URLEncoder.encode(caseId, java.nio.charset.StandardCharsets.UTF_8));
+        if (body == null) {
+            // 连响应体都拿不到 → 服务不可达，无法判断
+            return null;
+        }
+        int code = body.path("code").asInt(-1);
+        // 1100 = 资源不存在：这是明确答复，题没了
+        if (code == 1100) {
+            return Boolean.FALSE;
+        }
+        if (code != 0) {
+            // 其它业务码：说不清是什么情况，不猜
+            return null;
+        }
+        JsonNode data = body.path("data");
+        return data.isObject() && !data.isEmpty();
+    }
+
     private JsonNode post(String path, Map<String, Object> body) {
         try {
             org.springframework.http.HttpHeaders headers = new org.springframework.http.HttpHeaders();
@@ -233,16 +275,28 @@ public class EvalRemoteClient {
         }
     }
 
-    private JsonNode get(String path) {        try {
+    private JsonNode get(String path) {
+        JsonNode body = getAllowingBusinessError(path);
+        if (body == null) {
+            return null;
+        }
+        // 业务码非 0 也算失败：交给调用方显示「取不到」，不要拿半截数据去渲染
+        return body.path("code").asInt(-1) == 0 ? body : null;
+    }
+
+    /**
+     * 取原始响应体，**business code 非 0 也返回**。
+     * <p>
+     * 只给需要区分具体业务码的调用方用（比如 1100「不存在」是一个有效答案，
+     * 不是错误）。绝大多数调用方应该用 {@link #get}：它们要的是"能不能用"，
+     * 而不是"为什么不能用"。
+     */
+    private JsonNode getAllowingBusinessError(String path) {
+        try {
             String raw = restTemplate.getForObject("http://free-eval" + path, String.class);
-            JsonNode body = aiJson.tryRead(raw);
-            if (body == null) {
-                return null;
-            }
-            // 业务码非 0 也算失败：交给调用方显示「取不到」，不要拿半截数据去渲染
-            return body.path("code").asInt(-1) == 0 ? body : null;
+            return aiJson.tryRead(raw);
         } catch (RuntimeException e) {
-            log.debug("调用 free-eval {} 失败（总览该格显示取不到）: {}", path, e.getMessage());
+            log.debug("调用 free-eval {} 失败: {}", path, e.getMessage());
             return null;
         }
     }
