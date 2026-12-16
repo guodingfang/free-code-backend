@@ -562,6 +562,25 @@ free-knowledge 用 `page/`、`embedding/`、`qdrant/`；free-page 用 `knowledge
   - 上游 `deepseek-flash` 支持视觉但会下采样，小字号截图可能读不准 —— 前端提示放大截图。
     关闭：`ai.images.enabled=false`（上传返回 1200、带 imageIds 降级为纯文本）。只收 png / jpeg。
 
+### 物料库（free-page）要点
+
+- 接口（网关 `/api/materials/**`，除 `GET /asset` 外都要 JWT）：
+  `POST /api/materials/list`（body `page/pageSize/keyword/type`）、`POST /upload`
+  （multipart：`file` 必填，`name`/`type` 可选）、`GET /detail?id=`、`POST /update`、`POST /delete`、
+  `GET /config`；`GET /api/materials/asset?key=` 是二进制静态资源，网关**精确白名单**匿名可读。
+- 类型：`image`（png/jpg/jpeg/gif/webp/bmp）、`icon`（位图 + svg/ico，SVG 校验脚本/事件/外部链接）、
+  `json`（必须可解析）、`file`（任意文件，固定 `application/octet-stream` + attachment 下发）。
+  位图按魔数识别不信任扩展名；单文件默认上限 10MB（`page.material.max-bytes`）。
+- 存储：MySQL `pg_material` + free_page Mongo GridFS bucket `page_materials`；
+  与 free_ai 的 `ai_images` / `ai_images`（7 天 TTL）完全隔离。迁移 `sql/V27__page_material.sql`
+  已同时合入 `sql/V1__init_page.sql`。软删除只隐藏列表，**GridFS 保留、`asset` URL 仍可读**，
+  避免已发布页面裂图；写操作仅上传人本人或 `admin`。
+- URL：随机 `assetKey`（不是雪花 ID），返回 `/api/materials/asset?key=...`；
+  配置 `page.material.public-base-url` 可切成 CDN/独立域名。前端组件（`Image.src`、`DataCard.icon` 等）
+  保存这个 URL，`<img src>` 可直接加载，前端不再需要带 token 取图。
+- 配置在 `free-page/src/main/resources/application.yml` 与 `docs/nacos/free-page.yml` 各一份；
+  multipart 上限也要同步。前端对接与组件选择 UI 约定见 `docs/前端对接-物料管理.md`。
+
 ### 知识（free-knowledge）要点
 
 - 对外接口（网关 `/api/knowledge/**`，必须过 JWT）：

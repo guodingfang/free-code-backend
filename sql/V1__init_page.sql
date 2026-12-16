@@ -214,3 +214,28 @@ CREATE TABLE IF NOT EXISTS `pg_style_set` (
     PRIMARY KEY (`id`),
     UNIQUE KEY `uk_code` (`code`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='样式集表';
+
+-- 页面物料表（二进制在 Mongo GridFS bucket page_materials；与 AI 参考图 ai_images 隔离）
+CREATE TABLE IF NOT EXISTS `pg_material` (
+    `id` BIGINT NOT NULL COMMENT '主键（雪花 ID，应用侧生成）',
+    `name` VARCHAR(100) NOT NULL COMMENT '物料展示名称',
+    `type` VARCHAR(20) NOT NULL COMMENT '物料类型：image / icon / json / file',
+    `filename` VARCHAR(255) DEFAULT NULL COMMENT '原始文件名（已去掉路径与控制字符）',
+    `content_type` VARCHAR(100) NOT NULL COMMENT '按内容识别出的 MIME；通用文件固定 application/octet-stream',
+    `size` BIGINT NOT NULL DEFAULT 0 COMMENT '字节数',
+    `width` INT DEFAULT NULL COMMENT '位图宽（非位图为 NULL）',
+    `height` INT DEFAULT NULL COMMENT '位图高（非位图为 NULL）',
+    `sha256` CHAR(64) DEFAULT NULL COMMENT '文件内容 SHA-256',
+    `grid_fs_id` VARCHAR(64) NOT NULL COMMENT 'GridFS bucket page_materials 中的文件 id',
+    `asset_key` VARCHAR(64) NOT NULL COMMENT '对外资源随机 key（URL /api/materials/asset?key=），不可枚举',
+    `uploader_id` BIGINT DEFAULT NULL COMMENT '上传人用户 id（逻辑引用 free_system.sys_user.id）',
+    `uploader_name` VARCHAR(50) DEFAULT NULL COMMENT '上传人用户名快照',
+    `deleted` TINYINT NOT NULL DEFAULT 0 COMMENT '软删除：0 正常 / 1 已删（已生成的资源 URL 仍可访问）',
+    `created_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT '创建时间',
+    `updated_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP COMMENT '更新时间',
+    PRIMARY KEY (`id`),
+    UNIQUE KEY `uk_material_asset_key` (`asset_key`),
+    KEY `idx_material_type` (`type`),
+    KEY `idx_material_uploader` (`uploader_id`),
+    KEY `idx_material_sha256` (`sha256`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='页面物料元数据（二进制在 Mongo GridFS bucket page_materials）';

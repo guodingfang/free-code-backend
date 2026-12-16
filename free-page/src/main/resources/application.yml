@@ -15,6 +15,11 @@ management:
 
 spring:
   # 服务名与 Nacos 地址在 bootstrap.yml（Nacos Config 只在 bootstrap 阶段读取）
+  servlet:
+    multipart:
+      # 物料上传（/api/materials/upload）：默认单文件 10MB，请求体略大留给表单字段
+      max-file-size: 10MB
+      max-request-size: 12MB
   datasource:
     url: jdbc:mysql://${MYSQL_HOST:127.0.0.1}:${MYSQL_PORT:3306}/free_page?useUnicode=true&characterEncoding=UTF-8&useSSL=false&allowPublicKeyRetrieval=true&serverTimezone=Asia/Shanghai
     username: ${MYSQL_USER:root}
@@ -54,3 +59,14 @@ internal:
   # 调用 free-system /internal/** 的凭证；必须与 free-system 的 internal.token 一致。
   # 未配置时用户名解析会降级为名称快照（不阻塞业务）。
   token: ${INTERNAL_TOKEN:}
+
+# 页面物料库：元数据在 MySQL pg_material，二进制在 free_page Mongo GridFS（bucket page_materials）
+# 与 AI 参考图（free_ai / ai_images，7 天 TTL）是两套东西，不要混用。
+page:
+  material:
+    enabled: ${PAGE_MATERIAL_ENABLED:true}
+    bucket: ${PAGE_MATERIAL_BUCKET:page_materials}
+    max-bytes: ${PAGE_MATERIAL_MAX_BYTES:10485760}
+    max-pixels: ${PAGE_MATERIAL_MAX_PIXELS:40000000}
+    # 为空时返回相对地址 /api/materials/asset?key=...；接 CDN/独立域名时配成 https://static.example.com
+    public-base-url: ${PAGE_MATERIAL_PUBLIC_BASE_URL:}

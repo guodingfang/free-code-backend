@@ -142,6 +142,14 @@ public class RouteConfig {
                         .filters(f -> f.stripPrefix(0))
                         .uri("lb://free-page"))
 
+                // 16a. /api/materials/** → free-page
+                //      物料管理接口需登录；其中 GET /api/materials/asset 是页面/组件
+                //      直接引用的静态资源，在 AuthGlobalFilter 白名单里单独放行。
+                .route("materials", r -> r
+                        .path("/api/materials/**")
+                        .filters(f -> f.stripPrefix(0))
+                        .uri("lb://free-page"))
+
                 // ===== free-knowledge 路由 =====
 
                 // 17. /api/knowledge/** → free-knowledge（必须过 JWT，不加入白名单）

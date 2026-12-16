@@ -53,7 +53,10 @@ public class AuthGlobalFilter implements GlobalFilter, Ordered {
             "/api/demo",
             "/api/demo/**",
             // 匿名读取已发布页面：必须精确匹配，禁止写成 /api/pages/**（否则 /detail 会泄露草稿）
-            "/api/pages/published"
+            "/api/pages/published",
+            // 物料静态资源：页面/组件直接 <img src=...> 引用，浏览器无法带 Authorization 头。
+            // 必须精确匹配；管理接口 /api/materials/list|upload|update|delete|detail 仍要求 JWT。
+            "/api/materials/asset"
     );
 
     @Override
