@@ -5,6 +5,8 @@ import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Size;
 import lombok.Data;
 
+import java.util.List;
+
 @Data
 @Schema(description = "更新物料元数据参数")
 public class MaterialUpdateDTO {
@@ -19,4 +21,10 @@ public class MaterialUpdateDTO {
 
     @Schema(description = "物料类型：image / icon / json / file（不传则不修改；必须与文件内容兼容）")
     private String type;
+
+    @Schema(description = "迁移到的目标空间 ID（不传则不修改）")
+    private Long spaceId;
+
+    @Schema(description = "标签列表（不传则不修改；传空数组清空标签；最多 10 个，单个 ≤20 字符）")
+    private List<String> tags;
 }

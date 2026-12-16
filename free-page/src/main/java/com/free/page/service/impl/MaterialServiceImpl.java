@@ -11,9 +11,12 @@ import com.free.page.mapper.PgMaterialMapper;
 import com.free.page.model.dto.MaterialListDTO;
 import com.free.page.model.dto.MaterialUpdateDTO;
 import com.free.page.model.entity.PgMaterial;
+import com.free.page.model.entity.PgMaterialSpace;
 import com.free.page.model.vo.MaterialConfigVO;
+import com.free.page.model.vo.MaterialTagVO;
 import com.free.page.model.vo.MaterialVO;
 import com.free.page.service.MaterialService;
+import com.free.page.service.MaterialSpaceService;
 import com.free.page.util.MaterialFormats;
 import com.mongodb.client.gridfs.model.GridFSFile;
 import lombok.extern.slf4j.Slf4j;
@@ -29,15 +32,22 @@ import org.springframework.util.StringUtils;
 
 import java.io.ByteArrayInputStream;
 import java.io.InputStream;
+import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.HashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 
 /**
  * 页面物料库实现：
  * <ul>
- *   <li>元数据在 MySQL {@code pg_material}，支持分页/类型筛选/名称搜索与权限校验；</li>
+ *   <li>元数据在 MySQL {@code pg_material}，支持分页/类型/空间/标签筛选与权限校验；</li>
  *   <li>二进制在 free_page Mongo GridFS，独立 bucket {@code page_materials}；</li>
- *   <li>对外 URL 用随机 {@code assetKey}（不是可枚举的自增/雪花 ID），页面/组件保存该 URL 即可。</li>
+ *   <li>对外 URL 用随机 {@code assetKey}（不是可枚举的自增/雪花 ID），页面/组件保存该 URL 即可；</li>
+ *   <li>空间为一级容器（默认空间兜底），标签为多选横向检索维度。</li>
  * </ul>
  */
 @Slf4j
@@ -47,20 +57,25 @@ public class MaterialServiceImpl implements MaterialService {
     private static final int DEFAULT_PAGE_SIZE = 20;
     private static final int MAX_PAGE_SIZE = 200;
     private static final int MAX_NAME_LENGTH = 100;
+    private static final int MAX_TAGS = 10;
+    private static final int MAX_TAG_LENGTH = 20;
 
     private final PgMaterialMapper mapper;
     private final GridFsTemplate gridFsTemplate;
     private final MaterialProperties properties;
     private final MaterialConverter converter;
+    private final MaterialSpaceService spaceService;
 
     public MaterialServiceImpl(PgMaterialMapper mapper,
                                @Qualifier("materialGridFsTemplate") GridFsTemplate gridFsTemplate,
                                MaterialProperties properties,
-                               MaterialConverter converter) {
+                               MaterialConverter converter,
+                               MaterialSpaceService spaceService) {
         this.mapper = mapper;
         this.gridFsTemplate = gridFsTemplate;
         this.properties = properties;
         this.converter = converter;
+        this.spaceService = spaceService;
     }
 
     @Override
@@ -77,10 +92,22 @@ public class MaterialServiceImpl implements MaterialService {
                     .or().like(PgMaterial::getFilename, keyword));
         }
         wrapper.eq(type != null, PgMaterial::getType, type)
-                .orderByDesc(PgMaterial::getCreatedAt);
+                .eq(dto.getSpaceId() != null, PgMaterial::getSpaceId, dto.getSpaceId());
+        for (String tag : normalizeFilterTags(dto.getTags())) {
+            wrapper.apply("JSON_CONTAINS(tags, JSON_QUOTE({0}))", tag);
+        }
+        wrapper.orderByDesc(PgMaterial::getCreatedAt);
+
         Page<PgMaterial> result = mapper.selectPage(new Page<>(pageNo, pageSize), wrapper);
+        Set<Long> spaceIds = new LinkedHashSet<>();
+        for (PgMaterial item : result.getRecords()) {
+            if (item.getSpaceId() != null) {
+                spaceIds.add(item.getSpaceId());
+            }
+        }
+        Map<Long, String> spaceNames = spaceService.nameMap(spaceIds);
         List<MaterialVO> list = result.getRecords().stream()
-                .map(item -> converter.toVO(item, buildUrl(item.getAssetKey())))
+                .map(item -> toVO(item, spaceNames.get(item.getSpaceId())))
                 .toList();
         return PageResult.of(list, result.getTotal());
     }
@@ -91,12 +118,13 @@ public class MaterialServiceImpl implements MaterialService {
         if (entity == null) {
             throw new BusinessException(ResultCode.NOT_FOUND, "物料不存在");
         }
-        return converter.toVO(entity, buildUrl(entity.getAssetKey()));
+        return toVO(entity, spaceNamesOf(entity));
     }
 
     @Override
     public MaterialVO upload(byte[] content, String originalFilename, String contentTypeHint,
-                             String name, String type, Long uploaderId, String uploaderName) {
+                             String name, String type, Long spaceId, List<String> tags,
+                             Long uploaderId, String uploaderName) {
         if (!properties.isEnabled()) {
             throw new BusinessException(ResultCode.BUSINESS_ERROR,
                     "物料管理未启用（page.material.enabled=false）");
@@ -123,6 +151,18 @@ public class MaterialServiceImpl implements MaterialService {
             }
         }
         String displayName = normalizeName(name, MaterialFormats.defaultName(safeFilename));
+        List<String> normalizedTags = normalizeTags(tags);
+
+        PgMaterialSpace space;
+        if (spaceId == null) {
+            space = spaceService.ensureDefaultSpace();
+            if (space == null) {
+                throw new BusinessException(ResultCode.BUSINESS_ERROR, "默认物料空间初始化失败");
+            }
+        } else {
+            space = spaceService.requireActive(spaceId);
+        }
+
         String sha256 = MaterialFormats.sha256Hex(content);
 
         Document metadata = new Document()
@@ -145,6 +185,8 @@ public class MaterialServiceImpl implements MaterialService {
         entity.setAssetKey(UUID.randomUUID().toString().replace("-", ""));
         entity.setUploaderId(uploaderId);
         entity.setUploaderName(uploaderName);
+        entity.setSpaceId(space.getId());
+        entity.setTags(normalizedTags);
         try {
             mapper.insert(entity);
         } catch (RuntimeException e) {
@@ -157,7 +199,7 @@ public class MaterialServiceImpl implements MaterialService {
             }
             throw e;
         }
-        return converter.toVO(entity, buildUrl(entity.getAssetKey()));
+        return converter.toVO(entity, buildUrl(entity.getAssetKey()), space.getName());
     }
 
     @Override
@@ -185,8 +227,15 @@ public class MaterialServiceImpl implements MaterialService {
             }
             entity.setType(type);
         }
+        if (dto.getTags() != null) {
+            entity.setTags(normalizeTags(dto.getTags()));
+        }
+        if (dto.getSpaceId() != null) {
+            PgMaterialSpace space = spaceService.requireActive(dto.getSpaceId());
+            entity.setSpaceId(space.getId());
+        }
         mapper.updateById(entity);
-        return converter.toVO(entity, buildUrl(entity.getAssetKey()));
+        return toVO(entity, spaceNamesOf(entity));
     }
 
     @Override
@@ -222,6 +271,8 @@ public class MaterialServiceImpl implements MaterialService {
                 .enabled(properties.isEnabled())
                 .maxBytes(properties.getMaxBytes())
                 .maxPixels(properties.getMaxPixels())
+                .maxTags(MAX_TAGS)
+                .maxTagLength(MAX_TAG_LENGTH)
                 .types(List.of(
                         option(MaterialFormats.TYPE_IMAGE,
                                 MaterialFormats.IMAGE_CONTENT_TYPES, MaterialFormats.IMAGE_EXTENSIONS),
@@ -232,6 +283,32 @@ public class MaterialServiceImpl implements MaterialService {
                         option(MaterialFormats.TYPE_FILE,
                                 List.of(MaterialFormats.FILE_CONTENT_TYPE), List.of("*"))))
                 .build();
+    }
+
+    @Override
+    public List<MaterialTagVO> tags(Long spaceId) {
+        LambdaQueryWrapper<PgMaterial> wrapper = new LambdaQueryWrapper<PgMaterial>()
+                .eq(spaceId != null, PgMaterial::getSpaceId, spaceId);
+        List<PgMaterial> materials = mapper.selectList(wrapper);
+        Map<String, Long> counts = new HashMap<>();
+        for (PgMaterial material : materials) {
+            if (material.getTags() == null) {
+                continue;
+            }
+            for (String tag : material.getTags()) {
+                if (StringUtils.hasText(tag)) {
+                    counts.merge(tag, 1L, Long::sum);
+                }
+            }
+        }
+        return counts.entrySet().stream()
+                .sorted(Comparator.<Map.Entry<String, Long>>comparingLong(Map.Entry::getValue).reversed()
+                        .thenComparing(Map.Entry::getKey))
+                .map(entry -> MaterialTagVO.builder()
+                        .tag(entry.getKey())
+                        .count(entry.getValue())
+                        .build())
+                .toList();
     }
 
     private MaterialConfigVO.TypeOption option(String type, List<String> contentTypes,
@@ -253,6 +330,17 @@ public class MaterialServiceImpl implements MaterialService {
         throw new BusinessException(ResultCode.NO_PERMISSION, "只能管理自己上传的物料");
     }
 
+    private MaterialVO toVO(PgMaterial entity, String spaceName) {
+        return converter.toVO(entity, buildUrl(entity.getAssetKey()), spaceName);
+    }
+
+    private String spaceNamesOf(PgMaterial entity) {
+        if (entity.getSpaceId() == null) {
+            return null;
+        }
+        return spaceService.nameMap(List.of(entity.getSpaceId())).get(entity.getSpaceId());
+    }
+
     private String normalizeName(String name, String fallback) {
         String value = name == null ? "" : name.trim();
         if (value.isEmpty()) {
@@ -262,6 +350,58 @@ public class MaterialServiceImpl implements MaterialService {
             throw new BusinessException(ResultCode.PARAM_ERROR, "物料名称不能超过 100 个字符");
         }
         return value;
+    }
+
+    /**
+     * 标签规范化：去首尾空格、去前导 #、忽略空值、保序去重；单标签 ≤20 字符、最多 10 个。
+     */
+    private List<String> normalizeTags(List<String> tags) {
+        if (tags == null || tags.isEmpty()) {
+            return List.of();
+        }
+        LinkedHashSet<String> normalized = new LinkedHashSet<>();
+        for (String raw : tags) {
+            if (raw == null) {
+                continue;
+            }
+            String value = raw.trim();
+            while (value.startsWith("#")) {
+                value = value.substring(1).trim();
+            }
+            if (value.isEmpty()) {
+                continue;
+            }
+            if (value.length() > MAX_TAG_LENGTH) {
+                throw new BusinessException(ResultCode.PARAM_ERROR,
+                        "单个标签不能超过 " + MAX_TAG_LENGTH + " 个字符: " + value);
+            }
+            normalized.add(value);
+        }
+        if (normalized.size() > MAX_TAGS) {
+            throw new BusinessException(ResultCode.PARAM_ERROR, "标签最多 " + MAX_TAGS + " 个");
+        }
+        return new ArrayList<>(normalized);
+    }
+
+    /** 筛选标签只做轻量清洗（不因历史/异常标签长度拒绝查询）。 */
+    private List<String> normalizeFilterTags(List<String> tags) {
+        if (tags == null || tags.isEmpty()) {
+            return List.of();
+        }
+        LinkedHashSet<String> normalized = new LinkedHashSet<>();
+        for (String raw : tags) {
+            if (raw == null) {
+                continue;
+            }
+            String value = raw.trim();
+            while (value.startsWith("#")) {
+                value = value.substring(1).trim();
+            }
+            if (!value.isEmpty()) {
+                normalized.add(value);
+            }
+        }
+        return new ArrayList<>(normalized);
     }
 
     private String buildUrl(String assetKey) {

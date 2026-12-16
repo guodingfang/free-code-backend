@@ -565,19 +565,30 @@ free-knowledge 用 `page/`、`embedding/`、`qdrant/`；free-page 用 `knowledge
 ### 物料库（free-page）要点
 
 - 接口（网关 `/api/materials/**`，除 `GET /asset` 外都要 JWT）：
-  `POST /api/materials/list`（body `page/pageSize/keyword/type`）、`POST /upload`
-  （multipart：`file` 必填，`name`/`type` 可选）、`GET /detail?id=`、`POST /update`、`POST /delete`、
-  `GET /config`；`GET /api/materials/asset?key=` 是二进制静态资源，网关**精确白名单**匿名可读。
+  `POST /list`（body `page/pageSize/keyword/type/spaceId/tags`，`tags` 多标签 **AND**）、
+  `POST /upload`（multipart：`file` 必填，`name`/`type`/`spaceId`/`tags` 可选；`spaceId` 空=默认空间）、
+  `GET /detail?id=`、`POST /update`（可改 name/type/tags/spaceId）、`POST /delete`、
+  `GET /config`、`GET /tags?spaceId=`（标签聚合，按数量倒序）；
+  `GET /api/materials/asset?key=` 是二进制静态资源，网关**精确白名单**匿名可读。
+  空间接口 `/api/materials/spaces/list|create|detail|update|delete`（都要 JWT）。
 - 类型：`image`（png/jpg/jpeg/gif/webp/bmp）、`icon`（位图 + svg/ico，SVG 校验脚本/事件/外部链接）、
   `json`（必须可解析）、`file`（任意文件，固定 `application/octet-stream` + attachment 下发）。
   位图按魔数识别不信任扩展名；单文件默认上限 10MB（`page.material.max-bytes`）。
+- 空间与标签：`pg_material_space` 是一级容器（`code` 唯一，`is_default=1` 默认空间不可删），
+  每个物料 `pg_material.space_id` 必属一个空间；`pg_material.tags` 为 JSON 数组（最多 10 个、
+  单个 ≤20 字符，去首尾空格/前导 `#`/保序去重）。空间删除仅允许空空间（非空 1102）；
+  空间改名/删除归 owner 或 admin，所有登录用户可查看全部空间并向任意空间上传；
+  物料写操作仍归上传人或 admin。启动任务 `MaterialSpaceBootstrapRunner` 自动创建
+  `code=default` 默认空间并把 `space_id=0` 的历史物料回填进去。
+  空间列表返回 `isDefault`（注意 VO 字段名 `defaultSpace` 用 `@JsonProperty("isDefault")`，
+  否则 Jackson 会把 `boolean isDefault` 序列化成 `default`）。
 - 存储：MySQL `pg_material` + free_page Mongo GridFS bucket `page_materials`；
-  与 free_ai 的 `ai_images` / `ai_images`（7 天 TTL）完全隔离。迁移 `sql/V27__page_material.sql`
-  已同时合入 `sql/V1__init_page.sql`。软删除只隐藏列表，**GridFS 保留、`asset` URL 仍可读**，
-  避免已发布页面裂图；写操作仅上传人本人或 `admin`。
+  与 free_ai 的 `ai_images` / `ai_images`（7 天 TTL）完全隔离。迁移 `sql/V27__page_material.sql`、
+  `sql/V28__material_space_tag.sql` 已同时合入 `sql/V1__init_page.sql`。软删除只隐藏列表，
+  **GridFS 保留、`asset` URL 仍可读**，避免已发布页面裂图。
 - URL：随机 `assetKey`（不是雪花 ID），返回 `/api/materials/asset?key=...`；
   配置 `page.material.public-base-url` 可切成 CDN/独立域名。前端组件（`Image.src`、`DataCard.icon` 等）
-  保存这个 URL，`<img src>` 可直接加载，前端不再需要带 token 取图。
+  保存这个 URL，`<img src>` 可直接加载，前端不再需要带 token 取图；改空间/标签不影响已引用 URL。
 - 配置在 `free-page/src/main/resources/application.yml` 与 `docs/nacos/free-page.yml` 各一份；
   multipart 上限也要同步。前端对接与组件选择 UI 约定见 `docs/前端对接-物料管理.md`。
 

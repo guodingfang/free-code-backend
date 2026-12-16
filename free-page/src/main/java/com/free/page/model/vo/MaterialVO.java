@@ -5,6 +5,7 @@ import lombok.Builder;
 import lombok.Data;
 
 import java.time.LocalDateTime;
+import java.util.List;
 
 @Data
 @Builder
@@ -42,6 +43,15 @@ public class MaterialVO {
     private String uploaderId;
 
     private String uploaderName;
+
+    @Schema(description = "所属空间 ID")
+    private String spaceId;
+
+    @Schema(description = "所属空间名称")
+    private String spaceName;
+
+    @Schema(description = "标签列表（无标签时为空数组）")
+    private List<String> tags;
 
     private LocalDateTime createdAt;
 

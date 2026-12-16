@@ -1,10 +1,14 @@
 package com.free.page.model.entity;
 
+import com.baomidou.mybatisplus.annotation.TableField;
 import com.baomidou.mybatisplus.annotation.TableLogic;
 import com.baomidou.mybatisplus.annotation.TableName;
+import com.baomidou.mybatisplus.extension.handlers.JacksonTypeHandler;
 import com.free.common.base.BaseEntity;
 import lombok.Data;
 import lombok.EqualsAndHashCode;
+
+import java.util.List;
 
 /**
  * 页面物料元数据（MySQL）。二进制正文在 free_page Mongo 的 GridFS bucket
@@ -12,7 +16,7 @@ import lombok.EqualsAndHashCode;
  */
 @Data
 @EqualsAndHashCode(callSuper = true)
-@TableName("pg_material")
+@TableName(value = "pg_material", autoResultMap = true)
 public class PgMaterial extends BaseEntity {
 
     /** 展示名称 */
@@ -46,6 +50,13 @@ public class PgMaterial extends BaseEntity {
     /** 上传人（逻辑引用 free_system.sys_user.id） */
     private Long uploaderId;
     private String uploaderName;
+
+    /** 所属空间 ID（pg_material_space.id；历史数据启动时回填为默认空间） */
+    private Long spaceId;
+
+    /** 标签数组（JSON 列），最多 10 个 */
+    @TableField(typeHandler = JacksonTypeHandler.class)
+    private List<String> tags;
 
     @TableLogic
     private Integer deleted;

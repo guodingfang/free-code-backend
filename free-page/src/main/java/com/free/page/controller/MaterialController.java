@@ -9,6 +9,7 @@ import com.free.common.security.UserContext;
 import com.free.page.model.dto.MaterialListDTO;
 import com.free.page.model.dto.MaterialUpdateDTO;
 import com.free.page.model.vo.MaterialConfigVO;
+import com.free.page.model.vo.MaterialTagVO;
 import com.free.page.model.vo.MaterialVO;
 import com.free.page.service.MaterialService;
 import io.swagger.v3.oas.annotations.Operation;
@@ -30,6 +31,7 @@ import org.springframework.web.multipart.MultipartFile;
 
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
+import java.util.List;
 
 @Tag(name = "物料管理", description = "图片 / 图标 / JSON / 通用文件物料的入库、筛选与组件引用 URL")
 @RestController
@@ -39,24 +41,28 @@ public class MaterialController {
 
     private final MaterialService service;
 
-    @Operation(summary = "物料列表", description = "分页查询物料，支持关键词与类型筛选；返回的 url 可直接写入组件属性")
+    @Operation(summary = "物料列表", description = "分页查询物料，支持关键词、类型、空间与标签筛选（标签 AND 语义）；"
+            + "返回的 url 可直接写入组件属性")
     @PostMapping("/list")
     public R<PageResult<MaterialVO>> list(@RequestBody MaterialListDTO dto) {
         return R.ok(service.list(dto));
     }
 
-    @Operation(summary = "上传物料", description = "multipart/form-data：file 必填，name / type 可选；"
-            + "type 不传时按文件内容推断（image / icon / json / file）")
+    @Operation(summary = "上传物料", description = "multipart/form-data：file 必填，name / type / spaceId / tags 可选；"
+            + "type 不传时按文件内容推断（image / icon / json / file）；"
+            + "spaceId 不传时进入默认空间；tags 可重复传参或逗号分隔")
     @PostMapping(value = "/upload", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
     public R<MaterialVO> upload(@RequestParam("file") MultipartFile file,
                                 @RequestParam(value = "name", required = false) String name,
-                                @RequestParam(value = "type", required = false) String type) {
+                                @RequestParam(value = "type", required = false) String type,
+                                @RequestParam(value = "spaceId", required = false) Long spaceId,
+                                @RequestParam(value = "tags", required = false) List<String> tags) {
         if (file == null || file.isEmpty()) {
             throw new BusinessException(ResultCode.PARAM_ERROR, "文件内容为空");
         }
         try {
             return R.ok(service.upload(file.getBytes(), file.getOriginalFilename(),
-                    file.getContentType(), name, type,
+                    file.getContentType(), name, type, spaceId, tags,
                     UserContext.getUserId(), UserContext.getUsername()));
         } catch (IOException e) {
             throw new BusinessException(ResultCode.PARAM_ERROR, "读取上传文件失败");
@@ -69,10 +75,17 @@ public class MaterialController {
         return R.ok(service.detail(id));
     }
 
-    @Operation(summary = "更新物料", description = "修改展示名称或类型（类型必须与文件内容兼容）")
+    @Operation(summary = "更新物料", description = "修改展示名称、类型、标签或所属空间（类型必须与文件内容兼容；"
+            + "tags 传空数组清空标签，不传不修改）")
     @PostMapping("/update")
     public R<MaterialVO> update(@Valid @RequestBody MaterialUpdateDTO dto) {
         return R.ok(service.update(dto, UserContext.getUserId(), UserContext.getUsername()));
+    }
+
+    @Operation(summary = "标签聚合", description = "按空间（不传=全部空间）统计每个标签的有效物料数量，按数量倒序，供筛选与自动补全")
+    @GetMapping("/tags")
+    public R<List<MaterialTagVO>> tags(@RequestParam(required = false) Long spaceId) {
+        return R.ok(service.tags(spaceId));
     }
 
     @Operation(summary = "删除物料", description = "软删除物料库记录；已生成的资源 URL 仍可访问，避免已发布页面裂图")

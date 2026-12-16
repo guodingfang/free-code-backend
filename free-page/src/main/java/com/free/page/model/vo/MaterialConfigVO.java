@@ -20,6 +20,12 @@ public class MaterialConfigVO {
     /** 位图宽高乘积上限 */
     private long maxPixels;
 
+    /** 单个物料最多标签数 */
+    private int maxTags;
+
+    /** 单个标签最大长度 */
+    private int maxTagLength;
+
     /** 支持的物料类型及其接受的 MIME / 扩展名 */
     private List<TypeOption> types;
 

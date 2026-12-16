@@ -215,6 +215,23 @@ CREATE TABLE IF NOT EXISTS `pg_style_set` (
     UNIQUE KEY `uk_code` (`code`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='样式集表';
 
+-- 物料空间表（一级容器；默认空间由启动时自动创建并回填历史物料）
+CREATE TABLE IF NOT EXISTS `pg_material_space` (
+    `id` BIGINT NOT NULL COMMENT '主键（雪花 ID，应用侧生成）',
+    `code` VARCHAR(50) NOT NULL COMMENT '空间编码（软删唯一），缺省自动生成',
+    `name` VARCHAR(100) NOT NULL COMMENT '空间名称',
+    `description` VARCHAR(255) DEFAULT NULL COMMENT '空间说明',
+    `owner_id` BIGINT DEFAULT NULL COMMENT '空间所有者用户 id（默认空间为 0/system）',
+    `owner_name` VARCHAR(50) DEFAULT NULL COMMENT '所有者用户名快照',
+    `is_default` TINYINT NOT NULL DEFAULT 0 COMMENT '是否默认空间：1 是 / 0 否（不可删除）',
+    `sort` INT NOT NULL DEFAULT 0 COMMENT '排序（升序）',
+    `deleted` TINYINT NOT NULL DEFAULT 0 COMMENT '软删除：0 正常 / 1 已删',
+    `created_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT '创建时间',
+    `updated_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP COMMENT '更新时间',
+    PRIMARY KEY (`id`),
+    UNIQUE KEY `uk_material_space_code_active` ((IF(`deleted` = 0, `code`, NULL)))
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='物料空间（一级容器）';
+
 -- 页面物料表（二进制在 Mongo GridFS bucket page_materials；与 AI 参考图 ai_images 隔离）
 CREATE TABLE IF NOT EXISTS `pg_material` (
     `id` BIGINT NOT NULL COMMENT '主键（雪花 ID，应用侧生成）',
@@ -230,6 +247,8 @@ CREATE TABLE IF NOT EXISTS `pg_material` (
     `asset_key` VARCHAR(64) NOT NULL COMMENT '对外资源随机 key（URL /api/materials/asset?key=），不可枚举',
     `uploader_id` BIGINT DEFAULT NULL COMMENT '上传人用户 id（逻辑引用 free_system.sys_user.id）',
     `uploader_name` VARCHAR(50) DEFAULT NULL COMMENT '上传人用户名快照',
+    `space_id` BIGINT NOT NULL DEFAULT 0 COMMENT '所属空间 ID（pg_material_space.id；0 表示待回填到默认空间）',
+    `tags` JSON DEFAULT NULL COMMENT '标签数组（JSON）：["新能源","深色"]，最多 10 个',
     `deleted` TINYINT NOT NULL DEFAULT 0 COMMENT '软删除：0 正常 / 1 已删（已生成的资源 URL 仍可访问）',
     `created_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT '创建时间',
     `updated_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP COMMENT '更新时间',
@@ -237,5 +256,6 @@ CREATE TABLE IF NOT EXISTS `pg_material` (
     UNIQUE KEY `uk_material_asset_key` (`asset_key`),
     KEY `idx_material_type` (`type`),
     KEY `idx_material_uploader` (`uploader_id`),
-    KEY `idx_material_sha256` (`sha256`)
+    KEY `idx_material_sha256` (`sha256`),
+    KEY `idx_material_space` (`space_id`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='页面物料元数据（二进制在 Mongo GridFS bucket page_materials）';
