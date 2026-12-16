@@ -61,6 +61,15 @@ public class GenExemplarDoc {
     @Indexed
     private String prompt;
 
+    /**
+     * 需求指纹：清洗掉注入段、去空白后的前 60 字。
+     * <p>
+     * 入库限量与检索去重都用它：同一需求可能有多份 schema 变体，
+     * 不按需求收敛，池子会被同一条题反复占满（实测 186 条只对应 35 个需求）。
+     */
+    @Indexed
+    private String promptSignature;
+
     /** 生成时的模块；同模块范例优先 */
     private Long moduleId;
 

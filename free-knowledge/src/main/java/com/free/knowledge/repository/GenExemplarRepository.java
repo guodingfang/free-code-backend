@@ -9,6 +9,8 @@ public interface GenExemplarRepository extends MongoRepository<GenExemplarDoc, S
 
     GenExemplarDoc findBySchemaHash(String schemaHash);
 
+    List<GenExemplarDoc> findByPromptSignature(String promptSignature);
+
     List<GenExemplarDoc> findByEnabledTrueOrderByQualityDesc();
 
     long countByEnabledTrue();

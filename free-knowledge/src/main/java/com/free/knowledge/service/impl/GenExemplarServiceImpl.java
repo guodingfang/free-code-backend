@@ -43,6 +43,11 @@ public class GenExemplarServiceImpl implements GenExemplarService {
     private static final int MAX_POOL = 2000;
     private static final int MAX_INGEST = 2000;
     private static final int PROMPT_MAX_CHARS = 500;
+    /** 同一需求最多留几条可用范例（检索按需求只取一条，留两条是为了有替代可选） */
+    private static final int MAX_PER_PROMPT = 2;
+    /** 注入段标记，与 free-ai 的 SampleCaptureServiceImpl#cleanPrompt 同口径 */
+    private static final String[] INJECTION_MARKERS =
+            {"[额外要求]", "[本平台已知缺陷", "[同类页面的参考结构]"};
 
     private final GenExemplarRepository repository;
     private final PageSchemaExtractor schemaExtractor;
@@ -87,7 +92,7 @@ public class GenExemplarServiceImpl implements GenExemplarService {
 
     @SuppressWarnings("unchecked")
     private boolean upsertOne(Map<String, Object> item) {
-        String prompt = text(item.get("prompt"));
+        String prompt = cleanPrompt(text(item.get("prompt")));
         Object schema = item.get("schema");
         if (!StringUtils.hasText(prompt) || !(schema instanceof Map)) {
             return false;
@@ -103,14 +108,20 @@ public class GenExemplarServiceImpl implements GenExemplarService {
             // 同一份 schema 只留一条：重复挖掘不该让池子虚增
             return false;
         }
+        String source = sourceOf(item);
+        String signature = promptSignature(prompt);
+        if (!admitBySignature(signature, source)) {
+            return false;
+        }
         GenExemplarDoc doc = new GenExemplarDoc();
         doc.setPrompt(prompt.length() > PROMPT_MAX_CHARS ? prompt.substring(0, PROMPT_MAX_CHARS) : prompt);
+        doc.setPromptSignature(signature);
         doc.setModuleId(asLong(item.get("moduleId"), extracted.moduleId()));
         doc.setSourceRunId(text(item.get("sourceRunId")));
         // 来源必须记：实测 172 条里 101 条是评测跑出来的（去重后只有 11 个需求，
         // 就是现有题库那 11 条题被反复跑了多轮）。不区分来源时这个池子看起来"很丰富"，
         // 实际全是复制品 —— few-shot 检索也会被这些复制品占满。
-        doc.setSource(sourceOf(item));
+        doc.setSource(source);
         doc.setScene(text(item.get("scene")));
         doc.setSummary(extracted.summary());
         doc.setElementTypes(extracted.elementTypes());
@@ -127,6 +138,55 @@ public class GenExemplarServiceImpl implements GenExemplarService {
         doc.setCreatedAt(LocalDateTime.now());
         repository.save(doc);
         return true;
+    }
+
+    /**
+     * 同一需求限量：最多 {@link #MAX_PER_PROMPT} 条可用范例；用户样本优先。
+     * <p>
+     * 已经满额且其中还有非用户样本时，新来的用户样本会顶掉价值最低的一条：
+     * 先顶 unknown、再顶 eval；同来源里先顶质量低、命中少的。
+     * 顶掉只是**下架**（enabled=false），不删数据，命中计数仍然留在库里。
+     *
+     * @return true = 允许继续落库；false = 该需求已满额，本次跳过
+     */
+    private boolean admitBySignature(String signature, String source) {
+        List<GenExemplarDoc> samePrompt = repository.findByPromptSignature(signature);
+        if (samePrompt == null || samePrompt.isEmpty()) {
+            return true;
+        }
+        List<GenExemplarDoc> present = samePrompt.stream()
+                .filter(doc -> Boolean.TRUE.equals(doc.getEnabled()))
+                .toList();
+        if (present.size() < MAX_PER_PROMPT) {
+            return true;
+        }
+        if (!GenExemplarDoc.SOURCE_USER.equals(source)) {
+            return false;
+        }
+        // 排序后最后一个就是价值最低的（用户 < eval < unknown；同来源质量低、命中少靠后）
+        Comparator<GenExemplarDoc> betterFirst = Comparator
+                .comparingInt((GenExemplarDoc doc) -> sourceRank(doc.getSource()))
+                .thenComparing(Comparator.comparingDouble(
+                        (GenExemplarDoc doc) -> doc.getQuality() == null ? 0d : doc.getQuality()).reversed())
+                .thenComparing(Comparator.comparingInt(
+                        (GenExemplarDoc doc) -> doc.getHitCount() == null ? 0 : doc.getHitCount()).reversed());
+        GenExemplarDoc replaceable = present.stream()
+                .filter(doc -> !GenExemplarDoc.SOURCE_USER.equals(doc.getSource()))
+                .max(betterFirst)
+                .orElse(null);
+        if (replaceable == null) {
+            return false;
+        }
+        replaceable.setEnabled(false);
+        repository.save(replaceable);
+        return true;
+    }
+
+    private static int sourceRank(String source) {
+        if (GenExemplarDoc.SOURCE_USER.equals(source)) {
+            return 0;
+        }
+        return GenExemplarDoc.SOURCE_EVAL.equals(source) ? 1 : 2;
     }
 
     /**
@@ -160,7 +220,8 @@ public class GenExemplarServiceImpl implements GenExemplarService {
     @Override
     public List<GenExemplarDoc> search(String prompt, Long moduleId, int limit) {
         int cap = Math.max(1, Math.min(limit, 4));
-        if (!StringUtils.hasText(prompt)) {
+        String cleanedPrompt = cleanPrompt(prompt);
+        if (cleanedPrompt == null) {
             return List.of();
         }
         List<GenExemplarDoc> pool = repository.findByEnabledTrueOrderByQualityDesc();
@@ -170,7 +231,7 @@ public class GenExemplarServiceImpl implements GenExemplarService {
         if (pool.size() > MAX_POOL) {
             pool = pool.subList(0, MAX_POOL);
         }
-        Set<String> queryBigrams = bigrams(prompt);
+        Set<String> queryBigrams = bigrams(cleanedPrompt);
         List<Scored> scored = new ArrayList<>();
         for (GenExemplarDoc doc : pool) {
             double score = score(queryBigrams, doc, moduleId);
@@ -180,10 +241,10 @@ public class GenExemplarServiceImpl implements GenExemplarService {
         }
         scored.sort(Comparator.comparingDouble(Scored::score).reversed());
         List<GenExemplarDoc> result = new ArrayList<>();
-        // 同一需求的重复样本只取一条：池子里 69% 是重复的（实测 177 条只有 53 个不同需求，
-        // 其中 104 条是评测把同一批题反复跑出来的）。
-        // 不去重的话，2 个注入名额可能全给同一个需求的三份复制品 ——
-        // 模型看到的"两个不同例子"其实是同一个，few-shot 的作用直接减半。
+        // 同一需求的重复样本只取一条：池子里大部分是重复的（实测 186 条只对应 35 个需求，
+        // 其中 112 条是评测把同一批题反复跑出来的）。
+        // 指纹用清洗后的 prompt 计算：历史数据尾部带着 [额外要求] 等注入段，
+        // 不清洗会把同一需求算成两个指纹，去重直接失效。
         Set<String> seenPrompts = new HashSet<>();
         for (Scored item : scored) {
             if (result.size() >= cap) {
@@ -199,22 +260,46 @@ public class GenExemplarServiceImpl implements GenExemplarService {
     }
 
     /**
-     * 需求指纹：去掉空白后取前 60 字。
+     * 需求指纹：清洗掉注入段、去掉空白后取前 60 字。
      * <p>
      * 不做语义去重（那需要向量或 LLM，与"检索要快、要可解释"冲突）。
      * 前 60 字足够区分"做一个营收查询页…"与"做一个持仓明细页…"，
      * 又能把同一需求后面跟的长尾差异合并掉。
      */
-    private static String promptSignature(String prompt) {
-        if (prompt == null) {
+    static String promptSignature(String prompt) {
+        String cleaned = cleanPrompt(prompt);
+        if (cleaned == null) {
             return "";
         }
-        String flat = prompt.replaceAll("\\s+", "");
+        String flat = cleaned.replaceAll("\\s+", "");
         return flat.length() <= 60 ? flat : flat.substring(0, 60);
     }
 
+    /**
+     * 清洗需求原文：切掉注入段。
+     * <p>
+     * 与 free-ai 的 {@code SampleCaptureServiceImpl#cleanPrompt} 保持同一份标记清单。
+     * 实测 186 条范例里 115 条尾部的 prompt 带着 {@code [额外要求]} 等文本
+     * （老版本注入直接改写用户消息留下的）。不切掉会连锁出三个问题：
+     * 需求去重失效、检索打分被注入词污染、池子的「去重后需求数」虚高。
+     */
+    static String cleanPrompt(String prompt) {
+        if (!StringUtils.hasText(prompt)) {
+            return null;
+        }
+        String result = prompt;
+        for (String marker : INJECTION_MARKERS) {
+            int at = result.indexOf(marker);
+            if (at >= 0) {
+                result = result.substring(0, at);
+            }
+        }
+        result = result.trim();
+        return result.isEmpty() ? null : result;
+    }
+
     private double score(Set<String> queryBigrams, GenExemplarDoc doc, Long moduleId) {
-        Set<String> target = bigrams(doc.getPrompt());
+        Set<String> target = bigrams(cleanPrompt(doc.getPrompt()));
         int shared = sharedCount(queryBigrams, target);
         // 只共享一个 2-gram 基本是撞词（"完全按截图…" 与 "完全无关的…" 共享的只有「完全」），
         // 拿它当「相关」就是给模型看无关页面。短查询至少 1 个、正常长度至少 2 个才算相关。
@@ -308,8 +393,9 @@ public class GenExemplarServiceImpl implements GenExemplarService {
                 String source = doc.getSource() == null
                         ? GenExemplarDoc.SOURCE_UNKNOWN : doc.getSource();
                 bySource.merge(source, 1, Integer::sum);
-                if (doc.getPrompt() != null && !doc.getPrompt().isBlank()) {
-                    distinctPrompts.add(doc.getPrompt());
+                String cleaned = cleanPrompt(doc.getPrompt());
+                if (cleaned != null) {
+                    distinctPrompts.add(cleaned);
                 }
             }
             result.put("exemplarCount", all.size());
