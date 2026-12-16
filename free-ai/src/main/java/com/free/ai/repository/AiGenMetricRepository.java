@@ -11,6 +11,14 @@ public interface AiGenMetricRepository extends MongoRepository<AiGenMetric, Stri
 
     List<AiGenMetric> findByCreatedAtAfter(LocalDateTime after);
 
+    /**
+     * 窗口内的生成记录，按时间倒序。
+     * <p>
+     * 给「记忆最近命中」（{@code ai_quality_items/usages}）用：记忆有没有被用上
+     * 记在 {@code lessonIds} 里，必须能按时间倒序翻出最近的几次。
+     */
+    List<AiGenMetric> findByCreatedAtAfterOrderByCreatedAtDesc(LocalDateTime after);
+
     List<AiGenMetric> findTop2000ByCreatedAtAfterOrderByCreatedAtAsc(LocalDateTime after);
 
     long countByCreatedAtAfter(LocalDateTime after);

@@ -3,6 +3,7 @@ package com.free.ai.controller;
 import com.free.ai.model.document.AiQualityItem;
 import com.free.ai.service.ItemEffectService;
 import com.free.ai.service.ItemService;
+import com.free.ai.service.MemoryUsageService;
 import com.free.common.core.R;
 import com.free.common.security.RequirePerm;
 import com.free.common.security.UserContext;
@@ -23,18 +24,21 @@ import java.util.List;
 import java.util.Map;
 
 /**
- * 自成长 · 质量项台账。
+ * Agent 记忆（原「自成长 · 质量项台账」）。
  * <p>
- * <b>这里只有一种东西</b>：{@code ai_quality_items} 里的一条。
- * 它可能是机器挖的规则、人写的变体、从建议采纳转来的约束 ——
+ * <b>这里只有一种东西</b>：{@code ai_quality_items} 里的一条记忆。
+ * 它可能是机器从校验错误挖的规则、人写的约束、从人改页面学到的经验 ——
  * 但对调用方来说只有三个问题：**现在生效吗、注入到哪、有没有用**。
  * <p>
  * 「预览」是这一组里最重要的端点：它让人在生效前看到"这次到底会注入哪几句"。
  * 没有它，任何"自动学到的东西"都只能靠信任；而这个系统的信任成本极高 ——
  * 一条错项会跟着每一次生成，看板却完全看不出来。
+ * <p>
+ * 「最近命中」（{@code /usages}）回答另一个问题：**它到底有没有被用上**。
+ * 注入计数只给累计数，看不到"最近一次生成用了哪几条"。
  */
-@Tag(name = "AI 质量-项台账",
-        description = "唯一的注入来源：机器挖的规则 + 人写的变体 + 从建议转来的约束；可预览、可停用")
+@Tag(name = "AI 记忆-台账",
+        description = "唯一的注入来源：机器挖的规则 + 人写的约束；可预览、可停用")
 @RestController
 @RequestMapping("/api/ai/quality/items")
 @RequiredArgsConstructor
@@ -42,6 +46,7 @@ public class AiQualityItemController {
 
     private final ItemService itemService;
     private final ItemEffectService itemEffectService;
+    private final MemoryUsageService memoryUsageService;
 
     @Operation(summary = "项列表",
             description = "status: pending / active / retired；type: RULE / VARIANT；"
@@ -61,6 +66,21 @@ public class AiQualityItemController {
     @GetMapping("/stats")
     public R<?> stats() {
         return R.ok(itemService.stats());
+    }
+
+    @Operation(summary = "最近命中：哪些生成用到了哪些记忆",
+            description = "query: days（默认 30，上限 180）、limit（默认 20，上限 100）。"
+                    + "只读 ai_gen_metrics.lessonIds —— **只统计实际记在 metric 上的注入**，"
+                    + "没有记录不等于没有命中。返回 total（窗口内用过记忆的生成次数）、"
+                    + "hitTotal（lessonIds 条数合计）、bySource（user/eval）、"
+                    + "usages（最近 N 条，含 messageId/traceId/scene/source/createdAt/items）。"
+                    + "不返回 prompt / schema")
+    @RequirePerm("ai:eval:manage")
+    @GetMapping("/usages")
+    public R<?> usages(@RequestParam(required = false) Integer days,
+                       @RequestParam(required = false) Integer limit) {
+        return R.ok(memoryUsageService.usages(
+                days == null ? 0 : days, limit == null ? 0 : limit));
     }
 
     @Operation(summary = "项详情")

@@ -32,8 +32,10 @@ class QualityAdoptionServiceTest {
     /** 采集是旁路：这里 mock 掉，本用例只关心采纳回写本身 */
     private final com.free.ai.service.SampleCaptureService captureService =
             mock(com.free.ai.service.SampleCaptureService.class);
+    /** 本次用到的记忆 title 解析：也是旁路，mock 掉 */
+    private final MemoryUsageService memoryUsageService = mock(MemoryUsageService.class);
     private final QualityAdoptionServiceImpl service =
-            new QualityAdoptionServiceImpl(repository, captureService);
+            new QualityAdoptionServiceImpl(repository, captureService, memoryUsageService);
 
     private AiGenMetric metric(String traceId, String messageId) {
         AiGenMetric item = new AiGenMetric();
@@ -231,5 +233,61 @@ class QualityAdoptionServiceTest {
 
         assertThat(result.get("messageId")).isEqualTo("msg-resp");
         assertThat(result).doesNotContainKey("assistantMessageId");
+    }
+
+    // ------------------------------------------------------------------
+    // 「本次参考了哪几条记忆」：adoption 响应新增 memories
+    // ------------------------------------------------------------------
+
+    /**
+     * 本次生成注入了记忆 → 响应要把它们的标题带回给前端。
+     * <p>
+     * 这是"记忆被看见"最直接的位置：用户保存页面时顺手就能看到
+     * "本次参考了 2 条记忆"，而不是去另一个页面翻统计。
+     */
+    @Test
+    void returnsMemoriesUsedByThisGeneration() {
+        AiGenMetric stored = metric(null, "msg-mem");
+        stored.setLessonIds(List.of("I-1", "I-2"));
+        when(repository.findFirstByMessageId("msg-mem")).thenReturn(Optional.of(stored));
+        when(repository.save(any(AiGenMetric.class))).thenAnswer(inv -> inv.getArgument(0));
+        when(memoryUsageService.resolve(List.of("I-1", "I-2"))).thenReturn(List.of(
+                Map.of("id", "I-1", "title", "ChartPro 没有 legendPosition", "kind", "UNKNOWN_PROP"),
+                Map.of("id", "I-2", "title", "数据组件必须绑定数据源", "kind", "DATA_BINDING")));
+
+        Map<String, Object> result = service.report(Map.of(
+                "messageId", "msg-mem", "action", "asIs"));
+
+        assertThat(result.get("memories")).isInstanceOf(List.class);
+        List<?> memories = (List<?>) result.get("memories");
+        assertThat(memories).hasSize(2);
+        assertThat(String.valueOf(result.get("memories")))
+                .contains("legendPosition").contains("绑定数据源");
+    }
+
+    /** 没有注入记忆 → 空列表（字段仍在，前端不用判字段存在性） */
+    @Test
+    void memoriesIsEmptyWhenNoLessonInjected() {
+        AiGenMetric stored = metric(null, "msg-nolesson");
+        when(repository.findFirstByMessageId("msg-nolesson")).thenReturn(Optional.of(stored));
+        when(repository.save(any(AiGenMetric.class))).thenAnswer(inv -> inv.getArgument(0));
+
+        Map<String, Object> result = service.report(Map.of(
+                "messageId", "msg-nolesson", "action", "asIs"));
+
+        assertThat(result).containsKey("memories");
+        assertThat((List<?>) result.get("memories")).isEmpty();
+    }
+
+    /** 没命中埋点 → memories 也是空列表（分支一致性） */
+    @Test
+    void memoriesIsEmptyWhenMetricNotFound() {
+        when(repository.findByTraceIdOrderByCreatedAtDesc(anyString())).thenReturn(List.of());
+
+        Map<String, Object> result = service.report(Map.of(
+                "traceId", "nope", "action", "asIs"));
+
+        assertThat(result).containsKey("memories");
+        assertThat((List<?>) result.get("memories")).isEmpty();
     }
 }

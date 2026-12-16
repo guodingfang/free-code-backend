@@ -2,6 +2,7 @@ package com.free.ai.service.impl;
 
 import com.free.ai.model.document.AiGenMetric;
 import com.free.ai.repository.AiGenMetricRepository;
+import com.free.ai.service.MemoryUsageService;
 import com.free.ai.service.SampleCaptureService;
 import com.free.ai.service.QualityAdoptionService;
 import lombok.RequiredArgsConstructor;
@@ -32,6 +33,14 @@ public class QualityAdoptionServiceImpl implements QualityAdoptionService {
     private final AiGenMetricRepository repository;
     /** 采集协作样本：旁路，失败不影响采纳上报 */
     private final SampleCaptureService sampleCaptureService;
+    /**
+     * 把本次生成实际注入的记忆 id 解析成标题，回给前端。
+     * <p>
+     * 「本次参考了 N 条记忆」是让记忆被看见的最直接方式：人保存页面时
+     * 顺手就能看到这次生成用了哪些经验，而不是去另一个页面翻统计。
+     * 旁路：解析失败最多返回空列表，绝不影响采纳上报本身。
+     */
+    private final MemoryUsageService memoryUsageService;
 
     @Override
     public Map<String, Object> report(Map<String, Object> body) {
@@ -75,6 +84,9 @@ public class QualityAdoptionServiceImpl implements QualityAdoptionService {
             // 不依赖埋点那一行。埋点缺失（老数据、跨环境重放）不该连带丢掉样本 ——
             // 样本才是飞轮的原料，采纳标记只是它上面的一个属性。
             captureSample(messageId, pageId, action, traceId, result);
+            // 没定位到埋点就没有 lessonIds 可查 —— 给空列表而不是省略字段，
+            // 前端不用为"字段在不在"写分支
+            result.put("memories", List.of());
             return result;
         }
         metric.setAdoption(action);
@@ -99,7 +111,22 @@ public class QualityAdoptionServiceImpl implements QualityAdoptionService {
         result.put("updated", true);
         result.put("adoption", action);
         result.put("messageId", metric.getMessageId());
+        result.put("memories", memoriesOf(metric));
         return result;
+    }
+
+    /** 本次生成用到的记忆（id -> 标题）；没有注入就返回空列表 */
+    private List<Map<String, Object>> memoriesOf(AiGenMetric metric) {
+        if (metric == null || metric.getLessonIds() == null || metric.getLessonIds().isEmpty()) {
+            return List.of();
+        }
+        try {
+            return memoryUsageService.resolve(metric.getLessonIds());
+        } catch (RuntimeException e) {
+            // 旁路：标题解析失败不影响采纳结果
+            log.debug("解析本次记忆失败 messageId={}: {}", metric.getMessageId(), e.getMessage());
+            return List.of();
+        }
     }
 
     /**
