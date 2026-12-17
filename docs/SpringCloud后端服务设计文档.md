@@ -756,8 +756,11 @@ erDiagram
 `type` 为组件类别 system/composite/business（缺省 composite）；列表 `type` 三选一精确过滤，不传则返回全部类别（前端通常按类别分页签展示）；`code` 在未删除记录中唯一，重复返回 1101，更新时不允许修改 code，也不允许在 composite 与 system/business 之间转换。
 内容按类别二选一：system/business 必须提供 `schema`（整份前端描述符，存 Mongo `component_schemas`，返回 `schemaRef`）；composite 使用 `content`（组合结构，存 Mongo `component_contents`，返回 `contentRef`）。二者混传返回 1001。
 列表 `status` 接受 `draft`/`published`/`offline`/`deprecated` 或 `0`–`3`（映射 0 草稿/1 已发布/2 已下线/3 已废弃，其它值 1001）；`includeContent=1` 时才从 Mongo 批量补 `content`，详情额外返回 `schema`。
+列表 `type=system` 时按 `sort asc, id asc` 稳定排序（同秒批量导入不乱序），其它类别或不传 `type` 保持 `updatedAt desc, id desc`。
+`childTypes` 在 create/update/import 做最小校验：`null`/`[]` 表示不限制；去首尾空格、去重、忽略空串；`__none__` 不能与其它类型共存；其余必须是未删除组件的 `code` 或结构节点 `Tab`（没有 `pg_component` 行）；只校验存在、不要求启用，不做环检测。import 的校验包含本批所有组件 code（同批互相引用合法）。不合法返回 1001 并指明类型。
 
 **组件批量导入 /api/components/import**：`ComponentImportDTO.items[]` 含 code/name/type/groupName/description/status/disabled/sort/version/childTypes/schema/content，按 code upsert（system/business 写 `component_schemas`，composite 写 `component_contents`），返回 `{total,created,updated,items[]}`，整批同一事务。
+更新已有 structured 组件且入参提供了 `schema` 时：若 `schema.config` 缺少 `loadingPlaceholder` 键，保留旧 Mongo 描述符里的该字段；显式给出（包括删字段走 `/components/update`）则以入参为准。此兜底只用于 import。
 
 > 旧的 `/api/component-configs/*` 已移除，网关也不再路由该前缀。组件管理统一走 `/api/components/*`；
 > 编辑器组件面板由 `GET /api/pages/bootstrap` 的 `componentConfigs` 提供（`type`=组件 code、

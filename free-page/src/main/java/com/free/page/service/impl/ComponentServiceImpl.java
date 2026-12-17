@@ -25,6 +25,7 @@ import org.springframework.transaction.annotation.Transactional;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
@@ -40,6 +41,10 @@ public class ComponentServiceImpl implements ComponentService {
     /** system / business：描述符存 Mongo，不存组合结构 */
     private static final Set<String> SCHEMA_TYPES = Set.of("system", "business");
     private static final String TYPE_COMPOSITE = "composite";
+    /** childTypes 哨兵：明确声明「不允许任何子组件」 */
+    private static final String CHILD_NONE = "__none__";
+    /** 运行期结构节点，pg_component 没有对应行，但允许出现在 childTypes 白名单里 */
+    private static final String STRUCTURAL_TAB = "Tab";
 
     private final PgComponentMapper mapper;
     private final ComponentContentRepository contentRepository;
@@ -59,8 +64,13 @@ public class ComponentServiceImpl implements ComponentService {
                 .like(keyword != null && !keyword.isEmpty(), PgComponent::getName, keyword)
                 .eq(typeCode != null, PgComponent::getType, typeCode)
                 .eq(groupCode != null, PgComponent::getGroupName, groupCode)
-                .eq(statusCode != null, PgComponent::getStatus, statusCode)
-                .orderByDesc(PgComponent::getUpdatedAt);
+                .eq(statusCode != null, PgComponent::getStatus, statusCode);
+        if ("system".equals(typeCode)) {
+            // 系统组件按目录顺序展示；同秒批量导入时 updatedAt 相同，必须用 sort + id 才能稳定分页
+            wrapper.orderByAsc(PgComponent::getSort).orderByAsc(PgComponent::getId);
+        } else {
+            wrapper.orderByDesc(PgComponent::getUpdatedAt).orderByDesc(PgComponent::getId);
+        }
         Page<PgComponent> result = mapper.selectPage(pageParam, wrapper);
         if (includeContent != null && includeContent > 0) {
             fillContent(result.getRecords());
@@ -121,6 +131,9 @@ public class ComponentServiceImpl implements ComponentService {
         // 通过资产接口创建的组件默认是自定义（组合）组件，不是系统组件
         if (entity.getType() == null) entity.setType(TYPE_COMPOSITE);
         validatePayload(entity.getType(), dto.getSchema(), dto.getContent(), true);
+        List<String> childTypes = normalizeChildTypes(dto.getChildTypes());
+        validateChildTypes(childTypes, Set.of(codeOf(dto.getCode())));
+        entity.setChildTypes(childTypes);
         entity.setAuthorId(authorId);
         entity.setAuthor(author);
         mapper.insert(entity);
@@ -165,6 +178,8 @@ public class ComponentServiceImpl implements ComponentService {
         int created = 0;
         int updated = 0;
         List<ComponentImportResultVO.Item> results = new ArrayList<>(items.size());
+        // 批量内的新组件可能互相引用，校验时要把本批所有 code 都算作已存在
+        Set<String> batchKnownCodes = new LinkedHashSet<>(codes);
         for (int i = 0; i < items.size(); i++) {
             ComponentImportItemDTO item = items.get(i);
             String code = item.getCode().trim();
@@ -201,7 +216,11 @@ public class ComponentServiceImpl implements ComponentService {
             if (item.getDescription() != null) entity.setDescription(item.getDescription());
             if (item.getSort() != null) entity.setSort(item.getSort());
             if (item.getVersion() != null) entity.setVersion(item.getVersion());
-            if (item.getChildTypes() != null) entity.setChildTypes(item.getChildTypes());
+            if (item.getChildTypes() != null) {
+                List<String> childTypes = normalizeChildTypes(item.getChildTypes());
+                validateChildTypes(childTypes, batchKnownCodes);
+                entity.setChildTypes(childTypes);
+            }
 
             validatePayload(type, item.getSchema(), item.getContent(), creating);
             if (creating) {
@@ -212,7 +231,10 @@ public class ComponentServiceImpl implements ComponentService {
 
             // Mongo 文档依赖 MySQL 雪花 ID，插入后再写
             if (item.getSchema() != null) {
-                ComponentSchemaDoc doc = saveSchema(entity.getId(), item.getSchema());
+                Map<String, Object> schema = creating
+                        ? item.getSchema()
+                        : preserveLoadingPlaceholder(entity.getId(), item.getSchema());
+                ComponentSchemaDoc doc = saveSchema(entity.getId(), schema);
                 entity.setSchemaRef(doc.getId());
                 mapper.updateById(entity);
             }
@@ -274,7 +296,15 @@ public class ComponentServiceImpl implements ComponentService {
                     "组件类别不允许在 composite 与 system/business 之间转换");
         }
         validatePayload(newType, dto.getSchema(), dto.getContent(), false);
+        List<String> childTypes = null;
+        if (dto.getChildTypes() != null) {
+            childTypes = normalizeChildTypes(dto.getChildTypes());
+            validateChildTypes(childTypes, Set.of(entity.getCode()));
+        }
         copyFromDTO(entity, dto);
+        if (dto.getChildTypes() != null) {
+            entity.setChildTypes(childTypes);
+        }
 
         if (dto.getSchema() != null) {
             ComponentSchemaDoc doc = saveSchema(id, dto.getSchema());
@@ -404,6 +434,133 @@ public class ComponentServiceImpl implements ComponentService {
             throw new BusinessException(ResultCode.PARAM_ERROR,
                     "composite 组件不支持 schema，请使用 content");
         }
+    }
+
+    /**
+     * 规范化 childTypes：去首尾空格、忽略空串、保序去重；null 保持 null（不限制），空数组保持空（不限制）。
+     * {@code __none__} 表示「禁止任何子组件」，不能与具体类型共存。
+     */
+    private List<String> normalizeChildTypes(List<String> childTypes) {
+        if (childTypes == null) {
+            return null;
+        }
+        LinkedHashSet<String> normalized = new LinkedHashSet<>();
+        for (String raw : childTypes) {
+            if (raw == null) {
+                continue;
+            }
+            String value = raw.trim();
+            if (!value.isEmpty()) {
+                normalized.add(value);
+            }
+        }
+        if (normalized.isEmpty()) {
+            return new ArrayList<>();
+        }
+        if (normalized.contains(CHILD_NONE) && normalized.size() > 1) {
+            throw new BusinessException(ResultCode.PARAM_ERROR,
+                    "childTypes 中 " + CHILD_NONE + " 不能与其它组件类型共存");
+        }
+        return new ArrayList<>(normalized);
+    }
+
+    /**
+     * 最小校验：只要求引用的类型存在（未删除组件 code，或结构节点 Tab），不要求处于启用状态；
+     * 不做插槽维度校验，也不做环检测（历史数据里 Text→Text、宽名单自引用是合法的）。
+     */
+    private void validateChildTypes(List<String> childTypes, Set<String> extraKnownCodes) {
+        if (childTypes == null || childTypes.isEmpty()) {
+            return;
+        }
+        if (childTypes.size() == 1 && CHILD_NONE.equals(childTypes.get(0))) {
+            return;
+        }
+        if (childTypes.contains(CHILD_NONE)) {
+            throw new BusinessException(ResultCode.PARAM_ERROR,
+                    "childTypes 中 " + CHILD_NONE + " 不能与其它组件类型共存");
+        }
+        Set<String> known = loadKnownComponentCodes();
+        if (extraKnownCodes != null) {
+            known.addAll(extraKnownCodes);
+        }
+        known.add(STRUCTURAL_TAB);
+        List<String> missing = childTypes.stream()
+                .filter(type -> !known.contains(type))
+                .toList();
+        if (!missing.isEmpty()) {
+            throw new BusinessException(ResultCode.PARAM_ERROR,
+                    "childTypes 包含不存在的组件类型: " + String.join(", ", missing));
+        }
+    }
+
+    private Set<String> loadKnownComponentCodes() {
+        List<PgComponent> components = mapper.selectList(
+                new LambdaQueryWrapper<PgComponent>().select(PgComponent::getCode));
+        Set<String> codes = new LinkedHashSet<>();
+        if (components != null) {
+            for (PgComponent component : components) {
+                if (component.getCode() != null) {
+                    codes.add(component.getCode());
+                }
+            }
+        }
+        return codes;
+    }
+
+    private String codeOf(String code) {
+        return code == null ? "" : code.trim();
+    }
+
+    /**
+     * import 覆盖已存在组件的 schema 时，如果入参没有显式给 loadingPlaceholder，
+     * 保留旧描述符里的该字段（避免系统组件同步把管理端改过的默认值冲掉）。
+     * 只作用于 import；管理端"恢复内置默认"走 /components/update，会显式删除字段，不受影响。
+     */
+    @SuppressWarnings("unchecked")
+    private Map<String, Object> preserveLoadingPlaceholder(Long componentId, Map<String, Object> incomingSchema) {
+        if (incomingSchema == null) {
+            return null;
+        }
+        Object configObj = incomingSchema.get("config");
+        Map<String, Object> incomingConfig;
+        if (configObj instanceof Map<?, ?> map) {
+            incomingConfig = new LinkedHashMap<>();
+            map.forEach((key, value) -> incomingConfig.put(String.valueOf(key), value));
+            if (incomingConfig.containsKey("loadingPlaceholder")) {
+                return incomingSchema;
+            }
+        } else if (configObj == null) {
+            incomingConfig = new LinkedHashMap<>();
+        } else {
+            return incomingSchema;
+        }
+
+        ComponentSchemaDoc existing = schemaRepository.findByComponentId(String.valueOf(componentId));
+        if (existing == null || existing.getSchema() == null) {
+            return incomingSchema;
+        }
+        Object oldConfig = existing.getSchema().get("config");
+        if (!(oldConfig instanceof Map<?, ?> oldMap) || !oldMap.containsKey("loadingPlaceholder")) {
+            return incomingSchema;
+        }
+        incomingConfig.put("loadingPlaceholder", deepCopy(oldMap.get("loadingPlaceholder")));
+        Map<String, Object> merged = new LinkedHashMap<>(incomingSchema);
+        merged.put("config", incomingConfig);
+        return merged;
+    }
+
+    private Object deepCopy(Object source) {
+        if (source instanceof Map<?, ?> map) {
+            Map<String, Object> copy = new LinkedHashMap<>();
+            map.forEach((key, value) -> copy.put(String.valueOf(key), deepCopy(value)));
+            return copy;
+        }
+        if (source instanceof List<?> list) {
+            List<Object> copy = new ArrayList<>(list.size());
+            list.forEach(item -> copy.add(deepCopy(item)));
+            return copy;
+        }
+        return source;
     }
 
     /** status 优先；兼容旧注册表导出的 disabled=0/1 */

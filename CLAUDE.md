@@ -761,7 +761,16 @@ free-knowledge 用 `page/`、`embedding/`、`qdrant/`；free-page 用 `knowledge
     或 `0`–`3`，映射见 `ComponentServiceImpl.resolveStatus`）、`includeContent=1`
     （从 Mongo 补 `content`，列表默认不返回）与 `includeSchema=1`（从 Mongo 补
     system/business 描述符，供知识域同步契约，编辑器不需要）；`POST /api/dicts/list` 支持 `dictType`
-    （`code` 为同义别名，二者都传以 `dictType` 为准）。
+    （`code` 为同义别名，二者都传以 `dictType` 为准）。组件列表 `type=system` 时按
+    `sort asc, id asc` 排序，其它类别/不传 `type` 保持 `updatedAt desc, id desc`。
+  - 组件 `childTypes` 在 create/update/import 做最小校验（`ComponentServiceImpl.normalizeChildTypes/
+    validateChildTypes`）：`null`/`[]` 不限制；trim + 去重 + 忽略空串；`__none__` 不能与其它类型共存；
+    其余必须存在于未删除的 `pg_component.code`，另允许结构节点 `Tab`（没有对应行）；只校验存在、
+    不要求启用、不做环检测；import 的校验集合含「库里已有 code ∪ 本批全部 code」。
+    **不要给 `Tab` 加 `pg_component` 行**（会改变 66 个系统组件的总数和前端目录）。
+  - `/api/components/import` 更新已有 structured 组件时，若入参 `schema.config` 没有
+    `loadingPlaceholder` 键，会保留旧 Mongo schema 里的该字段；入参显式给了则以入参为准。
+    这条只作用于 import，`/components/update`（管理端恢复内置默认靠删字段）不受影响。
   - `GET /api/xxx/detail?id=1` —— 按 ID 取单条详情，id 走 **query param**。
   - `POST /api/xxx/create` —— 所有资源的新建统一走 `/create`（users / roles / menus / pages /
     templates / modules / components / dataSources / dicts / variables / styleSets）。
