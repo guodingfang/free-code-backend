@@ -125,7 +125,7 @@ if (msg.summary?.pageName) {
 
 ### 1.4 `page_modify` 的语义
 
-`kind` 现在是 **8 个**：`page / search / components / metrics / plan /
+`kind` 现在是 **9 个**：`page / search / components / metrics / materials / plan /
 page_draft / page_modify / noop`。
 
 | kind | artifacts.schema | artifacts.diff | artifacts.validation |
@@ -575,6 +575,7 @@ null              → 一次成功
 | `search_knowledge` | 知识检索 | 目标含"先检索/先查"时 |
 | `list_components` | 组件目录 | 问"有哪些组件" |
 | `list_metrics` | 指标定义 | 问"指标口径/有哪些指标" |
+| `list_materials` | 查询物料 | 找素材/问"有哪些图片、图标"（只读，2026-12-18 新增） |
 | `plan_page` | 生成规划 | 复杂任务先规划 |
 | `confirm_plan` | 确认规划 | 内部一步，< 1 秒 |
 | `generate_page` | 生成页面 | 整页生成，60–120 秒 |
@@ -1072,6 +1073,7 @@ page           只读了页面
 search         知识检索
 components     组件目录
 metrics        指标列表
+materials      物料列表（只读；2026-12-18 新增）
 plan           只做了规划
 page_draft     整页生成
 page_modify    局部修改
@@ -1121,6 +1123,7 @@ page           → pageId, pageName, version, topLevelElementCount
 search         → total, returned, fallback
 components     → total
 metrics        → total
+materials      → total, items（items 为最多 20 条 {name, type, url, tags}）
 plan           → planId, confidence, sectionCount, citationCount,
                  openQuestionCount, riskCount
 page_draft     → pageName, blockCount, blockNames, topLevelElementCount,
