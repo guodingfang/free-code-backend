@@ -397,6 +397,12 @@ expect：`{ "maxErrors":0, "forbidInventedApis":true, "requiredTypes":["PageCont
   其余 11 条（R5/R7/R8/R10/R12/R15/R16/R17/R18/R19/R21）为 `pending`。
   9 个题面 `items/preview`：均 `count=5`、`chars=445`、`conflicts=0`。
   （预览快照相同的首 5 条来自失效/自动项与新规则；生成时按注入次数轮转，后续项会逐步获得注入。）
+- **第二轮启用（2026-12-18）**：首轮评测后把 10 条种子规则
+  （R5/R7/R8/R10/R12/R15/R16/R17/R18/R19）由 `pending` 启用；
+  R21（页签面板高度）仍 `pending` —— 其正文写的是 `TabPanelPage`，与 `Tabs > Tab` 新契约不一致，
+  启用前需改写成 Tab 口径。启用后 9 个题面 `items/preview`：均 `count=5`、`chars=394–475`、`conflicts=0`。
+  当前台账：`active=25`（12+10 条种子 + 3 条既有）、`pending=7`
+  （R21 + 4 条 auto-eval + 2 条 auto-metric）、`retired=5`。
 - **评测题**：新建并激活 `v2-2026-12-18`，9 道（E1–E9），`moduleId` 均为 `2112373170365976578`；
   旧 `v1-2026-12-02` 保留为历史。
 - **物料**：上述 9.1–9.3 的后端实现与测试完成；`Tabs > Tab` 契约、`eval/case` 字符串 `moduleId` 解析也已修。
