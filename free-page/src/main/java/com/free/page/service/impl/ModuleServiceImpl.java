@@ -17,6 +17,7 @@ import com.free.page.model.entity.PgModuleDict;
 import com.free.page.model.entity.PgModuleVariable;
 import com.free.page.model.entity.PgPage;
 import com.free.page.model.vo.ModuleVO;
+import com.free.page.service.MaterialSpaceService;
 import com.free.page.service.ModuleService;
 import com.free.page.util.PagePathSupport;
 import lombok.RequiredArgsConstructor;
@@ -39,6 +40,7 @@ public class ModuleServiceImpl implements ModuleService {
     private final PgModuleDataSourceMapper moduleDataSourceMapper;
     private final PgModuleDictMapper moduleDictMapper;
     private final PgPageMapper pageMapper;
+    private final MaterialSpaceService materialSpaceService;
     private final ModuleConverter moduleConverter;
 
     @Override
@@ -47,10 +49,11 @@ public class ModuleServiceImpl implements ModuleService {
                 new LambdaQueryWrapper<PgModule>()
                         .orderByAsc(PgModule::getId)
         );
-        return modules.stream().map(moduleConverter::toVO).collect(Collectors.toList());
+        return modules.stream().map(this::toVO).collect(Collectors.toList());
     }
 
     @Override
+    @Transactional
     public ModuleVO create(ModuleCreateDTO dto) {
         Long count = moduleMapper.selectCount(
                 new LambdaQueryWrapper<PgModule>().eq(PgModule::getCode, dto.getCode())
@@ -78,7 +81,12 @@ public class ModuleServiceImpl implements ModuleService {
             throw new BusinessException(ResultCode.MODULE_SLUG_DUPLICATED,
                     "模块 slug 已存在: " + slug);
         }
-        return moduleConverter.toVO(module);
+        if (dto.getMaterialSpaceIds() != null) {
+            materialSpaceService.setSpaceIdsForModule(module.getId(),
+                    parseSpaceIds(dto.getMaterialSpaceIds()));
+        }
+
+        return toVO(module);
     }
 
     @Override
@@ -96,7 +104,7 @@ public class ModuleServiceImpl implements ModuleService {
             return null;
         }
         PgModule module = moduleMapper.selectById(id);
-        return module != null ? moduleConverter.toVO(module) : null;
+        return module != null ? toVO(module) : null;
     }
 
     @Override
@@ -132,7 +140,7 @@ public class ModuleServiceImpl implements ModuleService {
                     .orElse(null);
             persistSlugQuietly(module, wanted);
         }
-        return module != null ? moduleConverter.toVO(module) : null;
+        return module != null ? toVO(module) : null;
     }
 
     /**
@@ -155,6 +163,7 @@ public class ModuleServiceImpl implements ModuleService {
     }
 
     @Override
+    @Transactional
     public ModuleVO update(Long id, ModuleCreateDTO dto) {
         PgModule module = moduleMapper.selectById(id);
         if (module == null) {
@@ -179,7 +188,54 @@ public class ModuleServiceImpl implements ModuleService {
             throw new BusinessException(ResultCode.MODULE_SLUG_DUPLICATED,
                     "模块 slug 已存在: " + module.getSlug());
         }
-        return moduleConverter.toVO(module);
+        if (dto.getMaterialSpaceIds() != null) {
+            materialSpaceService.setSpaceIdsForModule(id, parseSpaceIds(dto.getMaterialSpaceIds()));
+        }
+
+        return toVO(module);
+    }
+
+    @Override
+    @Transactional
+    public ModuleVO setMaterialSpaces(Long moduleId, List<String> spaceIds) {
+        if (moduleId == null) {
+            throw new BusinessException(ResultCode.PARAM_ERROR, "moduleId 不能为空");
+        }
+        PgModule module = moduleMapper.selectById(moduleId);
+        if (module == null) {
+            throw new BusinessException(ResultCode.NOT_FOUND, "模块不存在");
+        }
+        materialSpaceService.setSpaceIdsForModule(moduleId, parseSpaceIds(spaceIds));
+        return toVO(module);
+    }
+
+    /**
+     * 模块 VO 统一补上关联空间：detail / list / 保存后的返回都要带 materialSpaceIds，
+     * 前端「模块详情 → 关联空间」据此回填多选框，不必再拉全量空间自己过滤。
+     */
+    private ModuleVO toVO(PgModule module) {
+        ModuleVO vo = moduleConverter.toVO(module);
+        vo.setMaterialSpaceIds(materialSpaceService.spaceIdsForModule(module.getId()));
+        return vo;
+    }
+
+    /** 字符串 ID 列表 → Long 列表；非法数字按参数错误处理。 */
+    private static List<Long> parseSpaceIds(List<String> spaceIds) {
+        if (spaceIds == null) {
+            return List.of();
+        }
+        List<Long> result = new java.util.ArrayList<>();
+        for (String raw : spaceIds) {
+            if (raw == null || raw.isBlank()) {
+                continue;
+            }
+            try {
+                result.add(Long.parseLong(raw.trim()));
+            } catch (NumberFormatException e) {
+                throw new BusinessException(ResultCode.PARAM_ERROR, "非法的空间 ID: " + raw);
+            }
+        }
+        return result;
     }
 
     /**
@@ -225,6 +281,8 @@ public class ModuleServiceImpl implements ModuleService {
                 .eq(PgModuleDataSource::getModuleId, id));
         moduleDictMapper.delete(new LambdaQueryWrapper<PgModuleDict>()
                 .eq(PgModuleDict::getModuleId, id));
+        // 模块没了，空间上残留的 module_id 会变成指向已删模块的悬空引用；一并解绑
+        materialSpaceService.setSpaceIdsForModule(id, List.of());
         moduleMapper.deleteById(id);
     }
 }

@@ -108,6 +108,16 @@ public class AiPageController {
                 ? dto.getPageSchema() : emptySchema(pageId));
         context.setComponentCatalog(dto.getComponentCatalog());
         context.setLocale(dto.getLocale());
+        // 模块是参考页/物料/指标按模块过滤的依据。page/generate 的请求体可能不带 moduleId
+        // （前端只传 planId），这里按「请求 moduleId → 规划草稿的 moduleId」补齐；
+        // 都没有就留空，由 ChatContextPreparer 再回退 pageSchema.moduleId。
+        String moduleId = dto.getModuleId();
+        if ((moduleId == null || moduleId.isBlank()) && draft != null) {
+            moduleId = draft.getModuleId();
+        }
+        if (moduleId != null && !moduleId.isBlank()) {
+            context.putExtra("moduleId", aiJson.mapper().getNodeFactory().textNode(moduleId));
+        }
         if (planId != null && !planId.isBlank()) {
             context.putExtra("planId", aiJson.mapper().getNodeFactory().textNode(planId));
         }

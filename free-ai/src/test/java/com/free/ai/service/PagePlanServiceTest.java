@@ -126,6 +126,8 @@ class PagePlanServiceTest {
         assertThat(saved.getUserId()).isEqualTo("9");
         assertThat(saved.getRound()).isEqualTo(1);
         assertThat(saved.getParentPlanId()).isNull();
+        // 规划时的模块要落到草稿：生成（page/generate）靠它按模块取物料/参考页
+        assertThat(saved.getModuleId()).isEqualTo("101");
         assertThat(saved.getPlanJson()).contains("\"c1\"").doesNotContain("c9");
     }
 
@@ -258,6 +260,34 @@ class PagePlanServiceTest {
         assertThat(saved.getValue().getBasePlanJson()).contains("原规划");
         verify(draftRepository).updateStatus(eq("d1"), eq("9"), eq("draft"), eq("superseded"),
                 any(LocalDateTime.class));
+    }
+
+    /** 再规划时前端通常不带 moduleId：必须继承上一版草稿的模块，否则物料/参考页会退化成全局 */
+    @Test
+    void replanInheritsModuleIdFromParentDraft() {
+        AiPageDraftDoc parent = draft("draft");
+        parent.setRound(1);
+        parent.setModuleId("2112373170365976578");
+        when(draftRepository.findByIdAndUserId("d1", "9")).thenReturn(Optional.of(parent));
+        when(draftRepository.updateStatus(eq("d1"), eq("9"), eq("draft"), eq("superseded"),
+                any(LocalDateTime.class))).thenReturn(1L);
+        stubPlan("""
+                {"summary":"交易分析 v2","confidence":"high","sections":[{"title":"概览"}],
+                 "risks":[],"openQuestions":[],"citations":[]}
+                """);
+        when(knowledgeClient.retrieve(anyString(), any())).thenReturn(retrieved(List.of()));
+
+        PagePlanDTO dto = dto();
+        dto.getContext().setModuleId(null);
+        dto.setMessage(null);
+        dto.setPlanId("d1");
+        dto.setFeedback("图表按日聚合");
+
+        service.plan(dto, 9L);
+
+        ArgumentCaptor<AiPageDraftDoc> saved = ArgumentCaptor.forClass(AiPageDraftDoc.class);
+        verify(draftRepository).save(saved.capture());
+        assertThat(saved.getValue().getModuleId()).isEqualTo("2112373170365976578");
     }
 
     @Test

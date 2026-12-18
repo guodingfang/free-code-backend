@@ -144,6 +144,13 @@ public class PageServiceImpl implements PageService {
         PgPage page = new PgPage();
         page.setName(dto.getName());
         page.setDescription(dto.getDescription());
+        if (dto.getModuleId() != null) {
+            if (moduleMapper.selectById(dto.getModuleId()) == null) {
+                throw new BusinessException(ResultCode.PARAM_ERROR,
+                        "模块不存在: " + dto.getModuleId());
+            }
+            page.setModuleId(dto.getModuleId());
+        }
         page.setAuthorId(authorId);
         page.setAuthor(author);
         page.setStatus("draft");
@@ -154,6 +161,9 @@ public class PageServiceImpl implements PageService {
         PageSchemaDoc schema = new PageSchemaDoc();
         schema.setPageId(String.valueOf(page.getId()));
         schema.setPageName(page.getName());
+        if (page.getModuleId() != null) {
+            schema.setModuleId(String.valueOf(page.getModuleId()));
+        }
         schema.setElements(new ArrayList<>());
         schema.setElementsMap(new HashMap<>());
         schema.setConfig(new HashMap<>());

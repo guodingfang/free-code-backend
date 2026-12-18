@@ -22,6 +22,12 @@ public class AiPageDraftDoc {
     private String conversationId;
     private String pageId;
 
+    /**
+     * 规划时使用的模块 ID。生成（page/generate）沿用这里的值：生成请求 DTO 可能不带 moduleId，
+     * 而模块决定参考页与物料（platformResources.materials）按哪个模块取。
+     */
+    private String moduleId;
+
     private String message;
 
     /** 完整 Plan JSON 文本（Mongo 不直接映射 JsonNode） */

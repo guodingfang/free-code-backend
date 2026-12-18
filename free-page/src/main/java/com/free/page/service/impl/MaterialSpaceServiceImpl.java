@@ -1,6 +1,7 @@
 package com.free.page.service.impl;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import com.free.common.constant.ResultCode;
 import com.free.common.exception.BusinessException;
 import com.free.page.convert.MaterialSpaceConverter;
@@ -65,6 +66,11 @@ public class MaterialSpaceServiceImpl implements MaterialSpaceService {
         if (StringUtils.hasText(keyword)) {
             wrapper.and(w -> w.like(PgMaterialSpace::getName, keyword)
                     .or().like(PgMaterialSpace::getCode, keyword));
+        }
+        // 按模块筛选：只返回关联到该模块的空间（默认空间不会绑定模块，因此天然被排除）。
+        // 前端「模块详情 → 关联空间」与编辑器物料选择器都用这个筛选，避免拉全量再在内存过滤。
+        if (dto != null && dto.getModuleId() != null) {
+            wrapper.eq(PgMaterialSpace::getModuleId, dto.getModuleId());
         }
         wrapper.orderByDesc(PgMaterialSpace::getIsDefault)
                 .orderByAsc(PgMaterialSpace::getSort)
@@ -235,9 +241,10 @@ public class MaterialSpaceServiceImpl implements MaterialSpaceService {
         if (moduleId == null) {
             return List.of();
         }
+        // 只算「关联到该模块」的空间，不再附带默认共享空间：
+        // 默认空间不可绑定模块，编辑器的物料选择器也只列关联空间，AI 生成沿用同一口径。
         List<PgMaterialSpace> spaces = mapper.selectList(new LambdaQueryWrapper<PgMaterialSpace>()
-                .and(w -> w.eq(PgMaterialSpace::getModuleId, moduleId)
-                        .or().eq(PgMaterialSpace::getIsDefault, 1)));
+                .eq(PgMaterialSpace::getModuleId, moduleId));
         List<Long> ids = new ArrayList<>();
         for (PgMaterialSpace space : spaces) {
             if (space.getId() != null) {
@@ -245,6 +252,76 @@ public class MaterialSpaceServiceImpl implements MaterialSpaceService {
             }
         }
         return ids;
+    }
+
+    @Override
+    public List<String> spaceIdsForModule(Long moduleId) {
+        if (moduleId == null) {
+            return List.of();
+        }
+        return mapper.selectList(new LambdaQueryWrapper<PgMaterialSpace>()
+                        .eq(PgMaterialSpace::getModuleId, moduleId)
+                        .orderByAsc(PgMaterialSpace::getSort)
+                        .orderByAsc(PgMaterialSpace::getCreatedAt)
+                        .orderByAsc(PgMaterialSpace::getId))
+                .stream()
+                .map(space -> String.valueOf(space.getId()))
+                .collect(Collectors.toList());
+    }
+
+    @Override
+    @Transactional
+    public List<String> setSpaceIdsForModule(Long moduleId, List<Long> spaceIds) {
+        if (moduleId == null) {
+            throw new BusinessException(ResultCode.PARAM_ERROR, "moduleId 不能为空");
+        }
+        List<Long> wanted = new ArrayList<>();
+        if (spaceIds != null) {
+            for (Long id : spaceIds) {
+                if (id != null && !wanted.contains(id)) {
+                    wanted.add(id);
+                }
+            }
+        }
+        Map<Long, PgMaterialSpace> byId = new HashMap<>();
+        if (!wanted.isEmpty()) {
+            for (PgMaterialSpace space : mapper.selectBatchIds(wanted)) {
+                byId.put(space.getId(), space);
+            }
+            for (Long id : wanted) {
+                PgMaterialSpace space = byId.get(id);
+                if (space == null) {
+                    throw new BusinessException(ResultCode.PARAM_ERROR, "物料空间不存在: " + id);
+                }
+                if (space.getIsDefault() != null && space.getIsDefault() == 1) {
+                    throw new BusinessException(ResultCode.BUSINESS_ERROR, "默认空间不可关联模块");
+                }
+            }
+        }
+        // 1) 原本属于本模块、这次不在目标列表里的 → 解除绑定。
+        //    必须显式 set(moduleId, null)：MyBatis-Plus updateById 默认忽略 null 字段。
+        List<PgMaterialSpace> current = mapper.selectList(new LambdaQueryWrapper<PgMaterialSpace>()
+                .eq(PgMaterialSpace::getModuleId, moduleId));
+        for (PgMaterialSpace space : current) {
+            if (wanted.contains(space.getId())) {
+                continue;
+            }
+            mapper.update(null, new LambdaUpdateWrapper<PgMaterialSpace>()
+                    .eq(PgMaterialSpace::getId, space.getId())
+                    .set(PgMaterialSpace::getModuleId, null));
+        }
+        // 2) 目标空间：未绑定的直接绑定；绑定到其它模块的改绑到本模块（单值模型，
+        //    与前端弹窗「已绑定其他模块」的提示一致）。
+        for (Long id : wanted) {
+            PgMaterialSpace space = byId.get(id);
+            if (moduleId.equals(space.getModuleId())) {
+                continue;
+            }
+            mapper.update(null, new LambdaUpdateWrapper<PgMaterialSpace>()
+                    .eq(PgMaterialSpace::getId, id)
+                    .set(PgMaterialSpace::getModuleId, moduleId));
+        }
+        return wanted.stream().map(String::valueOf).collect(Collectors.toList());
     }
 
     private static Long positiveOrNull(Long moduleId) {

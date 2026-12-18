@@ -11,9 +11,9 @@
 
 | # | 事项 | 必要性 | 涉及文件 |
 |---|---|---|---|
-| 1 | 物料空间管理加「绑定模块」`moduleId` | **必改**（新字段） | 物料空间管理页（前端仓的物料模块） |
-| 2 | 空间列表/详情展示 `moduleId` | 必改（新字段） | 同上 |
-| 3 | 物料列表按模块筛选 `moduleId` | 可选 | 物料列表页 |
+| 1 | 模块关联空间改用模块级接口（`modules/detail.materialSpaceIds` + `modules/material-spaces`） | 建议（前端已多选，可切换） | 模块详情 → 关联空间 |
+| 2 | `spaces/list { moduleId }` 直接按模块过滤 | 可选 | 模块详情 / 物料选择器 |
+| 3 | 物料列表按模块筛选 `moduleId` | 可选；口径已改（见下方） | 物料列表页 |
 | 4 | Agent 对话：`list_materials` 步骤 + `kind=materials` 结果 | 建议（否则显示英文/未知） | Agent 对话页的「工具名映射」与「结果渲染」 |
 | 5 | 页面编辑器/渲染器确认支持 `Tabs > Tab` | 核对（无协议变更） | 页面编辑器、渲染器 |
 | 6 | 评测页可读性（题名/失败原因/生成失败区分） | 建议 | 见单独清单 |
@@ -26,7 +26,8 @@
 
 ### 1.1 数据（无需前端改动，界面自动显示）
 
-- **规则**：23 条种子入库；激活 12 条（R1/R2/R3/R4/R6/R9/R11/R13/R14/R20/R22/R23），其余 11 条 pending。
+- **规则**：23 条种子入库；12 条先启用；其余 10 条种子后续已启用（只剩 R21 因文案仍是 TabPanelPage 暂缓），
+  详见设计文档 §10。
 - **评测题**：新建并激活 `v2-2026-12-18`，共 9 道（E1–E9），`moduleId=2112373170365976578`；旧 `v1-2026-12-02` 保留。
 - **参考页**：`rq_page_index` / `rq_page_logic` 覆盖 20 页（生成时检索用的那套，前端无感）。
 - **评测页可读性**：`regression/latest`、`regression/cases`、`regression/compare`、`cases/keys`、`runs` 新增字段（见单独清单）。
@@ -54,19 +55,21 @@
 
 | 接口 | 变化 |
 |---|---|
-| `POST /api/materials/spaces/list`、`GET /api/materials/spaces/detail` | `MaterialSpaceVO` 新增 `moduleId: string \| null`（`null` = 共享；默认空间恒为 `null`） |
-| `POST /api/materials/spaces/create`、`/update` | 请求体支持可选 `moduleId`：字符串模块 ID 绑定；`0` 解除绑定（共享）；不传不修改；默认空间不可绑定（返回 `1200`） |
-| `POST /api/materials/list` | 请求体支持可选 `moduleId`：只返回「绑定该模块的空间 + 默认共享空间」的物料；不传 = 全部空间（原行为） |
+| `GET /api/modules/detail` | 新增 `materialSpaceIds: string[]`（该模块关联的空间，不含默认空间） |
+| `POST /api/modules/material-spaces` | 新增：`{moduleId, spaceIds}` 全量替换关联空间（原子），返回更新后的模块 |
+| `POST /api/modules/update` | 支持可选 `materialSpaceIds`（不传不改） |
+| `POST /api/materials/spaces/list` | 支持可选 `moduleId`：只返回关联到该模块的空间（不含默认空间） |
+| `POST /api/materials/list` | `moduleId` 口径改为**只含关联空间**（不含默认空间）；不传 = 全部空间 |
 
 字段定义与错误码见 [`前端对接-物料管理.md`](./前端对接-物料管理.md) §2 / §3.1 / §3.6 / §4.1。
 
 ### 2.2 前端改动
 
-1. **空间新建/编辑**：加「绑定模块」下拉（值传字符串），编辑时传 `0` 解除绑定；默认空间隐藏该字段。
-2. **空间列表/详情**：展示 `moduleId`（有模块名就显示模块名，否则「共享」/ id）。
-3. **物料列表（可选）**：筛选栏加「模块」筛选，把值作为 `moduleId` 传给 `/api/materials/list`。
-4. **物料选择器（可选）**：当前编辑页面属于某模块时，默认带入该 `moduleId` 过滤；
-   用户仍可切回「全部」。
+1. **关联空间已经在模块详情维护**：保存时可改用 `POST /api/modules/material-spaces` 一次原子完成
+   （也可继续用 `spaces/update` 逐个改）——详见
+   [`前端改动清单-模块关联物料空间与页面必选模块.md`](./前端改动清单-模块关联物料空间与页面必选模块.md)。
+2. **物料列表**：`moduleId` 不再包含默认空间；默认空间不可关联（`1200`）。
+3. **新建页面**：`POST /api/pages/create` 现在必须带 `moduleId`（缺失/不存在返回 `1001`）。
 
 > AI 生成页面时后端会自动按模块取物料并注入（`platformResources.materials`），
 > 前端不需要传 moduleId，也不需要新组件协议：物料 URL 就是普通 `src`/`icon`/`backgroundImage` 等字段的值。
@@ -98,9 +101,9 @@
 
 ## 4. 验收
 
-- 空间管理页可以给空间选一个模块、保存后刷新仍显示；默认空间没有该字段；传 `0` 后回到「共享」。
-- 空间列表每项有 `moduleId`（共享为 `null`）。
-- 物料列表传 `moduleId` 只返回该模块空间 + 默认空间的物料；不传与以前一致。
+- 模块详情返回 `materialSpaceIds`；`POST /api/modules/material-spaces` 可一次关联多个空间/解除关联。
+- `spaces/list { moduleId }` 只返回关联空间；`materials/list { moduleId }` 只返回这些空间的物料。
+- `POST /api/pages/create` 不带 `moduleId` 返回 `1001`；带有效 `moduleId` 创建页面归属该模块。
 - Agent 对话里查物料：步骤显示「查询物料」，结果为 `kind=materials`；能列出 `summary.items`（至少名称/链接）。
 - AI 生成含标签页的页面：结构是 `Tabs > Tab > 内容`，页签标题取自 `Tab.config.props.label`，
   编辑器能正常编辑、渲染器能正常显示。

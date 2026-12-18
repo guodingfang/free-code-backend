@@ -22,6 +22,14 @@ public interface ModuleService {
     ModuleVO update(Long id, ModuleCreateDTO dto);
 
     /**
+     * 全量替换模块关联的物料空间（原子）。空列表 = 解除全部关联。
+     * <p>
+     * 一个空间只属于一个模块（{@code pg_material_space.module_id} 单值）；把别的模块的空间
+     * 拉进来等于改绑。默认空间不可关联（1200）。
+     */
+    ModuleVO setMaterialSpaces(Long moduleId, List<String> spaceIds);
+
+    /**
      * 按 URL 段（slug）查模块，不存在时抛 1404。
      * <p>
      * 供公开接口「按模块 + 路径访问页面」使用；渲染器拿到的模块段是 kebab，

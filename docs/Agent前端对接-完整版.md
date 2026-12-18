@@ -291,6 +291,7 @@ Python 只做编排与状态；权限、ACL、数据、写页面都在 Java。
 {
   "goal": "规划并生成一个营收总览页面",
   "pageId": "2103034169192497154",
+  "moduleId": "2112373170365976578",
   "pageSchema": { "elements": [], "elementsMap": {} },
   "baseVersion": 14,
   "mode": "auto",
@@ -302,6 +303,7 @@ Python 只做编排与状态；权限、ACL、数据、写页面都在 Java。
 |---|---|---|
 | `goal` | **是** | 1–4000 字符 |
 | `pageId` | 否 | 当前页面；有则先读页面，并把 Schema 作为生成上下文 |
+| `moduleId` | 否 | 当前模块（2026-12-18 新增）。规划/生成/修改/修复与 `list_materials` 都按它过滤物料、参考页、指标；**建议每轮都传**（后端不按会话持久化）。规划过的页面在生成时会沿用规划草稿里的 moduleId |
 | `pageSchema` | 否 | 编辑器**未保存**的 Schema；首轮传一次即可 |
 | `baseVersion` | 否 | 仅 `approve` 校验用，`/runs` 与 `/stream` 不校验 |
 | `mode` | 否 | **只能是** `auto`（默认）/ `create` / `modify`，见 §13 |

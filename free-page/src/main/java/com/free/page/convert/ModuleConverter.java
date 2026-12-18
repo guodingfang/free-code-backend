@@ -14,6 +14,7 @@ import org.mapstruct.ReportingPolicy;
         unmappedSourcePolicy = ReportingPolicy.IGNORE)
 public interface ModuleConverter {
 
+    @Mapping(target = "materialSpaceIds", ignore = true)
     ModuleVO toVO(PgModule entity);
 
     @Mappings({

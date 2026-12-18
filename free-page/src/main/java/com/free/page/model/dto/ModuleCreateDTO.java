@@ -46,4 +46,7 @@ public class ModuleCreateDTO {
 
     @Schema(description = "拦截器配置")
     private Object interceptors;
+
+    @Schema(description = "关联的物料空间 ID 列表（全量替换；不传则不修改；传空数组表示解除全部关联）")
+    private List<String> materialSpaceIds;
 }

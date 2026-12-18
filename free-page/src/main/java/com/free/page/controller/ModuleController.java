@@ -4,6 +4,7 @@ import com.free.common.core.R;
 import com.free.common.dto.IdDTO;
 import com.free.common.validation.UpdateGroup;
 import com.free.page.model.dto.ModuleCreateDTO;
+import com.free.page.model.dto.ModuleMaterialSpacesDTO;
 import com.free.page.model.dto.ModuleUpdateDTO;
 import com.free.page.model.vo.ModuleVO;
 import com.free.page.service.ModuleService;
@@ -51,6 +52,14 @@ public class ModuleController {
     @PostMapping("/update")
     public R<ModuleVO> update(@Validated(UpdateGroup.class) @RequestBody ModuleUpdateDTO dto) {
         return R.ok(moduleService.update(dto.getId(), dto));
+    }
+
+    @Operation(summary = "设置模块关联的物料空间",
+            description = "全量替换模块的关联空间；spaceIds 为空数组表示解除全部关联；"
+                    + "默认空间不可关联（1200）；空间不存在（1001）；返回更新后的模块（含 materialSpaceIds）")
+    @PostMapping("/material-spaces")
+    public R<ModuleVO> setMaterialSpaces(@Valid @RequestBody ModuleMaterialSpacesDTO dto) {
+        return R.ok(moduleService.setMaterialSpaces(dto.getModuleId(), dto.getSpaceIds()));
     }
 
     @Operation(summary = "删除模块", description = "逻辑删除模块")

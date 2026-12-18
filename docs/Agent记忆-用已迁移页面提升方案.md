@@ -8,7 +8,8 @@
 > **2026-12-18 定稿决策**：
 > - 标签页契约以 **`Tabs > Tab`** 为准（`Tab` 是运行期结构节点）：生成侧规范化器不再展开 Tab，校验器允许 Tab，提示词与 R20 按此修正；评测题保留 `Tab` 断言。
 > - 物料：生成页面时按模块自动注入 `platformResources.materials`；Agent 对话增加只读物料检索工具；Agent 不负责上传/修改物料。
-> - 物料按模块映射（`pg_material_space.module_id`，默认空间共享）；「风行测控」空间已绑定本模块 `2112373170365976578`。
+> - 物料按模块映射（`pg_material_space.module_id`）；「风行测控」空间已绑定本模块 `2112373170365976578`。
+>   2026-12-18 晚调整：默认空间不再参与模块口径（不可关联），按模块查询/生成只取关联空间。
 > - 规则先激活 12 条，其余 11 条保持 `pending`；评测题新建 `v2-2026-12-18` 并激活 9 题。
 
 ---
@@ -351,11 +352,14 @@ expect：`{ "maxErrors":0, "forbidInventedApis":true, "requiredTypes":["PageCont
 
 ### 9.1 归属：按模块映射
 
-- 新增列 `pg_material_space.module_id`（V29）：NULL = 共享（默认空间），非空 = 归属该模块。
+- 新增列 `pg_material_space.module_id`（V29）：NULL = 未绑定（默认空间恒为 NULL），非空 = 归属该模块（单值）。
   `风行测控` 空间绑定 `2112373170365976578`；其它模块的物料不会进入本模块生成上下文。
-- `POST /api/materials/list` 新增可选 `moduleId`：返回「绑定该模块的空间 + 默认空间」的有效物料；
+- `POST /api/materials/list` 可选 `moduleId`：返回**关联到该模块的空间**里的有效物料（不含默认空间）；
   不传时保持原行为（全部空间）。物料空间接口返回 `moduleId`，创建/更新可设置（传 0 解除绑定）；
   默认空间拒绝绑定模块。
+- 模块侧接口：`GET /api/modules/detail` 返回 `materialSpaceIds`；`POST /api/modules/material-spaces`
+  （`{moduleId, spaceIds}`）原子全量替换关联空间（一个模块可关联多个空间，一个空间只属于一个模块）。
+  `POST /api/materials/spaces/list {moduleId}` 只返回关联空间。
 
 ### 9.2 生成时注入
 

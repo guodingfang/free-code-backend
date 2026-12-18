@@ -96,6 +96,11 @@ public class PagePlanServiceImpl implements PagePlanService {
 
         AiPageDraftDoc parent = StringUtils.hasText(dto.getPlanId())
                 ? getOwned(dto.getPlanId(), userId) : null;
+        // 再规划时前端通常只带 planId/补充信息，模块在上一次规划时已确定；
+        // 不继承的话资源/参考页检索会退化成「全局」，规划出的绑定可能来自别的模块。
+        if (parent != null && !StringUtils.hasText(context.getModuleId())) {
+            context.setModuleId(parent.getModuleId());
+        }
         JsonNode previousPlan = null;
         int round = 1;
         List<ReplanAnswer> answers = List.of();
@@ -343,6 +348,7 @@ public class PagePlanServiceImpl implements PagePlanService {
         draft.setUserId(String.valueOf(userId));
         draft.setConversationId(dto.getConversationId());
         draft.setPageId(context.getPageId());
+        draft.setModuleId(context.getModuleId());
         draft.setMessage(dto.getMessage());
         draft.setPlanJson(aiJson.write(plan));
         draft.setParentPlanId(parent == null ? null : parent.getId());

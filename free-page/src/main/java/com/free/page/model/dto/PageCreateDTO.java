@@ -14,4 +14,8 @@ public class PageCreateDTO {
 
     @Schema(description = "页面描述")
     private String description;
+
+    @Schema(description = "归属模块 ID（新建页面必填；缺失/不存在返回 1001）",
+            requiredMode = Schema.RequiredMode.REQUIRED)
+    private Long moduleId;
 }

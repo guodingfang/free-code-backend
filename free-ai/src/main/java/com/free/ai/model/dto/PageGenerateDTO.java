@@ -27,6 +27,9 @@ public class PageGenerateDTO {
     @Schema(description = "页面 ID，仅用于上下文，不写库")
     private String pageId;
 
+    @Schema(description = "模块 ID（可选；不传时沿用规划草稿里的 moduleId）")
+    private String moduleId;
+
     @Schema(description = "当前 PageSchema（修改场景可选）")
     private JsonNode pageSchema;
 

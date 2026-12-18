@@ -64,6 +64,11 @@ public class PageController {
     @RequirePerm("page:create")
     @PostMapping("/create")
     public R<PageMetaVO> create(@Valid @RequestBody PageCreateDTO dto) {
+        // 新建页面必须归属模块：前端一次传 moduleId，避免「先建页面再 POST /pages/module」
+        // 第二步失败时留下无模块页面。内部路径（模板创建 / 评测烟测）不走这个入口，保持旧行为。
+        if (dto.getModuleId() == null) {
+            throw new BusinessException(ResultCode.PARAM_ERROR, "moduleId 不能为空");
+        }
         return R.ok(pageService.create(dto, UserContext.getUserId(), UserContext.getUsername()));
     }
 

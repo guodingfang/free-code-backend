@@ -722,7 +722,7 @@ erDiagram
 | 方法/路径                           | 说明          | 响应 data / 说明                                                                                             |
 | ------------------------------- | ----------- | -------------------------------------------------------------------------------------------------------- |
 | POST `/api/pages/list`                | 列表          | body: `page?, pageSize?, keyword?, status?, moduleId?, path?, deleted?`；返回 `{ list: PageMeta[], total }`；按 updatedAt 倒序。`path` 按 `path_norm` 模糊匹配（大小写 / 首尾斜杠不敏感）。每项额外带 `path`（原文，可空）与 `envs: PageEnvVO[]`（test→pre→prod 顺序，未部署的环境不出现），用于列表展示各环境版本 |
-| POST `/api/pages/create`        | 新建          | `{ name, description? }`；建 meta（draft, version=1）+ 空 schema → PageMeta                           |
+| POST `/api/pages/create`        | 新建          | `{ name, description?, moduleId }`；`moduleId` 必填（缺失/不存在 → 1001）；建 meta（draft, version=1，带 moduleId）+ 空 schema（带 moduleId）→ PageMeta                           |
 | GET `/api/pages/detail`       | 打开页面（取工作副本） | params: `id`；直接返回 **PageSchema**（含 elements/elementsMap/config/apis/events…）                                          |
 | GET `/api/pages/bootstrap`    | 编辑器启动聚合 | params: `id`；返回 `{ page, module, styleSets, componentConfigs, settings }`。`page` 与 `/detail` 完全一致；page 取不到则整体失败，其余子资源失败分别降级为 `null/[]/[]/null` |
 | GET `/api/pages/published`    | 页面内容聚合（支持环境） | params **二选一**：`id`，或 `moduleSlug` + `path`；另有 `env?`（`dev`/`test`/`pre`/`prod`，缺省 `prod`）。返回 `{ page, module, styleSets, dicts, variables, dataSources }`。`dev` 返回**工作副本**（未发布 / 已下线也可读）；`test`/`pre`/`prod` 返回**发布快照**，要求该环境存在部署指针，否则 1100；均可**匿名读取**。按路径访问时：slug 无模块 → 1404，该路径无页面 → 1405，`path` 按 `path_norm` 匹配（大小写不敏感）；**两种寻址返回的内容逐字相同**。其余为页面所属模块的实时资源。`module.envs` / `interceptors` 与数据源 `interceptors` 按当前 `env` 解析（详见下方 published 聚合说明） |
@@ -766,7 +766,7 @@ erDiagram
 
 **模板 /api/templates**：列表(`POST /list`，`GenericListDTO` 含 page/pageSize/keyword/moduleId)、新建(`POST /create`，`TemplateCreateDTO` 含 name/schema)、详情(`GET /detail`，params 含 id，含 schema)、更新(`POST /update`，`TemplateUpdateDTO`)、删除(`POST /delete`，`IdDTO`)、`POST /create-page`（`TemplateCreatePageDTO` 含 id/name → PageMeta）。
 
-**模块 /api/modules**：列表(`POST /list`)、新建(`POST /create`，`ModuleCreateDTO`)、详情(`GET /detail`，params 含 id)、更新(`POST /update`，`ModuleUpdateDTO`)、删除(`POST /delete`，`IdDTO`)。字段含 `envs/styleSetIds/defaultDictScopes`。
+**模块 /api/modules**：列表(`POST /list`)、新建(`POST /create`，`ModuleCreateDTO`)、详情(`GET /detail`，params 含 id)、更新(`POST /update`，`ModuleUpdateDTO`)、删除(`POST /delete`，`IdDTO`)、设置关联物料空间(`POST /material-spaces`，`{moduleId, spaceIds}`)。字段含 `envs/styleSetIds/defaultDictScopes`；`ModuleVO` 新增 `materialSpaceIds`（字符串数组），`ModuleCreateDTO/UpdateDTO` 可传 `materialSpaceIds` 全量替换（不传不改）。
 
 **数据源 /api/dataSources**：列表(`POST /list`，`GenericListDTO` 含 page/pageSize/keyword/moduleId/moduleIds)、新建(`POST /create`，`DataSourceCreateDTO` 含 code/name/moduleIds/sourceType/url/method/headers/params/body/result/mockData/interceptors)、详情(`GET /detail`，params 含 id)、更新(`POST /update`，`DataSourceUpdateDTO`)、删除(`POST /delete`，`IdDTO`)。
 
