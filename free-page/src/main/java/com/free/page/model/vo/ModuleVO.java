@@ -16,6 +16,8 @@ public class ModuleVO {
 
     private String id;
     private String code;
+    /** URL 段（kebab），页面地址 /<slug>/<path> */
+    private String slug;
     private String name;
     private String description;
     private Integer status;

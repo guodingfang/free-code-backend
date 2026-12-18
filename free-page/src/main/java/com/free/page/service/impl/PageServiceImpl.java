@@ -35,8 +35,10 @@ import com.free.page.service.PageService;
 import com.free.page.service.PageAclService;
 import com.free.page.service.PageVersionQueryService;
 import com.free.page.util.PageEnvSupport;
+import com.free.page.util.PagePathSupport;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.data.mongodb.core.MongoTemplate;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -85,28 +87,31 @@ public class PageServiceImpl implements PageService {
 
     @Override
     public PageResult<PageMetaVO> list(Integer page, Integer pageSize, String keyword, String status,
-                                      Long moduleId, Boolean deleted) {
+                                      Long moduleId, String path, Boolean deleted) {
         Page<PgPage> pageParam = new Page<>(page != null ? page : 1, pageSize != null ? pageSize : 10);
+        // 路径筛选统一按 path_norm 匹配：大小写 / 首尾斜杠 / 连续斜杠都不影响命中
+        String pathFilter = StringUtils.hasText(path) ? PagePathSupport.normalize(path) : null;
 
         Page<PgPage> result;
         if (Boolean.TRUE.equals(deleted)) {
             // 回收站：PgPage 上的 @TableLogic 会让所有内建查询强制追加 deleted = 0，
             // 用 wrapper 再拼 deleted = 1 只会得到恒空结果集，必须走自定义 SQL。
             // 分页插件会就地填充传入的 pageParam（records + total）。
-            pageMapper.selectDeletedPage(pageParam, keyword, status, moduleId);
+            pageMapper.selectDeletedPage(pageParam, keyword, status, moduleId, pathFilter);
             result = pageParam;
         } else {
             LambdaQueryWrapper<PgPage> wrapper = new LambdaQueryWrapper<PgPage>()
                     .like(StringUtils.hasText(keyword), PgPage::getName, keyword)
                     .eq(StringUtils.hasText(status), PgPage::getStatus, status)
                     .eq(moduleId != null, PgPage::getModuleId, moduleId)
+                    .like(StringUtils.hasText(pathFilter), PgPage::getPathNorm, pathFilter)
                     .orderByDesc(PgPage::getUpdatedAt);
             Long userId = com.free.common.security.UserContext.getUserId();
             if (userId == null || pageAclService.isAdmin()) {
                 result = pageMapper.selectPage(pageParam, wrapper);
             } else {
                 result = pageParam;
-                pageMapper.selectVisiblePage(pageParam, keyword, status, moduleId,
+                pageMapper.selectVisiblePage(pageParam, keyword, status, moduleId, pathFilter,
                         userId, new ArrayList<>(userRoleClient.roleIds(userId)));
             }
         }
@@ -385,8 +390,125 @@ public class PageServiceImpl implements PageService {
         }
         pageMapper.updateById(page);
 
+        // 编辑器的「访问路径」写在 config.props.path；键缺省时保持旧值（灰度期旧编辑器不带该键）
+        Object pathInSchema = configPropPath(schema.getConfig());
+        if (pathInSchema != ConfigPath.ABSENT) {
+            applyPath(page, pathInSchema == null ? null : String.valueOf(pathInSchema));
+        }
+
         auditClient.record("PAGE_UPDATE", "保存页面", "page", id, page.getName());
         return pageConverter.toMetaVO(page);
+    }
+
+    /**
+     * {@code config.props.path} 的存在性哨兵。
+     * <p>
+     * 必须能区分「没这个键」与「键存在但为 null」：前者是灰度期旧编辑器，应保持原值；
+     * 后者是用户主动清空路径。
+     */
+    private enum ConfigPath { ABSENT }
+
+    /**
+     * 从页面 config 里取 {@code props.path}：
+     * 键不存在返回 {@link ConfigPath#ABSENT}，存在则返回原始值（可能为 null / 空串）。
+     */
+    @SuppressWarnings("unchecked")
+    private Object configPropPath(Map<String, Object> config) {
+        if (config == null) {
+            return ConfigPath.ABSENT;
+        }
+        Object props = config.get("props");
+        if (!(props instanceof Map<?, ?> propsMap)) {
+            return ConfigPath.ABSENT;
+        }
+        if (!propsMap.containsKey("path")) {
+            return ConfigPath.ABSENT;
+        }
+        return ((Map<String, Object>) propsMap).get("path");
+    }
+
+    @Override
+    @Transactional
+    public PageMetaVO setPath(Long id, String path) {
+        PgPage page = pageMapper.selectById(id);
+        if (page == null) {
+            throw new BusinessException(ResultCode.NOT_FOUND, "页面不存在");
+        }
+        applyPath(page, path);
+        auditClient.record("PAGE_UPDATE", "设置访问路径", "page", id,
+                path == null || path.isBlank() ? "（清空）" : path);
+        return pageConverter.toMetaVO(page);
+    }
+
+    /**
+     * 校验并落库页面访问路径。
+     * <p>
+     * 顺序固定为：格式（1001）→ 是否归属模块（1406）→ 同模块内是否重复（1407）。
+     * 冲突时**不清空原路径**、直接抛错——静默清空等于把线上链接悄悄废掉。
+     *
+     * @param rawPath 路径原文，null / 空串表示清空
+     */
+    private void applyPath(PgPage page, String rawPath) {
+        String normalized = PagePathSupport.normalizeAndValidate(rawPath);
+        if (normalized.isEmpty()) {
+            page.setPath(null);
+            page.setPathNorm(null);
+            pageMapper.updatePath(page.getId(), null, null);
+            return;
+        }
+        if (page.getModuleId() == null) {
+            throw new BusinessException(ResultCode.PAGE_PATH_REQUIRES_MODULE,
+                    "配置访问路径前请先归属模块");
+        }
+        PgPage conflict = findPathConflict(page.getModuleId(), normalized, page.getId());
+        if (conflict != null) {
+            throw new BusinessException(ResultCode.PAGE_PATH_DUPLICATED,
+                    "路径「" + rawPath.trim() + "」已被页面「" + conflict.getName() + "」占用");
+        }
+        String trimmed = PagePathSupport.displayPath(rawPath);
+        page.setPath(trimmed);
+        page.setPathNorm(normalized);
+        updatePathTolerantly(page.getId(), trimmed, normalized);
+    }
+
+    /**
+     * 写 path / path_norm，并把唯一索引冲突翻译成 1407。
+     * <p>
+     * 应用层已经查过冲突，这里兜的是并发（两个人同时保存同一路径）与绕过校验的旧数据。
+     */
+    private void updatePathTolerantly(Long id, String path, String pathNorm) {
+        try {
+            pageMapper.updatePath(id, path, pathNorm);
+        } catch (DataIntegrityViolationException e) {
+            throw new BusinessException(ResultCode.PAGE_PATH_DUPLICATED,
+                    "访问路径「" + path + "」已被同模块的其它页面占用");
+        }
+    }
+
+    /**
+     * 查同模块内是否已有页面占用该规范化路径；{@code selfId} 用于把自己排除掉。
+     */
+    private PgPage findPathConflict(Long moduleId, String pathNorm, Long selfId) {
+        List<PgPage> samePath = pageMapper.selectList(new LambdaQueryWrapper<PgPage>()
+                .eq(PgPage::getPathNorm, pathNorm));
+        return samePath.stream()
+                .filter(other -> moduleId.equals(other.getModuleId()))
+                .filter(other -> selfId == null || !selfId.equals(other.getId()))
+                .findFirst()
+                .orElse(null);
+    }
+
+    @Override
+    public Long findPageIdByPath(Long moduleId, String pathNorm) {
+        if (moduleId == null || !StringUtils.hasText(pathNorm)) {
+            throw new BusinessException(ResultCode.PAGE_PATH_NOT_FOUND, "该路径没有对应页面");
+        }
+        PgPage page = findPathConflict(moduleId, pathNorm, null);
+        if (page == null) {
+            throw new BusinessException(ResultCode.PAGE_PATH_NOT_FOUND,
+                    "该路径没有对应页面，老链接可用 /<pageId> 访问");
+        }
+        return page.getId();
     }
 
     @Override
@@ -574,7 +696,15 @@ public class PageServiceImpl implements PageService {
         }
         // updateById 同样带 deleted = 0 条件，对已删除行影响 0 行且不抛异常，
         // 因此用自定义 UPDATE 并校验影响行数
-        int affected = pageMapper.restoreById(id);
+        // 恢复会把 path_key 从 NULL 重新算出来：若期间路径已被别的页面占用，
+        // 唯一索引会直接拒绝，这里翻译成可读的 1407
+        int affected;
+        try {
+            affected = pageMapper.restoreById(id);
+        } catch (DataIntegrityViolationException e) {
+            throw new BusinessException(ResultCode.PAGE_PATH_DUPLICATED,
+                    "该页面的访问路径「" + page.getPath() + "」已被其它页面占用，请先修改对方路径再恢复");
+        }
         if (affected == 0) {
             throw new BusinessException(ResultCode.NOT_FOUND, "页面不存在或已被恢复");
         }
@@ -648,7 +778,11 @@ public class PageServiceImpl implements PageService {
             newSchema.setPageId(String.valueOf(newPage.getId()));
             newSchema.setPageName(newPage.getName());
             newSchema.setModuleId(sourceSchema.getModuleId());
-            newSchema.setConfig(cloneMap(sourceSchema.getConfig()));
+            // config 深拷贝后再剥掉访问路径：副本沿用同一路径会立刻撞唯一索引，
+            // 保存时报 1407 会让用户莫名其妙（他并没有改路径）
+            Map<String, Object> copiedConfig = (Map<String, Object>) deepCopy(sourceSchema.getConfig());
+            stripConfigPath(copiedConfig);
+            newSchema.setConfig(copiedConfig);
             newSchema.setEvents(cloneList(sourceSchema.getEvents()));
             newSchema.setApis(cloneMap(sourceSchema.getApis()));
             newSchema.setVariables(cloneList(sourceSchema.getVariables()));
@@ -708,13 +842,39 @@ public class PageServiceImpl implements PageService {
     }
 
     @Override
+    @Transactional
     public PageMetaVO setModule(Long id, Long moduleId) {
         PgPage page = pageMapper.selectById(id);
         if (page == null) {
             throw new BusinessException(ResultCode.NOT_FOUND, "页面不存在");
         }
+        if (moduleId == null) {
+            // 解绑：必须同时清空路径，否则会留下「无模块但有路径」的非法状态，
+            // 生成列 uk_page_module_path 会把它们折叠到同一个 '0:' 分组里互相冲突
+            page.setModuleId(null);
+            pageMapper.updateById(page);
+            updatePathTolerantly(id, null, null);
+            page.setPath(null);
+            page.setPathNorm(null);
+            return pageConverter.toMetaVO(page);
+        }
+        // 改归属：按新模块重新校验路径唯一性。冲突时不清空路径，直接报错让用户先改路径
+        String pathNorm = page.getPathNorm();
+        if (StringUtils.hasText(pathNorm) && !moduleId.equals(page.getModuleId())) {
+            PgPage conflict = findPathConflict(moduleId, pathNorm, page.getId());
+            if (conflict != null) {
+                throw new BusinessException(ResultCode.PAGE_PATH_DUPLICATED,
+                        "目标模块下路径「" + page.getPath() + "」已被页面「" + conflict.getName()
+                                + "」占用，请先修改路径再移动");
+            }
+        }
         page.setModuleId(moduleId);
-        pageMapper.updateById(page);
+        try {
+            pageMapper.updateById(page);
+        } catch (DataIntegrityViolationException e) {
+            throw new BusinessException(ResultCode.PAGE_PATH_DUPLICATED,
+                    "目标模块下路径已被其它页面占用，请先修改路径再移动");
+        }
         return pageConverter.toMetaVO(page);
     }
 
@@ -845,6 +1005,20 @@ public class PageServiceImpl implements PageService {
 
     private Map<String, Object> cloneMap(Map<String, Object> source) {
         return source != null ? new HashMap<>(source) : new HashMap<>();
+    }
+
+    /**
+     * 去掉 config.props.path（复制页面时用）：路径是模块内唯一的，副本不能继承。
+     */
+    @SuppressWarnings("unchecked")
+    private void stripConfigPath(Map<String, Object> config) {
+        if (config == null) {
+            return;
+        }
+        Object props = config.get("props");
+        if (props instanceof Map<?, ?> propsMap) {
+            ((Map<String, Object>) propsMap).remove("path");
+        }
     }
 
     private List<Map<String, Object>> cloneList(List<Map<String, Object>> source) {

@@ -21,5 +21,18 @@ public interface ModuleService {
 
     ModuleVO update(Long id, ModuleCreateDTO dto);
 
+    /**
+     * 按 URL 段（slug）查模块，不存在时抛 1404。
+     * <p>
+     * 供公开接口「按模块 + 路径访问页面」使用；渲染器拿到的模块段是 kebab，
+     * 与 {@code code}（驼峰）不是同一个东西，不要混用。
+     */
+    ModuleVO getBySlug(String slug);
+
+    /**
+     * 按 URL 段（slug）查模块，不存在时返回 null（聚合读用，避免用异常表达「没有」）。
+     */
+    ModuleVO getBySlugOrNull(String slug);
+
     void delete(Long id);
 }

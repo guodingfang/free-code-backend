@@ -17,6 +17,12 @@ import java.util.Map;
 public class PgModule extends BaseEntity {
 
     private String code;
+    /**
+     * URL 段（kebab），如 {@code new-energy-shaanxi}；页面地址形如 {@code /<slug>/<path>}。
+     * <p>
+     * 由后端按 code 自动生成、允许手改；一旦对外发布就不该再改（改了等于废掉该模块所有页面链接）。
+     */
+    private String slug;
     private String name;
     private String description;
     private Integer status;

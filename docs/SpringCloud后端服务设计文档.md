@@ -242,6 +242,9 @@
 | author | VARCHAR(50) | | 作者 |
 | preview_img | VARCHAR(500) | | 预览图 |
 | module_id | BIGINT | | 所属模块（可空） |
+| path | VARCHAR(255) | | 访问路径原文（保留大小写），空 = 只能用 `/<pageId>` |
+| path_norm | VARCHAR(255) | | 规范化路径（小写 / 去首尾斜杠 / 合并连续斜杠），唯一索引与匹配都走它 |
+| path_key | VARCHAR(300) | UK（`uk_page_module_path`） | 生成列：`deleted=0 且有 path_norm` → `CONCAT(COALESCE(module_id,0),':',path_norm)`，否则 NULL |
 | deleted | TINYINT | DEFAULT 0 | 逻辑删除（0正常 1已删） |
 | created_at / updated_at | DATETIME | NOT NULL | |
 
@@ -301,6 +304,7 @@
 | --- | --- | --- |
 | id | BIGINT | PK |
 | code | VARCHAR(50) | UK |
+| slug | VARCHAR(120) | UK（`uk_module_slug`）；URL 段（kebab），不传按 code 自动生成，如 `newEnergyShaanxi` → `new-energy-shaanxi` |
 | name | VARCHAR(100) | NOT NULL |
 | description | VARCHAR(255) | |
 | status | TINYINT | 1 启用 / 0 停用 |
@@ -717,12 +721,13 @@ erDiagram
 
 | 方法/路径                           | 说明          | 响应 data / 说明                                                                                             |
 | ------------------------------- | ----------- | -------------------------------------------------------------------------------------------------------- |
-| POST `/api/pages/list`                | 列表          | body: `page?, pageSize?, keyword?, status?, moduleId?, deleted?`；返回 `{ list: PageMeta[], total }`；按 updatedAt 倒序。每项额外带 `envs: PageEnvVO[]`（test→pre→prod 顺序，未部署的环境不出现），用于列表展示各环境版本 |
+| POST `/api/pages/list`                | 列表          | body: `page?, pageSize?, keyword?, status?, moduleId?, path?, deleted?`；返回 `{ list: PageMeta[], total }`；按 updatedAt 倒序。`path` 按 `path_norm` 模糊匹配（大小写 / 首尾斜杠不敏感）。每项额外带 `path`（原文，可空）与 `envs: PageEnvVO[]`（test→pre→prod 顺序，未部署的环境不出现），用于列表展示各环境版本 |
 | POST `/api/pages/create`        | 新建          | `{ name, description? }`；建 meta（draft, version=1）+ 空 schema → PageMeta                           |
 | GET `/api/pages/detail`       | 打开页面（取工作副本） | params: `id`；直接返回 **PageSchema**（含 elements/elementsMap/config/apis/events…）                                          |
 | GET `/api/pages/bootstrap`    | 编辑器启动聚合 | params: `id`；返回 `{ page, module, styleSets, componentConfigs, settings }`。`page` 与 `/detail` 完全一致；page 取不到则整体失败，其余子资源失败分别降级为 `null/[]/[]/null` |
-| GET `/api/pages/published`    | 页面内容聚合（支持环境） | params: `id`、`env?`（`dev`/`test`/`pre`/`prod`，缺省 `prod`）；返回 `{ page, module, styleSets, dicts, variables, dataSources }`。`dev` 返回**工作副本**（未发布 / 已下线也可读）；`test`/`pre`/`prod` 返回**发布快照**，要求该环境存在部署指针，否则 1100；均可**匿名读取**。其余为页面所属模块的实时资源。`module.envs` / `interceptors` 与数据源 `interceptors` 按当前 `env` 解析（详见下方 published 聚合说明） |
-| POST `/api/pages/update`      | 保存工作副本      | body `{ id, schema: PageSchema }`；同步 meta.name=pageName、updatedAt → PageMeta；**不记版本**             |
+| GET `/api/pages/published`    | 页面内容聚合（支持环境） | params **二选一**：`id`，或 `moduleSlug` + `path`；另有 `env?`（`dev`/`test`/`pre`/`prod`，缺省 `prod`）。返回 `{ page, module, styleSets, dicts, variables, dataSources }`。`dev` 返回**工作副本**（未发布 / 已下线也可读）；`test`/`pre`/`prod` 返回**发布快照**，要求该环境存在部署指针，否则 1100；均可**匿名读取**。按路径访问时：slug 无模块 → 1404，该路径无页面 → 1405，`path` 按 `path_norm` 匹配（大小写不敏感）；**两种寻址返回的内容逐字相同**。其余为页面所属模块的实时资源。`module.envs` / `interceptors` 与数据源 `interceptors` 按当前 `env` 解析（详见下方 published 聚合说明） |
+| POST `/api/pages/path`        | 设置访问路径 | body `{ id, path }`；`path` 传空串 / null 表示清空。格式非法 1001、未归属模块 1406、同模块重复 1407（message 带冲突页面名）。保存页面时若 `schema.config.props.path` 存在，也走同一套校验 |
+| POST `/api/pages/update`      | 保存工作副本      | body `{ id, schema: PageSchema }`；同步 meta.name=pageName、updatedAt → PageMeta；**不记版本**。若 `schema.config.props.path` 键存在（含 null）则同步路径列并校验 1406/1407 |
 | POST `/api/pages/delete`   | 删除（软删）      | 置 deleted=1；body `{ id, force?: boolean }`；`force=true` 运维物理删除（禁连带 schema/版本清理，谨慎）→ null                                                  |
 | POST `/api/pages/publish`  | 发布          | body `{ id, env? }`；env 缺省 `prod`；状态→published、version+1、写版本快照、把目标环境指针指向新版本 → PageMeta                                                          |
 | POST `/api/pages/offline`  | 下线          | body `{ id, env? }`；指定 `env` 只移除该环境指针（另一环境不受影响；若已无任何环境指针则同时把状态置为 offline，防止旧回落语义复活）；不传 `env` 移除全部指针并把状态→offline → PageMeta                                                                                    |
@@ -738,7 +743,22 @@ erDiagram
 >
 > **bootstrap 聚合**：`page` 直接复用 `/detail` 的扁平原样，不再包一层 `schema`；`module` 按 `page.moduleId` 查询；`styleSets` 按 `module.styleSetIds` 的顺序批量取回（不去重、不排序、跳过不存在项）；`componentConfigs` 全量返回；`settings` 由 free-page 内部调用 free-system `GET /api/system`，任何子资源异常只降级对应字段，不让整个接口失败。
 >
-> **published 聚合（按环境）**：`env` 决定从哪里取内容——`dev` **始终读 Mongo 工作副本**（未发布 / 已下线也可读，不使用部署指针）；`test` / `pre` / `prod` 先查 `pg_page_env` 中 `(page_id, env)` 指针，按指针的 `version` / `schema_ref` 读 `page_schema_versions`；`prod` **仅在完全没有环境指针时**回落到旧语义（`pg_page.status='published'` 且读 `pg_page.version`）。除 `dev` 外**不回落到工作副本**。四种环境**均可匿名读取**，`test`/`pre`/`prod` 未部署统一 1100；网关白名单仍会做可选身份注入，但不参与放行判定。`pageName` / `moduleId` / `version` 用当前 `pg_page` 元数据补齐（改名 / 换模块即时生效；`dev` 的 `version` 为工作副本版本）。`module` / `styleSets` / `dicts` / `variables` / `dataSources` 为模块级**实时数据**，不随发布版本冻结；资源范围为页面所属模块的全部关联资源（按 `pg_module_*` 关系表全量取，不分页、不按页面实际引用裁剪）。变量与数据源只返回 `status=1`；字典没有 status 字段。**按环境取值**由 `PageEnvSupport` 完成：`module.envs` 只返回 `envs[targetEnv]` 这一个配置对象（严格匹配，不做 `prd`→`prod` 别名，缺失为 `{}`，**不再是按环境分组的 Map**）；模块与数据源的 `interceptors` 把条目里的 `valueByEnv[targetEnv]` 覆盖进 `value`，随后删除 `valueByEnv`，该环境没有覆盖时保留原 `value` 兜底。拦截器条目（包括 token 等敏感请求头）**原样保留、不做丢弃**——如果某环境兜底到真实字面量凭据，它会随公开接口下发，请避免在拦截器默认值里存放可用凭据。其余 `envs` / `interceptors` / `headers` 仍做敏感键脱敏（键名含 authorization/cookie/token/api-key/apikey/secret/password/credential 的整键移除），变量 `value` 与数据源 `params` / `body` / `result` / `mockData` 原样返回——**不要在公开字段里存放凭据**。模块未关联或已删除时 `module=null`、四个资源数组为 `[]`。**写操作**（`publish` / `deploy` / `offline`）只接受 `test` / `pre` / `prod`，传 `dev` 返回 1001（`dev` 无需指针）。
+> **published 聚合（按环境）**：`env` 决定从哪里取内容——`dev` **始终读 Mongo 工作副本**（未发布 / 已下线也可读，不使用部署指针）；`test` / `pre` / `prod` 先查 `pg_page_env` 中 `(page_id, env)` 指针，按指针的 `version` / `schema_ref` 读 `page_schema_versions`；`prod` **仅在完全没有环境指针时**回落到旧语义（`pg_page.status='published'` 且读 `pg_page.version`）。除 `dev` 外**不回落到工作副本**。四种环境**均可匿名读取**，`test`/`pre`/`prod` 未部署统一 1100；网关白名单仍会做可选身份注入，但不参与放行判定。`pageName` / `moduleId` / `version` 用当前 `pg_page` 元数据补齐（改名 / 换模块即时生效；`dev` 的 `version` 为工作副本版本）。`module` / `styleSets` / `dicts` / `variables` / `dataSources` 为模块级**实时数据**，不随发布版本冻结；资源范围为页面所属模块的全部关联资源（按 `pg_module_*` 关系表全量取，不分页、不按页面实际引用裁剪）。变量与数据源只返回 `status=1`；字典没有 status 字段。**按环境取值**由 `PageEnvSupport` 完成：`module.envs` 只返回 `envs[targetEnv]` 这一个配置对象（严格匹配，不做 `prd`→`prod` 别名，缺失为 `{}`，**不再是按环境分组的 Map**）；模块与数据源的 `interceptors` 把条目里的 `valueByEnv[targetEnv]` 覆盖进 `value`，随后删除 `valueByEnv`，该环境没有覆盖时保留原 `value` 兜底。拦截器条目（包括 token 等敏感请求头）**原样保留、不做丢弃**——如果某环境兜底到真实字面量凭据，它会随公开接口下发，请避免在拦截器默认值里存放可用凭据。其余 `envs` / `interceptors` / `headers` 仍做敏感键脱敏（键名含 authorization/cookie/token/api-key/apikey/secret/password/credential 的整键移除；**例外 1**：值是 `{{ ... }}` 模板占位时保留该键，模板由浏览器解析、不含凭据，删掉就发不出鉴权头；**例外 2**：`env=dev` 整体不做脱敏，字面量 token 也原样下发，供本地联调，但 `?env=dev` 同样匿名可读，dev 数据里不要放生产凭据），变量 `value` 与数据源 `params` / `body` / `result` / `mockData` 原样返回——**不要在公开字段里存放凭据**。模块未关联或已删除时 `module=null`、四个资源数组为 `[]`。**写操作**（`publish` / `deploy` / `offline`）只接受 `test` / `pre` / `prod`，传 `dev` 返回 1001（`dev` 无需指针）。
+
+> **页面路径（模块 + 路径）**：页面除了 `/<pageId>`，还可以按 `/<模块slug>/<路径>` 访问，语义对齐原手写项目。
+>
+> | 位置 | 规则 |
+> | --- | --- |
+> | `pg_page.path` | 路径**原文**，保留大小写（`Positon-overview`），用于展示与生成链接；空 = 只能用 `/<pageId>` |
+> | `pg_page.path_norm` | 规范化值：`trim → 小写 → 合并连续 / → 去首尾 /`，唯一索引与查询都走它；规则与前端 `normalizePagePath` 逐字一致 |
+> | `pg_page.path_key` | MySQL 生成列：`deleted=0 且有 path_norm` 时取 `CONCAT(COALESCE(module_id,0),':',path_norm)`，否则 NULL；唯一索引 `uk_page_module_path(path_key)` |
+> | `pg_module.slug` | 模块 URL 段（kebab，`newEnergyShaanxi` → `new-energy-shaanxi`），由后端权威生成；唯一索引 `uk_module_slug` |
+>
+> **为什么用生成列**：MySQL 没有 partial index（不能写 `WHERE deleted=0`），且 NULL 不参与唯一判定——直接建 `(module_id, path_norm)` 会漏掉「未归属模块」的重复。生成列把这些情况折叠成 NULL / 一个真实字符串，一条普通唯一索引同时满足「模块内唯一」「软删即释放」「未归属也兜住」。
+>
+> **校验与边界**：路径非空但页面 `moduleId` 为空 → 1406（没有模块就没有合法 URL）；同模块规范化后重复 → 1407（message 带冲突页面名，**不清空原路径**）；改归属模块按**新模块**重校验，冲突则报错让用户先改路径；解绑模块 / 删除模块 → 清空该页面路径（避免「有路径但无模块」的非法状态）；复制页面**不继承路径**；软删页面的 `path_key` 变 NULL，路径立即可被同模块其它页占用；恢复时若路径已被占用，唯一索引拒绝并翻译成 1407。路径字符限 `a-z0-9 - _ . /`、长度 1–255、禁止 `.` / `..` 段。
+>
+> **存量数据**：`path` / `path_norm` 保持 NULL，继续走 `/<pageId>`，不做强制迁移；模块 `slug` 由 `ModuleSlugBackfillRunner` 在启动时按 code 回填（幂等，冲突跳过并告警），读取侧还有一层懒回填兜底。
 
 ### 4.8 其它页面域资源（free-page）
 
@@ -801,6 +821,11 @@ SSE 事件：`meta` →（`reasoning` / `delta`）* → `ping`（每 15s）→ `
 | 1101 | 资源已存在（如用户名重复）       |
 | 1102 | 存在关联引用（如删除被用户引用的角色） |
 | 1200 | 业务校验失败（message 带原因） |
+| 1404 | 按模块 slug 访问页面时，slug 没有对应模块 |
+| 1405 | 模块存在，但该路径下没有页面（老链接用 `/<pageId>`） |
+| 1406 | 保存访问路径时页面未归属模块 |
+| 1407 | 同模块内访问路径（规范化后）重复 |
+| 1408 | 模块 slug 重复 |
 | 5000 | 服务端未知异常             |
 
 > **票据兑换失败**：`/api/auth/exchange` 失败一律返回 `1002`，且**只有同一句文案**（票据不存在 / 已用过 / 已过期不区分），避免被探测。不用 `1200`——该码的定义是「message 带原因」，与统一文案相悖。前端**不得**把该失败接入「会话失效 → 登出 / 跳登录」的分流：editor / renderer 兑换失败必须照常启动（见 `docs/F1票据登录态实施方案.md` §7）。

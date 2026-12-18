@@ -1,6 +1,7 @@
 package com.free.page.service.impl;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import com.free.common.constant.ResultCode;
 import com.free.common.exception.BusinessException;
 import com.free.page.convert.ModuleConverter;
@@ -8,21 +9,28 @@ import com.free.page.mapper.PgModuleDataSourceMapper;
 import com.free.page.mapper.PgModuleDictMapper;
 import com.free.page.mapper.PgModuleMapper;
 import com.free.page.mapper.PgModuleVariableMapper;
+import com.free.page.mapper.PgPageMapper;
 import com.free.page.model.dto.ModuleCreateDTO;
 import com.free.page.model.entity.PgModule;
 import com.free.page.model.entity.PgModuleDataSource;
 import com.free.page.model.entity.PgModuleDict;
 import com.free.page.model.entity.PgModuleVariable;
+import com.free.page.model.entity.PgPage;
 import com.free.page.model.vo.ModuleVO;
 import com.free.page.service.ModuleService;
+import com.free.page.util.PagePathSupport;
 import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.util.StringUtils;
 
 import java.util.List;
 import java.util.stream.Collectors;
 
 @Service
+@Slf4j
 @RequiredArgsConstructor
 public class ModuleServiceImpl implements ModuleService {
 
@@ -30,6 +38,7 @@ public class ModuleServiceImpl implements ModuleService {
     private final PgModuleVariableMapper moduleVariableMapper;
     private final PgModuleDataSourceMapper moduleDataSourceMapper;
     private final PgModuleDictMapper moduleDictMapper;
+    private final PgPageMapper pageMapper;
     private final ModuleConverter moduleConverter;
 
     @Override
@@ -49,9 +58,11 @@ public class ModuleServiceImpl implements ModuleService {
         if (count > 0) {
             throw new BusinessException(ResultCode.ALREADY_EXISTS, "模块编码已存在");
         }
+        String slug = resolveSlug(dto.getSlug(), dto.getCode(), null);
 
         PgModule module = new PgModule();
         module.setCode(dto.getCode());
+        module.setSlug(slug);
         module.setName(dto.getName());
         module.setDescription(dto.getDescription());
         module.setStatus(dto.getStatus() != null ? dto.getStatus() : 1);
@@ -61,8 +72,12 @@ public class ModuleServiceImpl implements ModuleService {
         module.setStyleSetIds(dto.getStyleSetIds());
         module.setDefaultDictScopes(dto.getDefaultDictScopes());
         module.setInterceptors(dto.getInterceptors());
-        moduleMapper.insert(module);
-
+        try {
+            moduleMapper.insert(module);
+        } catch (DataIntegrityViolationException e) {
+            throw new BusinessException(ResultCode.MODULE_SLUG_DUPLICATED,
+                    "模块 slug 已存在: " + slug);
+        }
         return moduleConverter.toVO(module);
     }
 
@@ -85,12 +100,70 @@ public class ModuleServiceImpl implements ModuleService {
     }
 
     @Override
+    public ModuleVO getBySlug(String slug) {
+        ModuleVO module = getBySlugOrNull(slug);
+        if (module == null) {
+            throw new BusinessException(ResultCode.MODULE_SLUG_NOT_FOUND, "模块不存在");
+        }
+        return module;
+    }
+
+    @Override
+    public ModuleVO getBySlugOrNull(String slug) {
+        if (slug == null || slug.isBlank()) {
+            return null;
+        }
+        String wanted;
+        try {
+            wanted = PagePathSupport.normalizeAndValidateSlug(slug);
+        } catch (BusinessException e) {
+            // slug 格式非法等价于「没有这个模块」，不要把参数错误暴露给匿名渲染器
+            return null;
+        }
+        PgModule module = moduleMapper.selectOne(
+                new LambdaQueryWrapper<PgModule>().eq(PgModule::getSlug, wanted));
+        if (module == null) {
+            // 存量模块可能还没回填 slug（SlugBackfillRunner 之前 / 回填失败的场景）：
+            // 用 code 生成的 kebab 兜底。模块表很小，全量比对可接受。
+            module = moduleMapper.selectList(new LambdaQueryWrapper<PgModule>().isNull(PgModule::getSlug))
+                    .stream()
+                    .filter(candidate -> wanted.equals(PagePathSupport.slugFromCode(candidate.getCode())))
+                    .findFirst()
+                    .orElse(null);
+            persistSlugQuietly(module, wanted);
+        }
+        return module != null ? moduleConverter.toVO(module) : null;
+    }
+
+    /**
+     * 懒回填：把算出来的 slug 写回库；写不进去（并发 / 唯一键冲突）只记日志，不影响本次读取。
+     */
+    private void persistSlugQuietly(PgModule module, String slug) {
+        if (module == null || slug == null) {
+            return;
+        }
+        try {
+            PgModule patch = new PgModule();
+            patch.setId(module.getId());
+            patch.setSlug(slug);
+            moduleMapper.updateById(patch);
+            module.setSlug(slug);
+        } catch (Exception e) {
+            log.warn("模块 slug 懒回填失败（不影响读取）: id={}, slug={}, err={}",
+                    module.getId(), slug, e.getMessage());
+        }
+    }
+
+    @Override
     public ModuleVO update(Long id, ModuleCreateDTO dto) {
         PgModule module = moduleMapper.selectById(id);
         if (module == null) {
             throw new BusinessException(ResultCode.NOT_FOUND, "模块不存在");
         }
         if (dto.getCode() != null) module.setCode(dto.getCode());
+        if (dto.getSlug() != null) {
+            module.setSlug(resolveSlug(dto.getSlug(), module.getCode(), id));
+        }
         if (dto.getName() != null) module.setName(dto.getName());
         if (dto.getDescription() != null) module.setDescription(dto.getDescription());
         if (dto.getStatus() != null) module.setStatus(dto.getStatus());
@@ -100,9 +173,36 @@ public class ModuleServiceImpl implements ModuleService {
         if (dto.getStyleSetIds() != null) module.setStyleSetIds(dto.getStyleSetIds());
         if (dto.getDefaultDictScopes() != null) module.setDefaultDictScopes(dto.getDefaultDictScopes());
         if (dto.getInterceptors() != null) module.setInterceptors(dto.getInterceptors());
-        moduleMapper.updateById(module);
-
+        try {
+            moduleMapper.updateById(module);
+        } catch (DataIntegrityViolationException e) {
+            throw new BusinessException(ResultCode.MODULE_SLUG_DUPLICATED,
+                    "模块 slug 已存在: " + module.getSlug());
+        }
         return moduleConverter.toVO(module);
+    }
+
+    /**
+     * 决定模块的 slug：显式传了就用它（校验格式 + 唯一），否则按 code 生成 kebab。
+     *
+     * @param selfId 更新时传自己的 id，把自己从唯一性判定里排除
+     */
+    private String resolveSlug(String rawSlug, String code, Long selfId) {
+        String slug = StringUtils.hasText(rawSlug)
+                ? PagePathSupport.normalizeAndValidateSlug(rawSlug)
+                : PagePathSupport.slugFromCode(code);
+        if (slug == null) {
+            throw new BusinessException(ResultCode.PARAM_ERROR,
+                    "无法从 code 生成 slug，请显式指定 slug");
+        }
+        Long conflict = moduleMapper.selectCount(new LambdaQueryWrapper<PgModule>()
+                .eq(PgModule::getSlug, slug)
+                .ne(selfId != null, PgModule::getId, selfId));
+        if (conflict != null && conflict > 0) {
+            throw new BusinessException(ResultCode.MODULE_SLUG_DUPLICATED,
+                    "模块 slug 已存在: " + slug);
+        }
+        return slug;
     }
 
     @Override
@@ -112,6 +212,12 @@ public class ModuleServiceImpl implements ModuleService {
         if (module == null) {
             throw new BusinessException(ResultCode.NOT_FOUND, "模块不存在");
         }
+        // 模块没了，/<slug>/<path> 也就无法解析；必须同时清空该模块下页面的路径，
+        // 否则会留下一批「有路径但模块已删」的死链接
+        pageMapper.update(null, new LambdaUpdateWrapper<PgPage>()
+                .eq(PgPage::getModuleId, id)
+                .set(PgPage::getPath, null)
+                .set(PgPage::getPathNorm, null));
         // 关联表物理清理；模块本身仍逻辑删除
         moduleVariableMapper.delete(new LambdaQueryWrapper<PgModuleVariable>()
                 .eq(PgModuleVariable::getModuleId, id));

@@ -25,6 +25,8 @@ public class PageMetaVO {
     private String previewImg;
     private String moduleId;
     private String moduleName;
+    /** 访问路径原文（保留大小写）；null 表示只能用 /&lt;pageId&gt; 访问 */
+    private String path;
     private Integer deleted;
     /**
      * 各环境当前部署指针，顺序固定 test → pre → prod；未部署的环境不返回。

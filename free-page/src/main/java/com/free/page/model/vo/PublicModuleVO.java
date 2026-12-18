@@ -23,6 +23,8 @@ public class PublicModuleVO {
 
     private String id;
     private String code;
+    /** URL 段（kebab），渲染器拼页面地址时用它而不是 code */
+    private String slug;
     private String name;
     private Integer status;
     private String icon;

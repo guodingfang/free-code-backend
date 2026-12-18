@@ -22,6 +22,9 @@ public class PageListDTO {
     @Schema(description = "模块ID筛选")
     private Long moduleId;
 
+    @Schema(description = "访问路径筛选（规范化后模糊匹配，大小写不敏感）")
+    private String path;
+
     @Schema(description = "是否查询已删除的页面")
     private Boolean deleted;
 }

@@ -20,6 +20,18 @@ public class PgPage extends BaseEntity {
     private Long authorId;
     private String previewImg;
     private Long moduleId;
+    /**
+     * 访问路径原文（保留大小写，仅用于展示 / 生成链接）。
+     * <p>
+     * 为空表示该页面只能用 {@code /<pageId>} 访问。
+     */
+    private String path;
+    /**
+     * 规范化路径：小写、合并连续斜杠、去首尾斜杠。
+     * <p>
+     * 唯一索引与按路径查询都走这一列；由 {@code PagePathSupport} 生成，不要手写。
+     */
+    private String pathNorm;
     @TableLogic
     private Integer deleted;
 }

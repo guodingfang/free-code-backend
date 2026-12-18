@@ -42,6 +42,16 @@ public enum ResultCode {
     YUQUE_UNAVAILABLE(1205, "语雀不可用"),
     /** 语雀上游请求失败（Cookie 过期、限流、超时、响应解析失败）：可重试 */
     YUQUE_UPSTREAM(1206, "语雀上游请求失败"),
+    /** 按「模块 slug + 路径」访问页面时，slug 没有对应模块 */
+    MODULE_SLUG_NOT_FOUND(1404, "模块不存在"),
+    /** 模块存在，但该路径下没有页面（老链接请改用 /<pageId>） */
+    PAGE_PATH_NOT_FOUND(1405, "该路径没有对应页面"),
+    /** 保存路径时页面还没归属模块：没有模块就没有 /<模块>/<路径> 这种 URL */
+    PAGE_PATH_REQUIRES_MODULE(1406, "配置访问路径前请先归属模块"),
+    /** 同一模块内路径（规范化后）重复 */
+    PAGE_PATH_DUPLICATED(1407, "访问路径已被占用"),
+    /** 模块 slug 重复 */
+    MODULE_SLUG_DUPLICATED(1408, "模块 slug 已存在"),
     SYSTEM_ERROR(5000, "服务端未知异常");
 
     private final int code;

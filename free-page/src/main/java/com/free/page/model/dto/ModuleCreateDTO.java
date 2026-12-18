@@ -15,6 +15,10 @@ public class ModuleCreateDTO {
     @NotBlank(message = "模块编码不能为空")
     private String code;
 
+    @Schema(description = "URL 段（kebab）。不传则按 code 自动生成，如 newEnergyShaanxi → new-energy-shaanxi",
+            example = "new-energy-shaanxi")
+    private String slug;
+
     @Schema(description = "模块名称", requiredMode = Schema.RequiredMode.REQUIRED, example = "用户中心")
     @NotBlank(message = "模块名不能为空")
     private String name;

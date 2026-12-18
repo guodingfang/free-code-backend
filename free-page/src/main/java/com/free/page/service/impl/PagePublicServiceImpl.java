@@ -1,6 +1,8 @@
 package com.free.page.service.impl;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+import com.free.common.constant.ResultCode;
+import com.free.common.exception.BusinessException;
 import com.free.page.convert.DataSourceConverter;
 import com.free.page.convert.DictConverter;
 import com.free.page.convert.ModuleConverter;
@@ -25,12 +27,15 @@ import com.free.page.model.vo.PublicVariableVO;
 import com.free.page.model.vo.PublishedPageVO;
 import com.free.page.service.PagePublicService;
 import com.free.page.service.PageService;
+import com.free.page.service.ModuleService;
 import com.free.page.service.support.PageAggregationSupport;
 import com.free.page.util.PageEnvSupport;
+import com.free.page.util.PagePathSupport;
 import com.free.page.util.PublicPayloadSanitizer;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
+import org.springframework.util.StringUtils;
 
 import java.util.ArrayList;
 import java.util.Comparator;
@@ -51,6 +56,7 @@ import java.util.function.Supplier;
 public class PagePublicServiceImpl implements PagePublicService {
 
     private final PageService pageService;
+    private final ModuleService moduleService;
     private final PageAggregationSupport aggregationSupport;
     private final PgModuleDictMapper moduleDictMapper;
     private final PgModuleVariableMapper moduleVariableMapper;
@@ -65,6 +71,24 @@ public class PagePublicServiceImpl implements PagePublicService {
 
     @Override
     public PublishedPageVO published(Long pageId, String env) {
+        return assemble(pageId, env);
+    }
+
+    @Override
+    public PublishedPageVO publishedByPath(String moduleSlug, String path, String env) {
+        if (!StringUtils.hasText(moduleSlug) || !StringUtils.hasText(path)) {
+            throw new BusinessException(ResultCode.PARAM_ERROR, "moduleSlug 与 path 都必须提供");
+        }
+        // 1404：模块段不存在
+        ModuleVO module = moduleService.getBySlug(moduleSlug);
+        Long moduleId = parseModuleId(module.getId());
+        String pathNorm = PagePathSupport.normalizeAndValidate(path);
+        // 1405：该模块下没有这个路径
+        Long pageId = pageService.findPageIdByPath(moduleId, pathNorm);
+        return assemble(pageId, env);
+    }
+
+    private PublishedPageVO assemble(Long pageId, String env) {
         // 强依赖：dev 读工作副本；其它环境未部署到该环境 / 快照缺失时直接抛 1100，绝不回落到工作副本
         Map<String, Object> page = pageService.getPublishedSchema(pageId, env);
         String targetEnv = PageEnvSupport.normalize(env);
@@ -75,6 +99,8 @@ public class PagePublicServiceImpl implements PagePublicService {
         List<PublicDictVO> dicts;
         List<PublicVariableVO> variables;
         List<PublicDataSourceVO> dataSources;
+        // dev 是本地联调 / 预览环境：不做敏感键脱敏，字面量 token 也原样下发
+        boolean redactSensitiveKeys = !PageEnvSupport.isDev(targetEnv);
         Long moduleId = module != null ? parseModuleId(page.get("moduleId")) : null;
         if (moduleId == null) {
             // 未关联模块 / 模块已删除：不查资源，避免误返回全局资源
@@ -84,12 +110,12 @@ public class PagePublicServiceImpl implements PagePublicService {
         } else {
             dicts = loadSafely("字典", () -> loadDicts(moduleId));
             variables = loadSafely("变量", () -> loadVariables(moduleId));
-            dataSources = loadSafely("数据源", () -> loadDataSources(moduleId, targetEnv));
+            dataSources = loadSafely("数据源", () -> loadDataSources(moduleId, targetEnv, redactSensitiveKeys));
         }
 
         return PublishedPageVO.builder()
                 .page(page)
-                .module(toPublicModule(module, targetEnv))
+                .module(toPublicModule(module, targetEnv, redactSensitiveKeys))
                 .styleSets(styleSets)
                 .dicts(dicts)
                 .variables(variables)
@@ -153,7 +179,7 @@ public class PagePublicServiceImpl implements PagePublicService {
                 .toList();
     }
 
-    private List<PublicDataSourceVO> loadDataSources(Long moduleId, String env) {
+    private List<PublicDataSourceVO> loadDataSources(Long moduleId, String env, boolean redactSensitiveKeys) {
         List<Long> ids = moduleDataSourceMapper.selectList(
                         new LambdaQueryWrapper<PgModuleDataSource>()
                                 .eq(PgModuleDataSource::getModuleId, moduleId))
@@ -170,27 +196,27 @@ public class PagePublicServiceImpl implements PagePublicService {
                 .sorted(Comparator.comparing(source -> source.getCode() != null ? source.getCode() : ""))
                 .map(source -> {
                     PublicDataSourceVO vo = dataSourceConverter.toPublicVO(source);
-                    // 只对 headers / interceptors 做敏感键脱敏
-                    vo.setHeaders(PublicPayloadSanitizer.sanitizeMap(source.getHeaders()));
+                    // 只对 headers / interceptors 做敏感键脱敏；dev 不脱敏
+                    vo.setHeaders(PublicPayloadSanitizer.sanitizeMap(source.getHeaders(), redactSensitiveKeys));
                     // 按当前环境解析 valueByEnv，只下发当前环境的拦截器配置
                     vo.setInterceptors(PublicPayloadSanitizer.sanitize(
-                            PageEnvSupport.resolveInterceptors(source.getInterceptors(), env)));
+                            PageEnvSupport.resolveInterceptors(source.getInterceptors(), env), redactSensitiveKeys));
                     return vo;
                 })
                 .toList();
     }
 
-    private PublicModuleVO toPublicModule(ModuleVO module, String env) {
+    private PublicModuleVO toPublicModule(ModuleVO module, String env, boolean redactSensitiveKeys) {
         if (module == null) {
             return null;
         }
         PublicModuleVO vo = moduleConverter.toPublicVO(module);
         // envs 只下发当前环境的配置对象（缺失为 {}），不再暴露其它环境
         vo.setEnvs(PublicPayloadSanitizer.sanitizeMap(
-                PageEnvSupport.resolveEnvConfig(module.getEnvs(), env)));
+                PageEnvSupport.resolveEnvConfig(module.getEnvs(), env), redactSensitiveKeys));
         // interceptors 按当前环境解析 valueByEnv，所有条目原样保留
         vo.setInterceptors(PublicPayloadSanitizer.sanitize(
-                PageEnvSupport.resolveInterceptors(module.getInterceptors(), env)));
+                PageEnvSupport.resolveInterceptors(module.getInterceptors(), env), redactSensitiveKeys));
         return vo;
     }
 

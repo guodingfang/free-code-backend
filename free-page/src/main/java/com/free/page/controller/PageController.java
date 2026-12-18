@@ -1,7 +1,9 @@
 package com.free.page.controller;
 
+import com.free.common.constant.ResultCode;
 import com.free.common.core.PageResult;
 import com.free.common.core.R;
+import com.free.common.exception.BusinessException;
 import com.free.common.security.RequirePerm;
 import com.free.common.security.UserContext;
 import com.free.page.model.dto.PageActionDTO;
@@ -10,6 +12,7 @@ import com.free.page.model.dto.PageCreateDTO;
 import com.free.page.model.dto.PageDeployDTO;
 import com.free.page.model.dto.PageListDTO;
 import com.free.page.model.dto.PageModuleDTO;
+import com.free.page.model.dto.PagePathDTO;
 import com.free.page.model.dto.PageRollbackDTO;
 import com.free.page.model.dto.PageTemplateDTO;
 import com.free.page.model.dto.PageUpdateDTO;
@@ -28,6 +31,7 @@ import io.swagger.v3.oas.annotations.security.SecurityRequirements;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
+import org.springframework.util.StringUtils;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
@@ -49,11 +53,11 @@ public class PageController {
     private final PagePublicService pagePublicService;
     private final PageAclService pageAclService;
 
-    @Operation(summary = "页面列表", description = "分页查询页面列表，支持按名称/状态/模块筛选")
+    @Operation(summary = "页面列表", description = "分页查询页面列表，支持按名称/状态/模块/访问路径筛选")
     @PostMapping("/list")
     public R<PageResult<PageMetaVO>> list(@RequestBody PageListDTO dto) {
         return R.ok(pageService.list(dto.getPage(), dto.getPageSize(), dto.getKeyword(),
-                dto.getStatus(), dto.getModuleId(), dto.getDeleted()));
+                dto.getStatus(), dto.getModuleId(), dto.getPath(), dto.getDeleted()));
     }
 
     @Operation(summary = "新建页面", description = "创建新页面，同时初始化空 schema 文档")
@@ -80,13 +84,35 @@ public class PageController {
 
     @Operation(summary = "读取页面（聚合）",
             description = "按环境读取页面内容，同时返回页面所属模块的样式集、字典、变量、数据源。"
+                    + "两种寻址方式二选一：id（pageId），或 moduleSlug + path（模块 URL 段 + 访问路径）。"
                     + "env 缺省 prod，支持 dev / test / pre / prod：dev 始终返回工作副本（未发布也可读）；"
-                    + "test / pre / prod 只读发布快照，要求该环境已部署，未部署或快照缺失返回 1100。")
+                    + "test / pre / prod 只读发布快照，要求该环境已部署，未部署或快照缺失返回 1100。"
+                    + "按路径寻址时：模块 slug 不存在返回 1404，该路径没有页面返回 1405。")
     @SecurityRequirements
     @GetMapping("/published")
-    public R<PublishedPageVO> published(@RequestParam Long id,
+    public R<PublishedPageVO> published(@RequestParam(required = false) Long id,
+                                        @RequestParam(required = false) String moduleSlug,
+                                        @RequestParam(required = false) String path,
                                         @RequestParam(required = false) String env) {
-        return R.ok(pagePublicService.published(id, env));
+        if (id != null) {
+            return R.ok(pagePublicService.published(id, env));
+        }
+        if (!StringUtils.hasText(moduleSlug) || !StringUtils.hasText(path)) {
+            throw new BusinessException(ResultCode.PARAM_ERROR,
+                    "必须提供 id，或同时提供 moduleSlug 与 path");
+        }
+        return R.ok(pagePublicService.publishedByPath(moduleSlug, path, env));
+    }
+
+    @Operation(summary = "设置页面访问路径",
+            description = "设置 / 清空页面的访问路径（/<模块slug>/<路径>）。"
+                    + "未归属模块返回 1406；同模块内路径重复返回 1407；传空串表示清空。"
+                    + "保存页面时若 schema.config.props.path 存在也会走同一套校验。")
+    @RequirePerm("page:update")
+    @PostMapping("/path")
+    public R<PageMetaVO> setPath(@Valid @RequestBody PagePathDTO dto) {
+        pageAclService.assertEdit(dto.getId());
+        return R.ok(pageService.setPath(dto.getId(), dto.getPath()));
     }
 
     @Operation(summary = "保存页面", description = "保存编辑器工作副本到 MongoDB，不产生版本快照")

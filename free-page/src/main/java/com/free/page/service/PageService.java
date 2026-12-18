@@ -16,7 +16,7 @@ public interface PageService {
 
     /** 列表 */
     PageResult<PageMetaVO> list(Integer page, Integer pageSize, String keyword, String status,
-                                Long moduleId, Boolean deleted);
+                                Long moduleId, String path, Boolean deleted);
 
     /** 新建 */
     PageMetaVO create(PageCreateDTO dto, Long authorId, String author);
@@ -66,6 +66,22 @@ public interface PageService {
 
     /** 归属模块 */
     PageMetaVO setModule(Long id, Long moduleId);
+
+    /**
+     * 设置 / 清空访问路径。
+     * <p>
+     * 校验顺序：路径格式（1001）→ 页面已归属模块（1406）→ 同模块内未重复（1407）。
+     * 传空串表示清空路径，页面退回只能用 {@code /<pageId>} 访问。
+     */
+    PageMetaVO setPath(Long id, String path);
+
+    /**
+     * 按「模块 + 规范化路径」反查页面 id（公开接口按路径访问时使用）。
+     * <p>
+     * 该模块下没有页面时抛 1405；path 由调用方先用
+     * {@link com.free.page.util.PagePathSupport#normalize(String)} 规范化。
+     */
+    Long findPageIdByPath(Long moduleId, String pathNorm);
 
     /** 版本列表 */
     List<PageVersionVO> versions(Long id);

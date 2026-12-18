@@ -63,6 +63,16 @@ public final class PageEnvSupport {
     }
 
     /**
+     * 是否为开发环境。{@code dev} 读工作副本（未发布 / 已下线也可读），
+     * 且公开接口对它**不做敏感键脱敏**——本地联调需要拿到真实 token。
+     * <p>
+     * 入参必须是 {@link #normalize(String)} 之后的环境名。
+     */
+    public static boolean isDev(String env) {
+        return ENV_DEV.equals(env);
+    }
+
+    /**
      * 取出当前环境的配置对象；没有该环境的配置时返回空 Map。
      * <p>
      * 严格按 env 匹配（不做 prd → prod 之类的别名映射），避免把别的环境配置误当成生产配置。

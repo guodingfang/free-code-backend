@@ -32,13 +32,17 @@ public interface PgPageMapper extends BaseMapper<PgPage> {
             <if test="moduleId != null">
                 AND module_id = #{moduleId}
             </if>
+            <if test="path != null and path != ''">
+                AND path_norm LIKE CONCAT('%', #{path}, '%')
+            </if>
             ORDER BY updated_at DESC
             </script>
             """)
     IPage<PgPage> selectDeletedPage(IPage<PgPage> page,
                                     @Param("keyword") String keyword,
                                     @Param("status") String status,
-                                    @Param("moduleId") Long moduleId);
+                                    @Param("moduleId") Long moduleId,
+                                    @Param("path") String path);
 
     /**
      * 普通页面列表，按页面 ACL 过滤。
@@ -56,6 +60,9 @@ public interface PgPageMapper extends BaseMapper<PgPage> {
             </if>
             <if test="moduleId != null">
                 AND p.module_id = #{moduleId}
+            </if>
+            <if test="path != null and path != ''">
+                AND p.path_norm LIKE CONCAT('%', #{path}, '%')
             </if>
             AND (
                 NOT EXISTS (SELECT 1 FROM pg_page_acl a WHERE a.page_id = p.id)
@@ -82,8 +89,20 @@ public interface PgPageMapper extends BaseMapper<PgPage> {
                                     @Param("keyword") String keyword,
                                     @Param("status") String status,
                                     @Param("moduleId") Long moduleId,
+                                    @Param("path") String path,
                                     @Param("userId") Long userId,
                                     @Param("roleIds") List<Long> roleIds);
+
+    /**
+     * 直接写 path / path_norm，允许写 NULL（清空路径）。
+     * <p>
+     * 不能用 {@code updateById}：MyBatis-Plus 默认 NOT_NULL 策略会跳过 null 字段，
+     * 清空路径就变成静默无效。这里显式 SET，null 就是 null。
+     */
+    @Update("UPDATE pg_page SET path = #{path}, path_norm = #{pathNorm} WHERE id = #{id} AND deleted = 0")
+    int updatePath(@Param("id") Long id,
+                   @Param("path") String path,
+                   @Param("pathNorm") String pathNorm);
 
     /**
      * 按 id 查询（含已逻辑删除的行）。
