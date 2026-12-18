@@ -10,10 +10,12 @@ import org.junit.jupiter.api.Test;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
@@ -109,6 +111,24 @@ class ItemMinerTest {
         assertThat(ItemMinerServiceImpl.evalHint("child:PageContainer>TablePro")).contains("父级");
         assertThat(ItemMinerServiceImpl.evalHint("maxChartGrids")).contains("一个图表网格");
         assertThat(ItemMinerServiceImpl.evalHint("forbidInventedApis")).contains("不要编造");
+    }
+
+    /**
+     * 评测硬检查码（sse / parseOk / schema / validated / errors …）不能全落进同一句兜底文案：
+     * 那样不同检查码在台账里看起来就是"重复"的。
+     */
+    @Test
+    void evalHintCoversRuntimeChecksWithDistinctText() {
+        List<String> codes = List.of(
+                "sse", "parseOk", "truncated", "schema", "validated", "errors", "applySmoke");
+        Set<String> hints = new HashSet<>();
+        for (String code : codes) {
+            String hint = ItemMinerServiceImpl.evalHint(code);
+            assertThat(hint).as(code)
+                    .isNotEqualTo(ItemMinerServiceImpl.evalHint("someUnknownCheck"));
+            hints.add(hint);
+        }
+        assertThat(hints).hasSize(codes.size());
     }
 
     /**
@@ -245,6 +265,49 @@ class ItemMinerTest {
 
         assertThat(store.get("item:metric:PROP_TYPE|ChartPro|config.props.grids").getText())
                 .contains("ChartPro");
+    }
+
+    /**
+     * 评测类项正文也是模板派生的：模板补了检查码之后，
+     * 哪怕这一轮该检查码没再失败，存量 pending 项的正文也要刷新，
+     * 否则旧项会一直挂着同一句兜底文案。
+     */
+    @Test
+    void templateUpgradeRefreshesExistingEvalItemTextWithoutNewEvidence() {
+        AiQualityItem existing = new AiQualityItem();
+        existing.setId("old-eval");
+        existing.setDedupKey("item:eval:parseOk");
+        existing.setSource(AiQualityItem.SOURCE_AUTO_EVAL);
+        existing.setStatus(AiQualityItem.STATUS_PENDING);
+        String oldText = ItemMinerServiceImpl.evalHint("someUnknownCheck");
+        existing.setText(oldText);
+        existing.setTitle(oldText);
+        store.put(existing.getDedupKey(), existing);
+
+        miner().mine(7);
+
+        AiQualityItem after = store.get("item:eval:parseOk");
+        assertThat(after.getText()).contains("JSON");
+        assertThat(after.getText()).isNotEqualTo(oldText);
+        assertThat(after.getStatus()).isEqualTo(AiQualityItem.STATUS_PENDING);
+    }
+
+    /** 人工改过的评测项正文不随模板刷新（与 persist 同一口径） */
+    @Test
+    void templateUpgradeKeepsHumanEditedEvalText() {
+        AiQualityItem existing = new AiQualityItem();
+        existing.setId("human-eval");
+        existing.setDedupKey("item:eval:parseOk");
+        existing.setSource(AiQualityItem.SOURCE_AUTO_EVAL);
+        existing.setStatus(AiQualityItem.STATUS_PENDING);
+        existing.setText("人工改过的正文");
+        existing.setTitle("人工改过的正文");
+        existing.setDecidedBy("admin");
+        store.put(existing.getDedupKey(), existing);
+
+        miner().mine(7);
+
+        assertThat(store.get("item:eval:parseOk").getText()).isEqualTo("人工改过的正文");
     }
 
     /** 评测类项一律 pending：需求约束的正确写法往往需要人来定 */

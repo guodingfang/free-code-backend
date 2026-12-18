@@ -416,12 +416,18 @@ expect：`{ "maxErrors":0, "forbidInventedApis":true, "requiredTypes":["PageCont
 > 而非规则内容导致。复跑与取消的探索 run 结果已清理，趋势里只保留两条正式 run。
 > `verdict=worse` 是「任何回归都判 worse」的保守口径，不能据此认定规则有害。
 > 实验轮注入到的规则：R1/R2/R3/R4/R6/R9/R11/R13/R14/R20/R22/R23 + 两条既有规则（按注入次数轮转）。
-> 评测失败自动生成了 4 条 `auto-eval` 待处理记忆（同一文案），未激活，等人审。
+> 评测失败自动生成了 4 条 `auto-eval` 待处理记忆（`validated`/`errors` 来自基线 run，
+> `parseOk`/`schema` 来自实验 run），均未激活，等人审。它们最初显示成同一句兜底文案：
+> `ItemMinerServiceImpl.evalHint` 没有覆盖 `sse/parseOk/truncated/schema/validated/errors/applySmoke`
+> 这 7 个运行期检查码，全部落进 `UNKNOWN_HINT`。已补齐各自可执行的文案，并让
+> `refreshDerived()` 把模板更新同步到未经人改过的存量评测项（人改过的不覆盖）；
+> 现在 4 条文案互不相同、逐条可判别。注意 `dedupKey` 按检查码分条（`item:eval:<check>`），
+> 所以同一根因可能对应 2 条（如 `parseOk` + `schema`），这是口径设计不是重复写入。
 
 待办：
 
 - 观察 `cases/health`（当前 12 道含 v1 的 2 道：3 道 `too_easy`）；针对 E4 的 parse 失败再复跑 1–2 次确认。
-- 人审评测失败自动生成的 4 条 `pending` 记忆（重复文案）；确认是否合并/忽略。
+- 人审评测失败自动生成的 4 条 `pending` 记忆（文案已区分）；确认哪些值得启用、哪些忽略。
 - `items/effects` 回写；物料使用率指标（`materialRefCount` 等）尚未加。
 - 前端物料空间编辑页需要展示/编辑 `moduleId`（后端字段已就绪）。
 

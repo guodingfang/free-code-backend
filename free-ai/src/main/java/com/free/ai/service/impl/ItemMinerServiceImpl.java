@@ -642,6 +642,32 @@ public class ItemMinerServiceImpl implements ItemMinerService {
         if (checkName == null) {
             return UNKNOWN_HINT;
         }
+        // 评测的硬检查码（sse / parseOk / …）原本没有模板，全部落到 UNKNOWN_HINT，
+        // 于是「校验失败」和「解析失败」在台账里是同一句话，看起来像 4 条重复项。
+        // 实际上它们各自是独立的检查码，这里给每个码一句可执行、互不相同的约束。
+        if (checkName.equals("sse")) {
+            return "一次生成必须完整输出页面结果：不要返回空内容，也不要在中途结束。";
+        }
+        if (checkName.equals("parseOk")) {
+            return "必须返回一个包含 PageSchema 的合法 JSON 对象"
+                    + "（{schema:…} 或直接 elementsMap/elements），不要夹带非 JSON 文本。";
+        }
+        if (checkName.equals("truncated")) {
+            return "页面 JSON 要一次写完并正确闭合：不要重复或省略大段内容，篇幅过长会被截断。";
+        }
+        if (checkName.equals("schema")) {
+            return "页面结果必须包含 elementsMap 与 root，且 root 指向根元素，不能返回空结构。";
+        }
+        if (checkName.equals("validated")) {
+            return "页面结构必须通过平台结构校验：元素类型、props 属性名与父子层级都按"
+                    + " page-schema-guide 写。";
+        }
+        if (checkName.equals("errors")) {
+            return "结构校验不能有错误：不要使用组件不存在的属性，也不要把子元素放错父级或直接放在顶层。";
+        }
+        if (checkName.equals("applySmoke")) {
+            return "页面要能直接应用并正常渲染：不要引用不存在的组件、属性或接口。";
+        }
         if (checkName.equals("hasDataSource") || checkName.equals("dataBinding")) {
             return "图表、表格、指标卡这类数据组件必须绑定数据来源"
                     + "（config.api.apiId / dataSourceCode / dictType），"
@@ -836,6 +862,11 @@ public class ItemMinerServiceImpl implements ItemMinerService {
      * <p>
      * 只改**机器派生**字段，不碰 status / text / 人工裁决。
      * 这样模板升级对存量项立即生效，不需要等它们各自的证据源重新出现一次。
+     * <p>
+     * 例外：评测类项（{@code item:eval:*}）的正文也是模板派生的（{@link #evalHint}），
+     * 模板补了某个检查码之后要同步到存量项 —— 否则旧项会一直挂着兜底文案，
+     * 不同检查码看起来就是"重复"的。人改过的正文（{@code decidedBy} 非空且不是 auto）不覆盖，
+     * 与 {@link #persist} 同一口径。
      */
     private void refreshDerived() {
         List<AiQualityItem> all = itemRepository.findAllByOrderByCreatedAtDesc();
@@ -853,6 +884,7 @@ public class ItemMinerServiceImpl implements ItemMinerService {
                 String check = key.substring("item:eval:".length());
                 changed = apply(item, kindOfCheck(check), appliesToForEval(check),
                         layersForEval(check), targetCodesOf(check));
+                changed |= refreshEvalText(item, check);
             } else if (key.startsWith("item:metric:")) {
                 Signature signature = Signature.parse(key.substring("item:metric:".length()));
                 if (signature == null) {
@@ -872,6 +904,22 @@ public class ItemMinerServiceImpl implements ItemMinerService {
         if (touched > 0) {
             log.info("项派生字段归正：更新 {} 条", touched);
         }
+    }
+
+    /** 评测类项的正文随模板刷新；只改机器生成、未经人改过的正文。 */
+    private boolean refreshEvalText(AiQualityItem item, String check) {
+        boolean humanEdited = StringUtils.hasText(item.getDecidedBy())
+                && !"auto".equals(item.getDecidedBy());
+        if (humanEdited) {
+            return false;
+        }
+        String text = clip(evalHint(check));
+        if (text == null || text.equals(item.getText())) {
+            return false;
+        }
+        item.setText(text);
+        item.setTitle(text.length() > 40 ? text.substring(0, 40) : text);
+        return true;
     }
 
     private static boolean apply(AiQualityItem item, String kind, List<String> appliesTo,
