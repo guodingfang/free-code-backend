@@ -9,6 +9,7 @@ import com.free.eval.repository.AiEvalCaseResultRepository;
 import com.free.eval.repository.AiEvalCaseSetRepository;
 import com.free.eval.service.EvalCaseHealthService;
 import com.free.eval.support.CaseHealth;
+import com.free.eval.support.EvalCaseNames;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
@@ -89,7 +90,8 @@ public class EvalCaseHealthServiceImpl implements EvalCaseHealthService {
             for (AiEvalCase item : caseRepository.findBySetVersionAndStatusOrderByIdAsc(
                     set.getVersion(), AiEvalCase.STATUS_ACTIVE)) {
                 if (!seen.contains(item.getId())) {
-                    merged.add(new CaseHealth.Stats(item.getId(), item.getName(),
+                    merged.add(new CaseHealth.Stats(item.getId(),
+                            EvalCaseNames.of(item.getName(), item.getPrompt()),
                             0, 0, 0, 0, null));
                 }
             }

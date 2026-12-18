@@ -17,6 +17,7 @@ import com.free.eval.support.EvalStage;
 import com.free.eval.support.PolicyChecks;
 import com.free.eval.support.EvalJudge;
 import com.free.eval.support.EvalJson;
+import com.free.eval.support.EvalCaseNames;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.scheduling.annotation.Scheduled;
@@ -161,6 +162,8 @@ public class EvalExecutorService {
         String lessonMode = lessonModeOf(claimed);
 
         String runId = LocalDateTime.now().format(RUN_ID_FORMAT);
+        String setVersion = activeSetVersion();
+        String setPurpose = activeSetPurpose();
         List<Map<String, Object>> samples = resolveSamples(claimed);
         // 0 条样本必须**明确失败**，不能"成功地跑完 0 条" ——
         // 后者会让任务显示 succeeded、看板上一切正常，实际什么都没测。
@@ -184,9 +187,13 @@ public class EvalExecutorService {
         int done = 0;
         for (Map<String, Object> sample : samples) {
             String caseId = String.valueOf(sample.get("id"));
+            String caseName = EvalCaseNames.of(text(sample.get("name")), text(sample.get("prompt")));
+            String caseLabel = caseName + "（" + caseId + "）";
             // 逐条上报：11 条要跑十几分钟，只在轮末报进度等于"界面卡住不动"
             taskService.report(taskId, runnerId, Map.of("currentCase", caseId,
-                    "done", done, "total", samples.size(), "stage", EvalStage.GENERATE, "stageText", "生成中"));
+                    "currentCaseName", caseName,
+                    "done", done, "total", samples.size(), "stage", EvalStage.GENERATE,
+                    "stageText", "生成中 " + caseLabel));
 
             Map<String, Object> runResult;
             try {
@@ -209,22 +216,25 @@ public class EvalExecutorService {
                 // 显式报 render 阶段：渲染要等 9 秒 settle，期间如果不报，
                 // 前端会一直显示「生成中」而进度条不动 —— 看起来像卡死。
                 taskService.report(taskId, runnerId, Map.of("done", done, "total", samples.size(),
-                        "stage", EvalStage.RENDER, "stageText", "渲染 " + caseId));
+                        "currentCase", caseId, "currentCaseName", caseName,
+                        "stage", EvalStage.RENDER, "stageText", "渲染 " + caseLabel));
                 issues.addAll(renderIssues(caseId, runResult, policyNode));
             }
 
-            caseResults.add(toCaseResult(caseId, sample, runResult, issues, policyNode));
+            caseResults.add(toCaseResult(caseId, sample, runResult, issues, policyNode, setVersion));
             done++;
             taskService.report(taskId, runnerId, Map.of("done", done, "total", samples.size(),
-                    "stage", EvalStage.GENERATE, "stageText", "已完成 " + caseId));
+                    "currentCase", caseId, "currentCaseName", caseName,
+                    "stage", EvalStage.GENERATE, "stageText", "已完成 " + caseLabel));
         }
 
-        ObjectNode payload = buildPayload(runId, caseResults, lessonMode, policyNode);
+        ObjectNode payload = buildPayload(runId, caseResults, lessonMode, policyNode,
+                setVersion, setPurpose);
         persistRun(runId, payload);
         // 逐题结果单独落库：健康度（哪道题永远通过）要按题聚合，
         // 而题目埋在 run 的大 JSON 里根本聚不了。
         // 旁路：落库失败不影响 run 本身（汇总已在 ai_eval_runs 里）。
-        caseHealthService.recordRun(runId, activeSetVersion(), caseResults);
+        caseHealthService.recordRun(runId, setVersion, caseResults);
         taskService.report(taskId, runnerId, Map.of("status", "succeeded", "runId", runId,
                 "done", done, "total", samples.size(), "stage", EvalStage.DONE, "stageText", "完成"));
         log.info("评测完成 runId={} 用例 {} 条，结果已落库", runId, caseResults.size());
@@ -240,6 +250,20 @@ public class EvalExecutorService {
             }
         } catch (RuntimeException e) {
             log.debug("取生效题库版本失败: {}", e.getMessage());
+        }
+        return null;
+    }
+
+    /** 当前生效题库的用途/名称（caseSetName）；取不到返回 null，不阻断评测 */
+    private String activeSetPurpose() {
+        try {
+            Object view = caseService.activeSetView();
+            if (view instanceof Map<?, ?> map) {
+                Object purpose = map.get("purpose");
+                return purpose == null ? null : String.valueOf(purpose);
+            }
+        } catch (RuntimeException e) {
+            log.debug("取生效题库用途失败: {}", e.getMessage());
         }
         return null;
     }
@@ -502,7 +526,8 @@ public class EvalExecutorService {
 
     private Map<String, Object> toCaseResult(String caseId, Map<String, Object> sample,
                                              Map<String, Object> runResult,
-                                             List<EvalJudge.Issue> issues, JsonNode policy) {
+                                             List<EvalJudge.Issue> issues, JsonNode policy,
+                                             String setVersion) {
         List<String> failed = new ArrayList<>();
         List<String> failedHard = new ArrayList<>();
         List<String> observations = new ArrayList<>();
@@ -523,7 +548,11 @@ public class EvalExecutorService {
 
         Map<String, Object> row = new LinkedHashMap<>();
         row.put("id", caseId);
-        row.put("name", sample.get("name"));
+        row.put("name", EvalCaseNames.of(text(sample.get("name")), text(sample.get("prompt"))));
+        // 快照题面/分类/题库版本：历史 run 不能按当前题库临时翻译，改名/删除后不能跳变。
+        row.put("casePrompt", truncate(text(sample.get("prompt")), 200));
+        row.put("category", text(sample.get("category")));
+        row.put("caseSetVersion", setVersion);
         // 结构合法 = 只看向运行时那几项，与历史 schemaValid 的口径一致
         row.put("schemaValid", failedHard.stream().noneMatch(schemaChecks::contains));
         row.put("passed", failedHard.isEmpty());
@@ -600,6 +629,12 @@ public class EvalExecutorService {
      */
     ObjectNode buildPayload(String runId, List<Map<String, Object>> caseResults,
                             String lessonMode, JsonNode policy) {
+        return buildPayload(runId, caseResults, lessonMode, policy, null, null);
+    }
+
+    ObjectNode buildPayload(String runId, List<Map<String, Object>> caseResults,
+                            String lessonMode, JsonNode policy,
+                            String caseSetVersion, String caseSetName) {
         int total = caseResults.size();
         int passed = (int) caseResults.stream().filter(c -> Boolean.TRUE.equals(c.get("schemaValid"))).count();
         int observationGaps = caseResults.stream()
@@ -655,6 +690,16 @@ public class EvalExecutorService {
         schema.put("usableBase", counted);
         schema.put("exemptedCases", exempted);
         schema.put("metricVersion", 4);
+        if (caseSetVersion == null) {
+            schema.putNull("caseSetVersion");
+        } else {
+            schema.put("caseSetVersion", caseSetVersion);
+        }
+        if (caseSetName == null) {
+            schema.putNull("caseSetName");
+        } else {
+            schema.put("caseSetName", caseSetName);
+        }
         // 这次跑的是哪一臂。没有它，两次任务的结果混在一起就看不出差别来自哪里。
         schema.put("lessonMode", lessonMode == null ? AiEvalRunTask.LESSON_AUTO : lessonMode);
         schema.put("observationGaps", observationGaps);
@@ -733,5 +778,16 @@ public class EvalExecutorService {
         } catch (Exception e) {
             return "unknown";
         }
+    }
+
+    private static String text(Object value) {
+        return value == null ? null : String.valueOf(value);
+    }
+
+    private static String truncate(String value, int max) {
+        if (value == null) {
+            return null;
+        }
+        return value.length() <= max ? value : value.substring(0, max);
     }
 }

@@ -1,9 +1,14 @@
 package com.free.eval.service.impl;
 
 import com.fasterxml.jackson.databind.JsonNode;
+import com.free.eval.model.document.AiEvalCaseResult;
+import com.free.eval.model.document.AiEvalCaseSet;
 import com.free.eval.model.document.AiEvalRun;
+import com.free.eval.repository.AiEvalCaseResultRepository;
+import com.free.eval.repository.AiEvalCaseSetRepository;
 import com.free.eval.repository.AiEvalRunRepository;
 import com.free.eval.service.EvalRegressionService;
+import com.free.eval.support.EvalCheckCatalog;
 import com.free.eval.support.EvalJson;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -31,6 +36,9 @@ public class EvalRegressionServiceImpl implements EvalRegressionService {
 
     private final AiEvalRunRepository runRepository;
     private final EvalJson EvalJson;
+    private final AiEvalCaseResultRepository caseResultRepository;
+    private final AiEvalCaseSetRepository caseSetRepository;
+    private static final int CASE_PROMPT_PREVIEW_CHARS = 200;
 
     /**
      * 当前判据口径版本；与执行器 publish 时写的 metricVersion 对齐。
@@ -54,6 +62,7 @@ public class EvalRegressionServiceImpl implements EvalRegressionService {
         // 只跑了几条调试时，未被测到的用例不能被当成"退步"（见下方注释）。
         Map<String, Set<String>> usableByRun = new LinkedHashMap<>();
         Map<String, Set<String>> measuredByRun = new LinkedHashMap<>();
+        Map<String, Map<String, String>> caseNamesByRun = new LinkedHashMap<>();
         for (AiEvalRun run : runs) {
             if (points.size() >= size) {
                 break;
@@ -64,6 +73,7 @@ public class EvalRegressionServiceImpl implements EvalRegressionService {
                 JsonNode schema = schemaOf(run);
                 usableByRun.put(run.getRunId(), usableCaseIds(schema));
                 measuredByRun.put(run.getRunId(), measuredCaseIds(schema));
+                caseNamesByRun.put(run.getRunId(), caseNames(schema));
             }
         }
         // 按时间正序（最早在前），前端可直接画折线
@@ -79,6 +89,12 @@ public class EvalRegressionServiceImpl implements EvalRegressionService {
             result.put("delta", null);
             result.put("regressed", List.of());
             result.put("fixed", List.of());
+            result.put("regressedCases", List.of());
+            result.put("fixedCases", List.of());
+            result.put("caseSetVersion", null);
+            result.put("caseSetName", null);
+            result.put("outcomes", null);
+            result.put("evaluableUsableRate", null);
             result.put("crossMetricVersion", false);
             return result;
         }
@@ -87,11 +103,19 @@ public class EvalRegressionServiceImpl implements EvalRegressionService {
         Map<String, Object> previous = points.size() >= 2 ? points.get(points.size() - 2) : null;
         result.put("latest", latest);
         result.put("previous", previous);
+        // 顶层镜像最新一条的「可评估口径」与题库版本：前端不加载逐题结果也能显示
+        // 「N/M 条生成失败」提示条（见 frontend checklist §1.3）。
+        result.put("caseSetVersion", latest.get("caseSetVersion"));
+        result.put("caseSetName", latest.get("caseSetName"));
+        result.put("outcomes", latest.get("outcomes"));
+        result.put("evaluableUsableRate", latest.get("evaluableUsableRate"));
 
         if (previous == null) {
             result.put("delta", null);
             result.put("regressed", List.of());
             result.put("fixed", List.of());
+            result.put("regressedCases", List.of());
+            result.put("fixedCases", List.of());
             result.put("crossMetricVersion", false);
             return result;
         }
@@ -104,6 +128,8 @@ public class EvalRegressionServiceImpl implements EvalRegressionService {
             result.put("delta", null);
             result.put("regressed", List.of());
             result.put("fixed", List.of());
+            result.put("regressedCases", List.of());
+            result.put("fixedCases", List.of());
             result.put("note", "相邻两次口径不同（metricVersion 变了），比率不可直接比较");
             return result;
         }
@@ -116,6 +142,8 @@ public class EvalRegressionServiceImpl implements EvalRegressionService {
             result.put("delta", null);
             result.put("regressed", List.of());
             result.put("fixed", List.of());
+            result.put("regressedCases", List.of());
+            result.put("fixedCases", List.of());
             result.put("note", "相邻两次中至少一次没有可用率（旧口径 run），无法比较；"
                     + "跑一次新口径评测后即可对比");
             return result;
@@ -154,6 +182,13 @@ public class EvalRegressionServiceImpl implements EvalRegressionService {
         fixed.sort(String::compareTo);
         result.put("regressed", regressed);
         result.put("fixed", fixed);
+        // 名字用 run 快照（latest/previous 的 payload 里各有 name），不按当前题库翻译
+        Map<String, String> latestNames = caseNamesByRun.getOrDefault(
+                String.valueOf(latest.get("runId")), Map.of());
+        Map<String, String> previousNames = caseNamesByRun.getOrDefault(
+                String.valueOf(previous.get("runId")), Map.of());
+        result.put("regressedCases", namedCases(regressed, latestNames, previousNames));
+        result.put("fixedCases", namedCases(fixed, latestNames, previousNames));
         // 覆盖不一致时说清楚：这说明只是"部分用例被重跑"，结论只能按交集看
         result.put("comparableCases", comparable.size());
         result.put("partialComparison", !latestMeasured.equals(previousMeasured));
@@ -239,6 +274,16 @@ public class EvalRegressionServiceImpl implements EvalRegressionService {
         result.put("usableDelta", round((double) (candUsable - baseUsable) / size));
         result.put("fixed", fixed);
         result.put("regressed", regressed);
+        // 名称取两次 run 的题面快照；候选优先（用户看的是"这次变成了什么"）
+        result.put("fixedCases", caseRefs(fixed, candCases, baseCases));
+        result.put("regressedCases", caseRefs(regressed, candCases, baseCases));
+        List<String> generationRegressions = new ArrayList<>();
+        for (String id : regressed) {
+            if (candCases.get(id).generationFailed()) {
+                generationRegressions.add(id);
+            }
+        }
+        result.put("generationRegressions", generationRegressions);
         // 需求符合率按**断言条数**聚合（与执行器同口径），不是按用例平均
         result.put("baselineRequirementRate",
                 baseReqTotal == 0 ? null : round((double) baseReqPassed / baseReqTotal));
@@ -250,7 +295,11 @@ public class EvalRegressionServiceImpl implements EvalRegressionService {
         } else {
             result.put("requirementDelta", null);
         }
-        result.put("verdict", verdictOf(fixed.size(), regressed.size()));
+        String verdict = verdictOf(fixed.size(), regressed.size());
+        result.put("verdict", verdict);
+        result.put("verdictLabel", verdictLabel(verdict));
+        result.put("verdictReason", verdictReason(verdict, fixed, regressed, size,
+                candCases, baseCases, generationRegressions));
         return result;
     }
 
@@ -272,7 +321,8 @@ public class EvalRegressionServiceImpl implements EvalRegressionService {
     }
 
     /** 逐用例的关键结果（对照只需要这几项） */
-    private record CasePoint(boolean usable, int requirementTotal, int requirementPassed) {
+    private record CasePoint(boolean usable, int requirementTotal, int requirementPassed,
+                             String caseName, boolean generationFailed) {
     }
 
     /** 取一个字符串字段；缺失/空白返回 null（不要用默认值冒充事实） */
@@ -299,7 +349,9 @@ public class EvalRegressionServiceImpl implements EvalRegressionService {
             points.put(id, new CasePoint(
                     item.hasNonNull("usable") && item.path("usable").asBoolean(),
                     requirement.path("total").asInt(0),
-                    requirement.path("passed").asInt(0)));
+                    requirement.path("passed").asInt(0),
+                    textOrEmpty(item.path("name")),
+                    EvalCheckCatalog.isGenerationFailure(hardChecksOf(item))));
         }
         return points;
     }
@@ -311,13 +363,48 @@ public class EvalRegressionServiceImpl implements EvalRegressionService {
         if (schema == null) {
             return rows;
         }
+        List<AiEvalCaseResult> snapshots = resultsOf(runId);
+        Map<String, AiEvalCaseResult> snapshotsById = new LinkedHashMap<>();
+        String runSetVersion = textOrNull(schema, "caseSetVersion");
+        for (AiEvalCaseResult snapshot : snapshots) {
+            if (snapshot.getCaseId() != null) {
+                snapshotsById.put(snapshot.getCaseId(), snapshot);
+            }
+            if (!StringUtils.hasText(runSetVersion) && StringUtils.hasText(snapshot.getSetVersion())) {
+                runSetVersion = snapshot.getSetVersion();
+            }
+        }
         JsonNode cases = schema.path("cases");
         if (!cases.isArray()) {
             return rows;
         }
         for (JsonNode item : cases) {
+            String id = item.path("id").asText(null);
+            AiEvalCaseResult snapshot = id == null ? null : snapshotsById.get(id);
+            String caseName = textOrNull(item, "name");
+            if (!StringUtils.hasText(caseName) && snapshot != null) {
+                caseName = snapshot.getCaseName();
+            }
+            if (caseName == null) {
+                caseName = "";
+            }
+            List<String> hard = item.has("failedHardChecks")
+                    ? textList(item.path("failedHardChecks"))
+                    : hardOnly(item);
+            String caseSetVersion = textOrNull(item, "caseSetVersion");
+            if (!StringUtils.hasText(caseSetVersion)) {
+                caseSetVersion = runSetVersion;
+            }
             Map<String, Object> row = new LinkedHashMap<>();
-            row.put("id", item.path("id").asText(null));
+            row.put("id", id);
+            // 历史 run 的题名/题面取当次快照（不存在则空/缺省），不按当前题库临时翻译，
+            // 否则题目改名或删除后历史数据会跟着跳变。
+            row.put("caseName", caseName);
+            row.put("casePrompt", truncate(
+                    firstNonBlank(textOrNull(item, "casePrompt"), textOrNull(item, "prompt")),
+                    CASE_PROMPT_PREVIEW_CHARS));
+            row.put("category", textOrNull(item, "category"));
+            row.put("caseSetVersion", caseSetVersion);
             row.put("usable", item.hasNonNull("usable") ? item.path("usable").asBoolean() : null);
             row.put("schemaValid", item.hasNonNull("schemaValid")
                     ? item.path("schemaValid").asBoolean() : item.path("passed").asBoolean(false));
@@ -326,9 +413,8 @@ public class EvalRegressionServiceImpl implements EvalRegressionService {
             // 硬失败（不含观察项）单独给：前端与归因都要用它判断「为什么不可用」。
             // 只给 failed 的话，usable=true 却带 2 条 failed，看起来像判定自相矛盾。
             // 老 run 没有这个字段时用 failed - observations 兜底。
-            row.put("failedHardChecks", item.has("failedHardChecks")
-                    ? textList(item.path("failedHardChecks"))
-                    : hardOnly(item));
+            row.put("failedHardChecks", hard);
+            row.put("hardFailureDetails", EvalCheckCatalog.describeAll(hard));
             row.put("renderStatus", item.path("renderStatus").asText(null));
             // 需求符合率明细：前端下钻时用"几分之几"，比一个总数更能解释"差在哪"
             JsonNode requirement = item.path("requirementChecks");
@@ -404,6 +490,13 @@ public class EvalRegressionServiceImpl implements EvalRegressionService {
                 schema.hasNonNull("requirementRate") ? round(schema.path("requirementRate").asDouble()) : null);
         point.put("requirementTotal",
                 schema.hasNonNull("requirementTotal") ? schema.path("requirementTotal").asInt() : null);
+        String caseSetVersion = caseSetVersionOf(run.getRunId(), schema);
+        Map<String, Object> outcomes = outcomes(schema);
+        point.put("caseSetVersion", caseSetVersion);
+        point.put("caseSetName", caseSetNameOf(caseSetVersion, schema));
+        point.put("outcomes", outcomes);
+        Object usableValue = schema.hasNonNull("usable") ? schema.path("usable").asInt() : null;
+        point.put("evaluableUsableRate", evaluableUsableRate(outcomes, usableValue));
         return point;
     }
 
@@ -464,6 +557,246 @@ public class EvalRegressionServiceImpl implements EvalRegressionService {
         }
         JsonNode schema = payload.path("schema");
         return schema.isObject() ? schema : null;
+    }
+
+    private List<AiEvalCaseResult> resultsOf(String runId) {
+        if (!StringUtils.hasText(runId)) {
+            return List.of();
+        }
+        try {
+            List<AiEvalCaseResult> rows = caseResultRepository.findByRunId(runId);
+            return rows == null ? List.of() : rows;
+        } catch (RuntimeException e) {
+            log.debug("读取逐题结果失败 runId={}: {}", runId, e.getMessage());
+            return List.of();
+        }
+    }
+
+    private String caseSetVersionOf(String runId, JsonNode schema) {
+        String value = textOrNull(schema, "caseSetVersion");
+        if (StringUtils.hasText(value)) {
+            return value;
+        }
+        for (AiEvalCaseResult row : resultsOf(runId)) {
+            if (StringUtils.hasText(row.getSetVersion())) {
+                return row.getSetVersion();
+            }
+        }
+        return null;
+    }
+
+    private String caseSetNameOf(String version, JsonNode schema) {
+        String fromSchema = textOrNull(schema, "caseSetName");
+        if (StringUtils.hasText(fromSchema)) {
+            return fromSchema;
+        }
+        if (!StringUtils.hasText(version)) {
+            return null;
+        }
+        try {
+            return caseSetRepository.findByVersion(version)
+                    .map(AiEvalCaseSet::getPurpose)
+                    .filter(StringUtils::hasText)
+                    .orElse(null);
+        } catch (RuntimeException e) {
+            log.debug("读取题库用途失败 version={}: {}", version, e.getMessage());
+            return null;
+        }
+    }
+
+    /**
+     * 生成失败 vs 页面质量：
+     * generationFailed = sse / parseOk / truncated（没产出可用页面）；
+     * 其余分类只统计「已产出页面」的用例，避免同一道题的生成失败同时被算成结构/数据问题。
+     * parseFailed 是 generationFailed 的子集（parseOk / truncated）；
+     * renderFailed 只统计已产出页面的用例。
+     */
+    static Map<String, Object> outcomes(JsonNode schema) {
+        int total = schema.path("total").asInt(0);
+        int generation = 0;
+        int parse = 0;
+        int structure = 0;
+        int data = 0;
+        int apply = 0;
+        int render = 0;
+        JsonNode cases = schema.path("cases");
+        if (cases.isArray()) {
+            for (JsonNode item : cases) {
+                List<String> hard = hardChecksOf(item);
+                if (EvalCheckCatalog.isGenerationFailure(hard)) {
+                    generation++;
+                    if (EvalCheckCatalog.isParseFailure(hard)) {
+                        parse++;
+                    }
+                    continue;
+                }
+                if (EvalCheckCatalog.isStructureFailure(hard)) {
+                    structure++;
+                }
+                if (EvalCheckCatalog.isDataFailure(hard)) {
+                    data++;
+                }
+                boolean renderFailed = "failed".equals(item.path("renderStatus").asText());
+                if (EvalCheckCatalog.isApplyFailure(hard) || renderFailed) {
+                    apply++;
+                }
+                if (renderFailed) {
+                    render++;
+                }
+            }
+        }
+        int evaluable = Math.max(0, total - generation);
+        Map<String, Object> result = new LinkedHashMap<>();
+        result.put("generationFailed", generation);
+        result.put("parseFailed", parse);
+        result.put("structureFailed", structure);
+        result.put("dataFailed", data);
+        result.put("applyFailed", apply);
+        result.put("renderFailed", render);
+        result.put("evaluableCases", evaluable);
+        result.put("usable", schema.hasNonNull("usable") ? schema.path("usable").asInt() : null);
+        return result;
+    }
+
+    private static Double evaluableUsableRate(Map<String, Object> outcomes, Object usableValue) {
+        if (!(usableValue instanceof Number usable)) {
+            return null;
+        }
+        int evaluable = outcomes.get("evaluableCases") instanceof Number n ? n.intValue() : 0;
+        if (evaluable <= 0) {
+            return null;
+        }
+        return round(usable.doubleValue() / evaluable);
+    }
+
+    private static List<String> hardChecksOf(JsonNode item) {
+        if (item == null) {
+            return List.of();
+        }
+        JsonNode hard = item.get("failedHardChecks");
+        if (hard != null && hard.isArray()) {
+            return textList(hard);
+        }
+        return hardOnly(item);
+    }
+
+    private static Map<String, String> caseNames(JsonNode schema) {
+        Map<String, String> result = new LinkedHashMap<>();
+        if (schema == null) {
+            return result;
+        }
+        for (JsonNode item : schema.path("cases")) {
+            String id = item.path("id").asText(null);
+            if (!StringUtils.hasText(id)) {
+                continue;
+            }
+            String name = item.path("name").asText("");
+            result.put(id, name == null ? "" : name);
+        }
+        return result;
+    }
+
+    private static List<Map<String, Object>> namedCases(List<String> ids,
+                                                        Map<String, String> latestNames,
+                                                        Map<String, String> previousNames) {
+        List<Map<String, Object>> rows = new ArrayList<>();
+        for (String id : ids) {
+            Map<String, Object> row = new LinkedHashMap<>();
+            row.put("id", id);
+            String name = latestNames.get(id);
+            if (!StringUtils.hasText(name)) {
+                name = previousNames.get(id);
+            }
+            row.put("caseName", name == null ? "" : name);
+            rows.add(row);
+        }
+        return rows;
+    }
+
+    private static List<Map<String, Object>> caseRefs(List<String> ids,
+                                                      Map<String, CasePoint> candidate,
+                                                      Map<String, CasePoint> baseline) {
+        List<Map<String, Object>> rows = new ArrayList<>();
+        for (String id : ids) {
+            CasePoint point = candidate.get(id);
+            if (point == null) {
+                point = baseline.get(id);
+            }
+            Map<String, Object> row = new LinkedHashMap<>();
+            row.put("id", id);
+            row.put("caseName", point == null || point.caseName() == null ? "" : point.caseName());
+            rows.add(row);
+        }
+        return rows;
+    }
+
+    private static String verdictLabel(String verdict) {
+        return switch (verdict) {
+            case "worse" -> "变差";
+            case "effective" -> "有效";
+            case "no_effect" -> "无变化";
+            default -> verdict;
+        };
+    }
+
+    private static String verdictReason(String verdict, List<String> fixed, List<String> regressed,
+                                        int comparableCases, Map<String, CasePoint> candidate,
+                                        Map<String, CasePoint> baseline,
+                                        List<String> generationRegressions) {
+        StringBuilder reason = new StringBuilder();
+        if ("worse".equals(verdict)) {
+            reason.append("退步 ").append(regressed.size()).append(" 条：")
+                    .append(caseLabels(regressed, candidate, baseline));
+            if (!fixed.isEmpty()) {
+                reason.append("；同时修复 ").append(fixed.size()).append(" 条");
+            }
+            if (!generationRegressions.isEmpty()) {
+                reason.append("；其中 ").append(generationRegressions.size())
+                        .append(" 条是生成阶段失败（候选 run 未产出可用页面），不一定是页面质量退步");
+            }
+            reason.append("。判定规则：只要出现退步即判 worse，不看净胜");
+        } else if ("effective".equals(verdict)) {
+            reason.append("修复 ").append(fixed.size()).append(" 条：")
+                    .append(caseLabels(fixed, candidate, baseline))
+                    .append("；没有退步");
+        } else {
+            reason.append("共同测过的 ").append(comparableCases).append(" 条用例没有修复也没有退步");
+        }
+        return reason.toString();
+    }
+
+    private static String caseLabels(List<String> ids, Map<String, CasePoint> candidate,
+                                     Map<String, CasePoint> baseline) {
+        List<String> labels = new ArrayList<>();
+        for (String id : ids) {
+            CasePoint point = candidate.get(id);
+            if (point == null) {
+                point = baseline.get(id);
+            }
+            String name = point == null ? null : point.caseName();
+            labels.add(StringUtils.hasText(name) ? name + "（" + id + "）" : id);
+        }
+        return String.join("、", labels);
+    }
+
+    private static String textOrEmpty(JsonNode node) {
+        return node == null || node.isMissingNode() || node.isNull() ? "" : node.asText("");
+    }
+
+    private static String firstNonBlank(String... values) {
+        for (String value : values) {
+            if (StringUtils.hasText(value)) {
+                return value;
+            }
+        }
+        return null;
+    }
+
+    private static String truncate(String value, int max) {
+        if (value == null) {
+            return null;
+        }
+        return value.length() <= max ? value : value.substring(0, max);
     }
 
     private static List<String> textList(JsonNode node) {

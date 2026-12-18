@@ -1,6 +1,8 @@
 package com.free.eval.service;
 
 import com.free.eval.model.document.AiEvalRun;
+import com.free.eval.repository.AiEvalCaseResultRepository;
+import com.free.eval.repository.AiEvalCaseSetRepository;
 import com.free.eval.repository.AiEvalRunRepository;
 import com.free.eval.service.impl.EvalRegressionServiceImpl;
 import com.free.eval.support.EvalJson;
@@ -27,8 +29,12 @@ import static org.mockito.Mockito.when;
 class EvalRegressionCompareTest {
 
     private final AiEvalRunRepository repository = mock(AiEvalRunRepository.class);
+    private final AiEvalCaseResultRepository caseResultRepository =
+            mock(AiEvalCaseResultRepository.class);
+    private final AiEvalCaseSetRepository caseSetRepository = mock(AiEvalCaseSetRepository.class);
     private final EvalRegressionServiceImpl service =
-            new EvalRegressionServiceImpl(repository, new EvalJson());
+            new EvalRegressionServiceImpl(repository, new EvalJson(),
+                    caseResultRepository, caseSetRepository);
 
     private AiEvalRun run(String runId, String lessonMode, String casesJson) {
         AiEvalRun run = new AiEvalRun();

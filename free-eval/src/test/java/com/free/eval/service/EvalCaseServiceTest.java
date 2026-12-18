@@ -5,6 +5,7 @@ import com.free.eval.model.document.AiEvalCase;
 import com.free.eval.model.document.AiEvalCaseSet;
 import com.free.eval.repository.AiEvalCaseRepository;
 import com.free.eval.repository.AiEvalCaseSetRepository;
+import com.free.eval.support.EvalCaseNames;
 import com.free.eval.service.impl.EvalCaseServiceImpl;
 import org.junit.jupiter.api.Test;
 
@@ -146,8 +147,24 @@ class EvalCaseServiceTest {
         assertThat(row.get("id")).asString().startsWith("C-");
         assertThat(row.get("status")).isEqualTo(AiEvalCase.STATUS_ACTIVE);
         assertThat(row.get("source")).isEqualTo(AiEvalCase.SOURCE_MANUAL);
-        // 没给名字时用需求前 30 字兜底，避免列表里全是空标题
+        // 没给名字时用需求前 20 字兜底，避免列表里全是空标题
         assertThat(row.get("name")).asString().contains("做一个持仓明细页");
+    }
+
+    /** 历史题目 name 为空时，读取视图也要给出兜底名（与回归页/健康度同一套命名） */
+    @Test
+    void legacyCaseWithoutNameFallsBackToPrompt() {
+        AiEvalCase legacy = new AiEvalCase();
+        legacy.setId("C-OLD");
+        legacy.setSetVersion("v1");
+        legacy.setStatus(AiEvalCase.STATUS_ACTIVE);
+        String prompt = "做一个持仓明细页，按交易单元和日期查询，只放筛选条件和明细表";
+        legacy.setPrompt(prompt);
+        cases.put("C-OLD", legacy);
+
+        Map<String, Object> row = service().caseDetail("C-OLD");
+
+        assertThat(row.get("name")).isEqualTo(EvalCaseNames.of(null, prompt));
     }
 
     /** 同 id 再保存 = 覆盖，不产生第二条 */

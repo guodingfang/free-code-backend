@@ -6,6 +6,11 @@ import com.free.common.security.RequirePerm;
 import com.free.common.security.UserContext;
 import com.free.eval.model.document.AiEvalCase;
 import com.free.eval.service.EvalCaseService;
+import com.free.eval.service.EvalPolicyService;
+import com.free.eval.support.EvalCheckCatalog;
+import com.free.eval.support.EvalJson;
+import com.free.eval.support.EvalJudge;
+import com.free.eval.support.PolicyChecks;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import lombok.RequiredArgsConstructor;
@@ -16,6 +21,8 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.Map;
 
 /**
@@ -32,6 +39,8 @@ public class AiEvalCaseController {
 
     private final EvalCaseService evalCaseService;
     private final com.free.eval.service.EvalCaseHealthService caseHealthService;
+    private final EvalPolicyService evalPolicyService;
+    private final EvalJson evalJson;
 
     @Operation(summary = "当前生效题库（含全部题目）",
             description = "没有生效版本时 code=0 + data.version=null + samples=[]，"
@@ -182,10 +191,17 @@ public class AiEvalCaseController {
             description = "给写题的人/AI 一个权威清单：哪些键真的影响判定、哪些已退役")
     @GetMapping("/keys")
     public R<?> keys() {
-        return R.ok(Map.of(
-                "keys", com.free.eval.support.ExpectKeys.effects(),
-                "active", AiEvalCase.STATUS_ACTIVE,
-                "disabled", AiEvalCase.STATUS_DISABLED));
+        // 检查码字典：前端据此把 failedHardChecks 翻成「原因 + 建议」；
+        // 新增检查码时只改 EvalCheckCatalog，不必等前端发版。
+        JsonNode policy = evalJson.valueToTree(evalPolicyService.activePolicy());
+        Map<String, Object> body = new LinkedHashMap<>();
+        body.put("keys", com.free.eval.support.ExpectKeys.effects());
+        body.put("active", AiEvalCase.STATUS_ACTIVE);
+        body.put("disabled", AiEvalCase.STATUS_DISABLED);
+        body.put("usableChecks", new ArrayList<>(EvalJudge.usableChecks(policy)));
+        body.put("schemaChecks", new ArrayList<>(PolicyChecks.schemaChecks(policy)));
+        body.put("checks", EvalCheckCatalog.dictionary());
+        return R.ok(body);
     }
 
     @Operation(summary = "题库健康度",

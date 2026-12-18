@@ -1,6 +1,8 @@
 package com.free.eval.service;
 
 import com.free.eval.model.document.AiEvalRun;
+import com.free.eval.repository.AiEvalCaseResultRepository;
+import com.free.eval.repository.AiEvalCaseSetRepository;
 import com.free.eval.repository.AiEvalRunRepository;
 import com.free.eval.service.impl.EvalRegressionServiceImpl;
 import com.free.eval.support.EvalJson;
@@ -28,9 +30,13 @@ import static org.mockito.Mockito.when;
 class EvalRegressionPartialComparisonTest {
 
     private final AiEvalRunRepository runRepository = mock(AiEvalRunRepository.class);
+    private final AiEvalCaseResultRepository caseResultRepository =
+            mock(AiEvalCaseResultRepository.class);
+    private final AiEvalCaseSetRepository caseSetRepository = mock(AiEvalCaseSetRepository.class);
 
     private EvalRegressionServiceImpl service() {
-        return new EvalRegressionServiceImpl(runRepository, new EvalJson());
+        return new EvalRegressionServiceImpl(runRepository, new EvalJson(),
+                caseResultRepository, caseSetRepository);
     }
 
     /** 造一条 run：cases 为 [caseId, usable] 对 */

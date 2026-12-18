@@ -106,6 +106,9 @@ public class AiEvalRunTask {
      */
     private String currentCase;
 
+    /** 当前正在跑的用例标题（快照）；与 currentCase 配套展示「正在生成 基数管理（C-…）」 */
+    private String currentCaseName;
+
     /** 完成后关联的 ai_eval_runs.runId */
     private String runId;
 

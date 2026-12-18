@@ -213,9 +213,17 @@ class EvalRunTaskServiceTest {
         when(repository.findByTaskId("t5")).thenReturn(Optional.of(task));
         when(repository.save(any(AiEvalRunTask.class))).thenAnswer(inv -> inv.getArgument(0));
 
-        service.report("t5", "runner-a", Map.of("done", 4, "stage", "generate"));
+        service.report("t5", "runner-a", Map.of(
+                "done", 4, "stage", "generate",
+                "currentCase", "C-1", "currentCaseName", "E1 基数管理",
+                "stageText", "生成中 E1 基数管理（C-1）"));
         assertThat(task.getDone()).isEqualTo(4);
         assertThat(task.getStage()).isEqualTo("generate");
+        assertThat(task.getCurrentCase()).isEqualTo("C-1");
+        assertThat(task.getCurrentCaseName()).isEqualTo("E1 基数管理");
+        assertThat(task.getStageText()).isEqualTo("生成中 E1 基数管理（C-1）");
+        Map<String, Object> view = service.status("t5");
+        assertThat(view.get("currentCaseName")).isEqualTo("E1 基数管理");
 
         service.report("t5", "runner-a", Map.of("status", "succeeded", "runId", "2026-11-24-1"));
         assertThat(task.getStatus()).isEqualTo("succeeded");

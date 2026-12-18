@@ -252,6 +252,9 @@ public class EvalRunTaskServiceImpl implements EvalRunTaskService {
         if (body.containsKey("currentCase")) {
             task.setCurrentCase(text(body.get("currentCase")));
         }
+        if (body.containsKey("currentCaseName")) {
+            task.setCurrentCaseName(text(body.get("currentCaseName")));
+        }
         Integer done = intOrNull(body.get("done"));
         if (done != null) {
             task.setDone(Math.max(0, done));
@@ -447,6 +450,7 @@ public class EvalRunTaskServiceImpl implements EvalRunTaskService {
         // 展示文案：有就用库里的，没有就让前端按 stage 自己映射（老数据没有这一列）
         result.put("stageText", task.getStageText());
         result.put("currentCase", task.getCurrentCase());
+        result.put("currentCaseName", task.getCurrentCaseName());
         result.put("progress", task.getTotal() <= 0 ? 0
                 : Math.min(100, Math.round(task.getDone() * 100f / task.getTotal())));
         result.put("runId", task.getRunId());
