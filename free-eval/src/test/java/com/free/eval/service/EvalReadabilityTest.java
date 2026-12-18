@@ -129,8 +129,12 @@ class EvalReadabilityTest {
     void legacyRunFallsBackToStoredCaseSnapshotNotCurrentBank() {
         String schema = """
                 {"total":1,"usable":1,"usableBase":1,"metricVersion":4,
-                 "cases":[{"id":"C-OLD","usable":true,"schemaValid":true,
-                           "failed":[],"failedHardChecks":[],"renderStatus":"not_run"}]}
+                 "cases":[
+                   {"id":"C-OLD","usable":true,"schemaValid":true,
+                    "failed":[],"failedHardChecks":[],"renderStatus":"not_run"},
+                   {"id":"C-ANNON","usable":true,"schemaValid":true,
+                    "failed":[],"failedHardChecks":[],"renderStatus":"not_run"}
+                 ]}
                 """;
         run("old-run", schema);
         AiEvalCaseResult snapshot = new AiEvalCaseResult();
@@ -144,10 +148,12 @@ class EvalReadabilityTest {
 
         List<Map<String, Object>> rows = service.cases("old-run");
 
-        assertThat(rows).hasSize(1);
+        assertThat(rows).hasSize(2);
         assertThat(rows.get(0).get("caseName")).isEqualTo("旧题快照名");
         assertThat(rows.get(0).get("caseSetVersion")).isEqualTo("v1");
         assertThat(rows.get(0).get("casePrompt")).isNull();
+        // 既没有快照也没有题面：给「未命名测试题」，不返回空串
+        assertThat(rows.get(1).get("caseName")).isEqualTo("未命名测试题");
     }
 
     @Test

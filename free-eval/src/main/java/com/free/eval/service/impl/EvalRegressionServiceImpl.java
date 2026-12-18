@@ -8,6 +8,7 @@ import com.free.eval.repository.AiEvalCaseResultRepository;
 import com.free.eval.repository.AiEvalCaseSetRepository;
 import com.free.eval.repository.AiEvalRunRepository;
 import com.free.eval.service.EvalRegressionService;
+import com.free.eval.support.EvalCaseNames;
 import com.free.eval.support.EvalCheckCatalog;
 import com.free.eval.support.EvalJson;
 import lombok.RequiredArgsConstructor;
@@ -385,9 +386,11 @@ public class EvalRegressionServiceImpl implements EvalRegressionService {
             if (!StringUtils.hasText(caseName) && snapshot != null) {
                 caseName = snapshot.getCaseName();
             }
-            if (caseName == null) {
-                caseName = "";
-            }
+            String casePrompt = truncate(
+                    firstNonBlank(textOrNull(item, "casePrompt"), textOrNull(item, "prompt")),
+                    CASE_PROMPT_PREVIEW_CHARS);
+            // 旧 run 既没有题名快照也没有题面时给「未命名测试题」，不返回空串
+            caseName = EvalCaseNames.of(caseName, casePrompt);
             List<String> hard = item.has("failedHardChecks")
                     ? textList(item.path("failedHardChecks"))
                     : hardOnly(item);
@@ -400,9 +403,7 @@ public class EvalRegressionServiceImpl implements EvalRegressionService {
             // 历史 run 的题名/题面取当次快照（不存在则空/缺省），不按当前题库临时翻译，
             // 否则题目改名或删除后历史数据会跟着跳变。
             row.put("caseName", caseName);
-            row.put("casePrompt", truncate(
-                    firstNonBlank(textOrNull(item, "casePrompt"), textOrNull(item, "prompt")),
-                    CASE_PROMPT_PREVIEW_CHARS));
+            row.put("casePrompt", casePrompt);
             row.put("category", textOrNull(item, "category"));
             row.put("caseSetVersion", caseSetVersion);
             row.put("usable", item.hasNonNull("usable") ? item.path("usable").asBoolean() : null);
