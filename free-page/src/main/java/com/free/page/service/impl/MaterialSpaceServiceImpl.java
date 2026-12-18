@@ -20,6 +20,7 @@ import org.springframework.transaction.annotation.Transactional;
 import org.springframework.util.StringUtils;
 
 import java.util.Collection;
+import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -105,6 +106,7 @@ public class MaterialSpaceServiceImpl implements MaterialSpaceService {
         space.setCode(code);
         space.setDescription(normalizeDescription(dto.getDescription()));
         space.setSort(dto.getSort() == null ? 0 : dto.getSort());
+        space.setModuleId(positiveOrNull(dto.getModuleId()));
         space.setOwnerId(userId);
         space.setOwnerName(username);
         space.setIsDefault(0);
@@ -135,6 +137,12 @@ public class MaterialSpaceServiceImpl implements MaterialSpaceService {
         }
         if (dto.getSort() != null) {
             space.setSort(dto.getSort());
+        }
+        if (dto.getModuleId() != null) {
+            if (space.getIsDefault() != null && space.getIsDefault() == 1) {
+                throw new BusinessException(ResultCode.BUSINESS_ERROR, "默认空间不绑定模块");
+            }
+            space.setModuleId(positiveOrNull(dto.getModuleId()));
         }
         try {
             mapper.updateById(space);
@@ -220,6 +228,27 @@ public class MaterialSpaceServiceImpl implements MaterialSpaceService {
         }
         return mapper.selectBatchIds(distinct).stream()
                 .collect(Collectors.toMap(PgMaterialSpace::getId, PgMaterialSpace::getName, (a, b) -> a));
+    }
+
+    @Override
+    public List<Long> idsForModule(Long moduleId) {
+        if (moduleId == null) {
+            return List.of();
+        }
+        List<PgMaterialSpace> spaces = mapper.selectList(new LambdaQueryWrapper<PgMaterialSpace>()
+                .and(w -> w.eq(PgMaterialSpace::getModuleId, moduleId)
+                        .or().eq(PgMaterialSpace::getIsDefault, 1)));
+        List<Long> ids = new ArrayList<>();
+        for (PgMaterialSpace space : spaces) {
+            if (space.getId() != null) {
+                ids.add(space.getId());
+            }
+        }
+        return ids;
+    }
+
+    private static Long positiveOrNull(Long moduleId) {
+        return moduleId == null || moduleId <= 0 ? null : moduleId;
     }
 
     private PgMaterialSpace findDefault() {

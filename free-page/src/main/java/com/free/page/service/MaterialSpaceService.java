@@ -31,4 +31,7 @@ public interface MaterialSpaceService {
 
     /** 批量解析空间名称；已删除/不存在的不在结果中。 */
     Map<Long, String> nameMap(Collection<Long> ids);
+
+    /** 模块可用的空间：绑定到该模块的空间 + 默认共享空间。 */
+    List<Long> idsForModule(Long moduleId);
 }

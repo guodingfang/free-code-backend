@@ -3,6 +3,7 @@ package com.free.ai.semantic;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
+import com.free.ai.client.page.MaterialCatalogClient;
 import com.free.ai.client.knowledge.MetricsClient;
 import com.free.ai.client.page.SemanticPageClient;
 import com.free.ai.config.AiProperties;
@@ -54,18 +55,21 @@ public class PlatformResourceCatalog {
     private final AiProperties properties;
     private final SemanticPageClient pageClient;
     private final MetricsClient metricsClient;
+    private final MaterialCatalogClient materialCatalogClient;
 
     public PlatformResourceCatalog(
             @Qualifier("pageResourceRestTemplate") RestTemplate pageResourceRestTemplate,
             AiJson aiJson,
             AiProperties properties,
             SemanticPageClient pageClient,
-            MetricsClient metricsClient) {
+            MetricsClient metricsClient,
+            MaterialCatalogClient materialCatalogClient) {
         this.pageResourceRestTemplate = pageResourceRestTemplate;
         this.aiJson = aiJson;
         this.properties = properties;
         this.pageClient = pageClient;
         this.metricsClient = metricsClient;
+        this.materialCatalogClient = materialCatalogClient;
     }
 
     public CatalogResult build(String message, Long moduleId) {
@@ -94,13 +98,44 @@ public class PlatformResourceCatalog {
         putDicts(payload, dicts, text);
         putVariables(payload, variables, text);
         putMetrics(payload, text, moduleId, config);
+        putMaterials(payload, text, moduleId);
 
         if (payload.isEmpty()) {
             return new CatalogResult(null, warnings);
         }
         payload.put("note", "只能引用这里的 code；dataSources[].contract.responseData 是可用字段；"
-                + "没有匹配资源时保持静态结构并写 warnings，不要编造 code");
+                + "素材只能用 materials[].url；没有匹配资源时保持静态结构并写 warnings，不要编造 code 或 URL");
         return new CatalogResult(payload, warnings);
+    }
+
+    // ---------------------------------------------------------------- 物料
+
+    private void putMaterials(ObjectNode payload, String message, Long moduleId) {
+        if (!StringUtils.hasText(message) || moduleId == null) {
+            return;
+        }
+        List<MaterialCatalogClient.MaterialItem> items =
+                materialCatalogClient.findRelevant(message, moduleId);
+        if (items.isEmpty()) {
+            return;
+        }
+        ArrayNode array = payload.putArray("materials");
+        for (MaterialCatalogClient.MaterialItem item : items) {
+            ObjectNode node = array.addObject();
+            node.put("name", item.name());
+            node.put("type", item.type());
+            node.put("url", item.url());
+            if (item.tags() != null && !item.tags().isEmpty()) {
+                ArrayNode tags = node.putArray("tags");
+                item.tags().forEach(tags::add);
+            }
+            if (item.width() != null) {
+                node.put("width", item.width());
+            }
+            if (item.height() != null) {
+                node.put("height", item.height());
+            }
+        }
     }
 
     // ---------------------------------------------------------------- 数据源

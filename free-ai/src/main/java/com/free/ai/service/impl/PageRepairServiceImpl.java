@@ -73,7 +73,8 @@ public class PageRepairServiceImpl implements PageRepairService {
             payload.set("referencePages", referencePages);
         }
         payload.put("instruction", "只修复 validation.errors 中的错误，输出完整 PageSchema；"
-                + "资源引用只能使用 platformResources 里的 code，不要编造");
+                + "资源引用只能使用 platformResources 里的 code，素材 URL 只能使用 "
+                + "platformResources.materials 里的 url，不要编造");
 
         List<ChatMessage> messages = List.of(
                 ChatMessage.system(systemPrompt()),

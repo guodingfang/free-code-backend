@@ -32,6 +32,9 @@ public class PgMaterialSpace extends BaseEntity {
 
     private Integer sort;
 
+    /** 绑定的模块 ID（NULL=共享；默认空间恒为 NULL） */
+    private Long moduleId;
+
     @TableLogic
     private Integer deleted;
 }

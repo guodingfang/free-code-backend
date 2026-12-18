@@ -27,4 +27,7 @@ public class MaterialSpaceUpdateDTO {
 
     @Schema(description = "排序（不传则不修改）")
     private Integer sort;
+
+    @Schema(description = "绑定的模块 ID（不传则不修改；0 = 解除绑定/共享）")
+    private Long moduleId;
 }

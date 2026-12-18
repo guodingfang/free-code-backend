@@ -13,8 +13,8 @@
 - `componentCatalog`：可用组件目录（可能为空）。每项含 `type/name/group/desc/useWhen/childTypes`，
   以及 `props`（该组件的真实属性名）、`bindingProps`（支持数据绑定的属性）、
   `propTypes`（属性期望类型与可选值，如 `level: integer{1|2|3|4|5|6}`、`labelWidth: string`）。
-- `platformResources`：平台真实资源目录（数据源 / 字典 / 变量 / 指标，可能为空），
-  用于补全 Plan 未写全的绑定；只能引用其中的 code。
+- `platformResources`：平台真实资源目录（数据源 / 字典 / 变量 / 指标 / 物料 `materials`，可能为空），
+  用于补全 Plan 未写全的绑定；只能引用其中的 code（素材只用 `materials[].url`）。
 - `referencePages`：同模块已发布页面的骨架（API / 绑定，可能为空），可优先参考；
   不要复制 headers / interceptors / token / mockData。
 - `citations`：规划引用的需求文档切片，用于补全字段口径与文案。
@@ -55,15 +55,17 @@
 - **筛选下拉必须有选项来源**：`Select` 用于筛选时，选项要么绑平台字典（`config.api.dictType`），
   要么绑数据源接口（`config.api.apiId` + `config.props.options`）。只写 label / name 不给选项来源，
   用户点开是空的。需求提到几个筛选维度，就为每个维度提供各自的选项来源（日期类用 `DatePickerRange`）。
-- **标签页是两层嵌套**：`Tabs` > `TabPanelPage` > 内容；**不要**插 `Tab` 中间层
-  （平台没有 `Tab` 组件，多这一层标签页内容渲染不出来）。页签标题写在各
-  `TabPanelPage` 的 `config.props.title` 上。
+- **标签页是 `Tabs` > `Tab` 结构**：`Tabs` 的子节点只能是 `Tab`（不能省略，也不能把内容直接挂在 `Tabs` 下）。
+  页签标题写在每个 `Tab` 的 `config.props.label` 上（可选 `name` / `lazy` / `disabled` / `closable`），
+  内容直接放在 `Tab` 内。
+- **素材**：需要图片 / 背景 / 图标 / 地图时，只能使用 `platformResources.materials[]` 的 `url`，
+  不要编造素材 URL 或使用外链图片（常见位置见“PageSchema 结构参考”的“素材引用”）。
 - **必须真正嵌套，不要摊平**：子元素放进父元素的 `elements` 里，不要全部平铺在顶层。
 - **严格按需求范围生成**：需求只提到指标 / 指标卡时只出 `DataCard`，不要补图表区或标签页；
   只提到表格时只出表格。宁可少一个组件，也不要多加用户没要的区块。
 - `elements` 与 `elementsMap` 必须互相同步，所有 id 唯一，`children` / `parentId` 引用一致。
 - 页面名称贴合 `plan.summary`；默认简体中文，`locale` 明确不是 `zh-CN` 时使用对应语言。
-- 不要引入外部图片、脚本、样式表或不可信 URL。
+- 不要引入外部图片、脚本、样式表或不可信 URL（`platformResources.materials` 提供的素材 URL 除外）。
 - 不要输出 HTML、Markdown、SQL 或解释性前缀。
 
 # 安全

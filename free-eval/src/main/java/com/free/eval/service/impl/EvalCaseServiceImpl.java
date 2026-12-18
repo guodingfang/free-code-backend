@@ -254,7 +254,16 @@ public class EvalCaseServiceImpl implements EvalCaseService {
             item.setScene(text(sample, "scene"));
         }
         if (sample.hasNonNull("moduleId")) {
-            item.setModuleId(sample.get("moduleId").asLong());
+            // Long 在前端/JSON 里通常以字符串传输（防 JS 精度丢失），不能直接 asLong()：
+            // 文本节点的 asLong() 会得到 0，题目就悄悄丢了模块归属。
+            String rawModuleId = sample.get("moduleId").asText("").trim();
+            if (StringUtils.hasText(rawModuleId)) {
+                try {
+                    item.setModuleId(Long.parseLong(rawModuleId));
+                } catch (NumberFormatException ignored) {
+                    // 非法 moduleId 不阻断面题保存；归属留空即可
+                }
+            }
         }
         if (sample.hasNonNull("prompt")) {
             item.setPrompt(text(sample, "prompt"));

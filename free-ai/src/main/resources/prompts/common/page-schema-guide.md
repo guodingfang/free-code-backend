@@ -166,6 +166,27 @@ PageSchema **没有**顶层 `metrics` 字段，不要发明。指标只用于决
 > 嵌套必须遵守组件目录的 `childTypes`：只有父组件 `childTypes` 里列出的类型才能作为子节点；
 > `DataCard`、`ChartPro` 是叶子组件，不要再往里放子元素。
 
+## 标签页结构（Tabs > Tab）
+
+平台标签页固定为 `Tabs` > `Tab` > 内容：
+
+- `Tabs` 的子节点只能是 `Tab`；不要省略 `Tab`，也不要把内容直接挂在 `Tabs` 下；
+- 页签标题写 `Tab.config.props.label`（可选 `name` / `lazy` / `disabled` / `closable`）；
+- 内容直接放在 `Tab` 内；兼容已有的 `TabPanelPage`：它只能留在 `Tab` 内，并保留 `config.props.title`。
+
+## 素材引用（materials）
+
+如果输入里有 `platformResources.materials`，它是平台物料库按需求匹配到的图片 / 图标 / JSON 素材，
+是页面素材的**唯一可信来源**：
+
+- 需要图片 / 背景 / 图标 / 地图时，从 `materials` 中选最匹配的一条，把它的 `url` 原样写入对应属性；
+  **不要**编造素材 URL，也**不要**使用外链或其它图片地址；
+- 常见写入位置：`Image.config.props.src / darkSrc`、`CardPro.config.props.titleIcon / titleIconDark`、
+  `StatValue.config.props.icon / iconDark`、`TablePro.config.props.columns[].enumOptions[].icon`、
+  `Div.config.style.backgroundImage / config.scopeStyle.backgroundImage`、
+  `MapChart.config.props.mapUrl`（JSON 地图素材）、`FullscreenButton.config.props.iconImage`；
+- 没有匹配素材时保留静态结构，在 `warnings` 中说明缺少素材，不要用假图片 URL 补。
+
 ## 参考页面（referencePages）
 
 如果输入里有 `referencePages`，它是同模块已发布页面的骨架，可优先参考：

@@ -1,0 +1,748 @@
+{
+  "schema": "agent-memory-seed/v1",
+  "module": {
+    "id": "2112373170365976578",
+    "slug": "new-energy-shaanxi",
+    "code": "newEnergyShaanxi",
+    "name": "新能源-陕西"
+  },
+  "generatedAt": "2026-12-18",
+  "source": "新能源陕西 20 个已迁移页面（test 已发布，2026-12-18 导出）",
+  "notes": "seedItems 可直接 POST /api/ai/quality/items（source=manual 创建即 active，layers/appliesTo 建议值，whenKeywords/component 需按 items/preview 调整）；seedCases 可直接 POST /api/ai/eval/cases/save（version 用当前生效题库版本）；expect 键以 GET /api/ai/eval/cases/keys 为准。",
+  "pages": [
+    {
+      "name": "首页",
+      "path": "home",
+      "pageId": "2133385192943562753",
+      "elementCount": 44,
+      "apiCount": 8,
+      "variableCount": 1,
+      "suggestedRole": "范例（大屏/地图，素材依赖多，暂不做题库）"
+    },
+    {
+      "name": "交易日历",
+      "path": "transaction-calendar",
+      "pageId": "2133402478366601218",
+      "elementCount": 47,
+      "apiCount": 4,
+      "variableCount": 7,
+      "suggestedRole": "记忆/范例来源"
+    },
+    {
+      "name": "营收总览",
+      "path": "long-term-trade/Positon-overview",
+      "pageId": "2103034169192497154",
+      "elementCount": 52,
+      "apiCount": 15,
+      "variableCount": 4,
+      "suggestedRole": "记忆/范例来源（多页签大页）"
+    },
+    {
+      "name": "中长期合约管理",
+      "path": "long-term-trade/contract-management",
+      "pageId": "2133109411654864898",
+      "elementCount": 15,
+      "apiCount": 8,
+      "variableCount": 1,
+      "suggestedRole": "记忆/范例来源"
+    },
+    {
+      "name": "中长期交易决策",
+      "path": "long-term-trade/trade-decision",
+      "pageId": "2133434836356599809",
+      "elementCount": 25,
+      "apiCount": 6,
+      "variableCount": 5,
+      "suggestedRole": "评测题 E7 + 记忆来源"
+    },
+    {
+      "name": "电价分析",
+      "path": "spot-trade/electrovalence-analysis",
+      "pageId": "2133109752660168705",
+      "elementCount": 26,
+      "apiCount": 5,
+      "variableCount": 3,
+      "suggestedRole": "评测题 E6 + 记忆来源"
+    },
+    {
+      "name": "出力分析",
+      "path": "spot-trade/output-analysis",
+      "pageId": "2133108662732525570",
+      "elementCount": 26,
+      "apiCount": 6,
+      "variableCount": 4,
+      "suggestedRole": "评测题 E5 + 记忆来源"
+    },
+    {
+      "name": "现货交易决策",
+      "path": "spot-trade/spot-trade-decision",
+      "pageId": "2133432909044551682",
+      "elementCount": 53,
+      "apiCount": 11,
+      "variableCount": 17,
+      "suggestedRole": "评测题 E8 + 记忆来源"
+    },
+    {
+      "name": "方案对比",
+      "path": "spot-trade/spot-trade-decision/comparison",
+      "pageId": "2133427489739583490",
+      "elementCount": 18,
+      "apiCount": 5,
+      "variableCount": 6,
+      "suggestedRole": "范例（隐藏跳转页，需要上下文）"
+    },
+    {
+      "name": "出清结果分析",
+      "path": "long-term-trade/clear-analysis",
+      "pageId": "2133427492923060225",
+      "elementCount": 61,
+      "apiCount": 9,
+      "variableCount": 3,
+      "suggestedRole": "记忆/范例来源"
+    },
+    {
+      "name": "中长期交易复盘",
+      "path": "trade-check/long-term-trade-check",
+      "pageId": "2133427486744850433",
+      "elementCount": 19,
+      "apiCount": 4,
+      "variableCount": 4,
+      "suggestedRole": "记忆/范例来源"
+    },
+    {
+      "name": "复盘分析",
+      "path": "trade-check/revenue-overview",
+      "pageId": "2133436689039396866",
+      "elementCount": 159,
+      "apiCount": 35,
+      "variableCount": 22,
+      "suggestedRole": "范例（最大页，高级题库候选，暂缓）"
+    },
+    {
+      "name": "结算报表",
+      "path": "trade-check/final-report",
+      "pageId": "2131242098366259201",
+      "elementCount": 27,
+      "apiCount": 7,
+      "variableCount": 4,
+      "suggestedRole": "评测题 E4"
+    },
+    {
+      "name": "复盘报告",
+      "path": "trade-check/check-report",
+      "pageId": "2133427506760069122",
+      "elementCount": 11,
+      "apiCount": 5,
+      "variableCount": 3,
+      "suggestedRole": "评测题（可选，后端接口当前 404，先 struct 模式）"
+    },
+    {
+      "name": "复盘报告-预览",
+      "path": "trade-check/preview",
+      "pageId": "2133427509805133825",
+      "elementCount": 51,
+      "apiCount": 2,
+      "variableCount": 3,
+      "suggestedRole": "范例（后端接口当前 404，暂不评测）"
+    },
+    {
+      "name": "私有数据导入",
+      "path": "private-data-management/private-data-import",
+      "pageId": "2133431499125067777",
+      "elementCount": 66,
+      "apiCount": 17,
+      "variableCount": 6,
+      "suggestedRole": "评测题 E9（可选）+ 记忆来源"
+    },
+    {
+      "name": "私有数据核对",
+      "path": "private-data-management/private-data-verification",
+      "pageId": "2130935801125150722",
+      "elementCount": 9,
+      "apiCount": 3,
+      "variableCount": 4,
+      "suggestedRole": "评测题 E3"
+    },
+    {
+      "name": "交易单元信息",
+      "path": "private-data-management/trading-unit-info",
+      "pageId": "2130935800676360194",
+      "elementCount": 10,
+      "apiCount": 3,
+      "variableCount": 5,
+      "suggestedRole": "评测题 E2"
+    },
+    {
+      "name": "机制电量",
+      "path": "private-data-management/unit-electricity",
+      "pageId": "2130935094695305217",
+      "elementCount": 9,
+      "apiCount": 6,
+      "variableCount": 7,
+      "suggestedRole": "评测题（可选）"
+    },
+    {
+      "name": "基数管理",
+      "path": "private-data-management/cardinality-management",
+      "pageId": "2133427474740752385",
+      "elementCount": 7,
+      "apiCount": 3,
+      "variableCount": 1,
+      "suggestedRole": "评测题 E1（最简单基线）"
+    }
+  ],
+  "seedItems": [
+    {
+      "seedId": "R1",
+      "title": "页面根容器规范",
+      "text": "页面根容器只用 PageContainer：showHeader:false、autoContentHeight:true、style.height 100%；标题由 Tabs 或卡片标题承担，不要额外加页头。",
+      "kind": "SCHEMA_SHAPE",
+      "layers": ["act", "plan"],
+      "appliesTo": ["page_generate", "page_generate_from_plan", "page_modify", "page_repair"],
+      "whenKeywords": ["页面", "布局"],
+      "component": null,
+      "note": "seed: 新能源陕西 20 个迁移页面归纳 2026-12-18"
+    },
+    {
+      "seedId": "R2",
+      "title": "查询卡字段宽度",
+      "text": "查询区用 SearchForm；字段直接放其子节点，字段 width 写「标签宽 + 控件宽」（如日期 266px、日期区间 286px），不要设固定 labelWidth。",
+      "kind": "REQUIREMENT",
+      "layers": ["act", "plan"],
+      "appliesTo": ["page_generate", "page_generate_from_plan", "page_modify", "page_repair"],
+      "whenKeywords": ["查询", "搜索", "筛选"],
+      "component": "SearchForm",
+      "note": "seed: 新能源陕西 20 个迁移页面归纳 2026-12-18"
+    },
+    {
+      "seedId": "R3",
+      "title": "查询卡右侧操作",
+      "text": "SearchForm 的右侧操作按钮（上一天/批量导出等）放 extra 插槽，不要和查询字段一起排在表单区。",
+      "kind": "REQUIREMENT",
+      "layers": ["act", "plan"],
+      "appliesTo": ["page_generate", "page_generate_from_plan", "page_modify", "page_repair"],
+      "whenKeywords": ["查询", "按钮"],
+      "component": "SearchForm",
+      "note": "seed: 新能源陕西 20 个迁移页面归纳 2026-12-18"
+    },
+    {
+      "seedId": "R4",
+      "title": "固定卡片内图表/表格高度",
+      "text": "固定高度卡片内的 TablePro/ChartPro 高度用 calc(100vh - 334px)（卡片头 64 + 正文上下 40），不要写死 780px，否则被卡片裁切。",
+      "kind": "REQUIREMENT",
+      "layers": ["act", "plan"],
+      "appliesTo": ["page_generate", "page_generate_from_plan", "page_modify", "page_repair"],
+      "whenKeywords": ["高度", "图表", "表格"],
+      "component": null,
+      "note": "seed: 新能源陕西 20 个迁移页面归纳 2026-12-18"
+    },
+    {
+      "seedId": "R5",
+      "title": "表格需要滚动条时设高度",
+      "text": "卡片内 TablePro 需要滚动条时必须设高度（style.height 或 props.height）；超出的行由表体内部滚动，不要靠内容撑开卡片。",
+      "kind": "REQUIREMENT",
+      "layers": ["act", "plan"],
+      "appliesTo": ["page_generate", "page_generate_from_plan", "page_modify", "page_repair"],
+      "whenKeywords": ["表格", "滚动"],
+      "component": "TablePro",
+      "note": "seed: 新能源陕西 20 个迁移页面归纳 2026-12-18"
+    },
+    {
+      "seedId": "R6",
+      "title": "表格序号/多选列",
+      "text": "TablePro 列用 columns[]；序号列 {type:'seq',title:'序号',width:70}，多选列 {type:'checkbox',width:55}。",
+      "kind": "PROP_TYPE",
+      "layers": ["act", "plan"],
+      "appliesTo": ["page_generate", "page_generate_from_plan", "page_modify", "page_repair"],
+      "whenKeywords": ["表格", "序号", "勾选"],
+      "component": "TablePro",
+      "note": "seed: 新能源陕西 20 个迁移页面归纳 2026-12-18"
+    },
+    {
+      "seedId": "R7",
+      "title": "表格空单元格默认值",
+      "text": "TablePro 空单元格默认留空；原业务要 '--' 时显式设 emptyCellText:'--'，不要默认全局填 '--'。",
+      "kind": "PROP_TYPE",
+      "layers": ["act", "plan"],
+      "appliesTo": ["page_generate", "page_generate_from_plan", "page_modify", "page_repair"],
+      "whenKeywords": ["表格"],
+      "component": "TablePro",
+      "note": "seed: 新能源陕西 20 个迁移页面归纳 2026-12-18"
+    },
+    {
+      "seedId": "R8",
+      "title": "表头两行换行",
+      "text": "表头需要两行时在列 title 里写 \\n（如 '买1\\n（价/量）'），不要用 HTML 或压缩列宽硬换行。",
+      "kind": "REQUIREMENT",
+      "layers": ["act", "plan"],
+      "appliesTo": ["page_generate", "page_generate_from_plan", "page_modify", "page_repair"],
+      "whenKeywords": ["表头"],
+      "component": "TablePro",
+      "note": "seed: 新能源陕西 20 个迁移页面归纳 2026-12-18"
+    },
+    {
+      "seedId": "R9",
+      "title": "卡片标准样式",
+      "text": "卡片用 CardPro：bodyPadding 20px、showHeaderSplitLine:false、maxContentHeight 放宽（长表 4000px 或 none）；不要给卡片外层再写 padding/border。",
+      "kind": "REQUIREMENT",
+      "layers": ["act", "plan"],
+      "appliesTo": ["page_generate", "page_generate_from_plan", "page_modify", "page_repair"],
+      "whenKeywords": ["卡片"],
+      "component": "CardPro",
+      "note": "seed: 新能源陕西 20 个迁移页面归纳 2026-12-18"
+    },
+    {
+      "seedId": "R10",
+      "title": "卡片头部工具栏",
+      "text": "CardPro 头部放工具栏时 title 留空、showSlotHeader:true，把 Flex 工具栏放进 header 插槽；正文不要重复放同一工具栏。",
+      "kind": "REQUIREMENT",
+      "layers": ["act", "plan"],
+      "appliesTo": ["page_generate", "page_generate_from_plan", "page_modify", "page_repair"],
+      "whenKeywords": ["工具栏", "头部"],
+      "component": "CardPro",
+      "note": "seed: 新能源陕西 20 个迁移页面归纳 2026-12-18"
+    },
+    {
+      "seedId": "R11",
+      "title": "图表 gridsScript 与单位",
+      "text": "ChartPro 系列配置写在 gridsScript（返回数组）；每个 grid 给 title 和 unit（双轴 [左,右]），双轴系列用 yAxis:'left'|'right'。",
+      "kind": "REQUIREMENT",
+      "layers": ["act", "plan"],
+      "appliesTo": ["page_generate", "page_generate_from_plan", "page_modify", "page_repair"],
+      "whenKeywords": ["图表", "系列"],
+      "component": "ChartPro",
+      "note": "seed: 新能源陕西 20 个迁移页面归纳 2026-12-18"
+    },
+    {
+      "seedId": "R12",
+      "title": "图表坐标轴格式",
+      "text": "ChartPro 的 yAxisLabelFormat 用 'default' 还原 ECharts 默认刻度；showZoomSlider:false 只关滑块，inside 缩放仍生效。",
+      "kind": "PROP_TYPE",
+      "layers": ["act", "plan"],
+      "appliesTo": ["page_generate", "page_generate_from_plan", "page_modify", "page_repair"],
+      "whenKeywords": ["图表", "坐标轴"],
+      "component": "ChartPro",
+      "note": "seed: 新能源陕西 20 个迁移页面归纳 2026-12-18"
+    },
+    {
+      "seedId": "R13",
+      "title": "日期变量表达式",
+      "text": "页面变量默认日期用 date.today('date') / date.offset(-1,'date') / date.addDays(...) 表达式，不要写死日期字符串；表单字段 name 用「变量名.字段名」。",
+      "kind": "DATA_BINDING",
+      "layers": ["act", "plan"],
+      "appliesTo": ["page_generate", "page_generate_from_plan", "page_modify", "page_repair"],
+      "whenKeywords": ["日期", "默认值", "变量"],
+      "component": null,
+      "note": "seed: 新能源陕西 20 个迁移页面归纳 2026-12-18"
+    },
+    {
+      "seedId": "R14",
+      "title": "接口 autoLoad 与顺序",
+      "text": "被组件绑定的接口必须 autoLoad:true；依赖接口用 autoLoadOrder 排序（单位/列表 -100 起），先查被依赖接口再查引用它的接口。",
+      "kind": "DATA_BINDING",
+      "layers": ["act", "plan"],
+      "appliesTo": ["page_generate", "page_generate_from_plan", "page_modify", "page_repair"],
+      "whenKeywords": ["接口", "自动加载"],
+      "component": null,
+      "note": "seed: 新能源陕西 20 个迁移页面归纳 2026-12-18"
+    },
+    {
+      "seedId": "R15",
+      "title": "接口空参回退",
+      "text": "接口参数列表在变量为空时回退到依赖接口首项（如 apis.units.data[0].unitName），避免首屏空参请求 400/500。",
+      "kind": "DATA_BINDING",
+      "layers": ["act", "plan"],
+      "appliesTo": ["page_generate", "page_generate_from_plan", "page_modify", "page_repair"],
+      "whenKeywords": ["接口", "参数", "空值"],
+      "component": null,
+      "note": "seed: 新能源陕西 20 个迁移页面归纳 2026-12-18"
+    },
+    {
+      "seedId": "R16",
+      "title": "首项写入变量",
+      "text": "记住接口返回首项用 variableWrites，source 支持数组下标（'0.unitName'、'0.tenantId'）；不要再用下拉 autoSelectFirst 的 onChange 触发同一接口（会重复请求）。",
+      "kind": "DATA_BINDING",
+      "layers": ["act", "plan"],
+      "appliesTo": ["page_generate", "page_generate_from_plan", "page_modify", "page_repair"],
+      "whenKeywords": ["接口", "默认", "第一项"],
+      "component": null,
+      "note": "seed: 新能源陕西 20 个迁移页面归纳 2026-12-18"
+    },
+    {
+      "seedId": "R17",
+      "title": "事件动作与行参数",
+      "text": "事件动作只有 callApi/refresh/setVariable/resetVariable/download/navigate/message；表格行按钮参数用 {{ $event.row.字段 }}。",
+      "kind": "ACTION",
+      "layers": ["act", "plan"],
+      "appliesTo": ["page_generate", "page_generate_from_plan", "page_modify", "page_repair"],
+      "whenKeywords": ["事件", "按钮"],
+      "component": null,
+      "note": "seed: 新能源陕西 20 个迁移页面归纳 2026-12-18"
+    },
+    {
+      "seedId": "R18",
+      "title": "查询/重置事件链",
+      "text": "表单查询事件先 resetVariable 页码再 callApi；重置事件重置查询变量并重载选项接口，不要直接重查主列表。",
+      "kind": "ACTION",
+      "layers": ["act", "plan"],
+      "appliesTo": ["page_generate", "page_generate_from_plan", "page_modify", "page_repair"],
+      "whenKeywords": ["查询", "重置", "事件"],
+      "component": null,
+      "note": "seed: 新能源陕西 20 个迁移页面归纳 2026-12-18"
+    },
+    {
+      "seedId": "R19",
+      "title": "颜色走样式令牌",
+      "text": "颜色一律走样式集 token：不要在组件 style 里写 --vxe-ui-* 颜色变量或十六进制色值（深色模式会失效），仅业务语义色可内联。",
+      "kind": "REQUIREMENT",
+      "layers": ["act", "plan"],
+      "appliesTo": ["page_generate", "page_generate_from_plan", "page_modify", "page_repair"],
+      "whenKeywords": ["颜色", "样式"],
+      "component": null,
+      "note": "seed: 新能源陕西 20 个迁移页面归纳 2026-12-18"
+    },
+    {
+      "seedId": "R20",
+      "title": "多页签结构",
+      "text": "多页签用 Tabs → Tab（Tab 内直接放内容）；页签标题写在 Tab 的 config.props.label，可选 name/lazy/disabled/closable；不要省略 Tab。",
+      "kind": "SCHEMA_SHAPE",
+      "layers": ["act", "plan"],
+      "appliesTo": ["page_generate", "page_generate_from_plan", "page_modify", "page_repair"],
+      "whenKeywords": ["页签", "tab"],
+      "component": "Tabs",
+      "note": "seed: 新能源陕西 20 个迁移页面归纳 2026-12-18"
+    },
+    {
+      "seedId": "R21",
+      "title": "页签面板高度",
+      "text": "TabPanelPage 设 showHeader:false、autoContentHeight:true；页签内容里要固定高度时用 calc(100vh - 230px)。",
+      "kind": "SCHEMA_SHAPE",
+      "layers": ["act", "plan"],
+      "appliesTo": ["page_generate", "page_generate_from_plan", "page_modify", "page_repair"],
+      "whenKeywords": ["页签"],
+      "component": "TabPanelPage",
+      "note": "seed: 新能源陕西 20 个迁移页面归纳 2026-12-18"
+    },
+    {
+      "seedId": "R22",
+      "title": "交易单元侧栏",
+      "text": "交易单元选择用 SideList：title:'交易单元选择'、autoSelectFirst:true；onChange 用 $event.item.raw.tenantId 写变量后再查列表。",
+      "kind": "DATA_BINDING",
+      "layers": ["act", "plan"],
+      "appliesTo": ["page_generate", "page_generate_from_plan", "page_modify", "page_repair"],
+      "whenKeywords": ["交易单元", "侧栏"],
+      "component": "SideList",
+      "note": "seed: 新能源陕西 20 个迁移页面归纳 2026-12-18"
+    },
+    {
+      "seedId": "R23",
+      "title": "CardSelect fieldsJson",
+      "text": "CardSelect 的 fieldsJson 传 JSON 字符串（如 '[{\"label\":\"方案收益（元）\",\"field\":\"monthPromote\",\"suffix\":\"元\"}]'），传数组会被当空值。",
+      "kind": "PROP_TYPE",
+      "layers": ["act", "plan"],
+      "appliesTo": ["page_generate", "page_generate_from_plan", "page_modify", "page_repair"],
+      "whenKeywords": ["方案", "卡片"],
+      "component": "CardSelect",
+      "note": "seed: 新能源陕西 20 个迁移页面归纳 2026-12-18"
+    }
+  ],
+  "seedCases": [
+    {
+      "seedId": "E1",
+      "name": "E1 基数管理",
+      "pageId": "2133427474740752385",
+      "pagePath": "private-data-management/cardinality-management",
+      "category": "基础页",
+      "scene": "page_generate",
+      "moduleId": "2112373170365976578",
+      "prompt": "做一个「基数管理」页面：顶部查询区提供选择日期（年份）和查询/重置按钮；左侧为交易单元选择，默认选中第一个交易单元；右侧展示该交易单元的基数管理表格，列为生效月份、更新时间、操作人、是否参与基数。",
+      "expect": {
+        "maxErrors": 0,
+        "forbidInventedApis": true,
+        "requiredTypes": ["PageContainer", "SearchForm", "DatePicker", "SideList", "CardPro", "TablePro"],
+        "maxChartGrids": 0,
+        "minTableColumns": 3,
+        "maxTableColumns": 5
+      },
+      "expectNotes": {
+        "requiredTypes": "迁移页骨架：根容器、查询卡、日期、侧栏、卡片、表格",
+        "maxChartGrids": "原页无图表",
+        "minTableColumns": "原页 4 列，3 为宽松下限"
+      },
+      "source": "manual",
+      "provenance": "新能源陕西已迁移页面 2133427474740752385 (private-data-management/cardinality-management)",
+      "status": "active"
+    },
+    {
+      "seedId": "E2",
+      "name": "E2 交易单元信息",
+      "pageId": "2130935800676360194",
+      "pagePath": "private-data-management/trading-unit-info",
+      "category": "基础页",
+      "scene": "page_generate",
+      "moduleId": "2112373170365976578",
+      "prompt": "做一个「交易单元信息」页面：顶部查询区按交易单元名称搜索；下方卡片顶部放三个操作按钮（全年预计上网电量、结算方式、交易单元排序），下面是交易单元表格，列为序号、交易单元名称、行政区域、类型、额定装机容量、平均厂用电率、所在节点名称、度电补贴、排序和操作，带分页。",
+      "expect": {
+        "maxErrors": 0,
+        "forbidInventedApis": true,
+        "requiredTypes": ["PageContainer", "SearchForm", "Input", "TablePro", "Button", "Pagination"],
+        "maxChartGrids": 0,
+        "minTableColumns": 8,
+        "maxTableColumns": 11
+      },
+      "expectNotes": {
+        "requiredTypes": "查询输入、表格、顶部按钮与分页",
+        "maxChartGrids": "原页无图表"
+      },
+      "source": "manual",
+      "provenance": "新能源陕西已迁移页面 2130935800676360194 (private-data-management/trading-unit-info)",
+      "status": "active"
+    },
+    {
+      "seedId": "E3",
+      "name": "E3 私有数据核对",
+      "pageId": "2130935801125150722",
+      "pagePath": "private-data-management/private-data-verification",
+      "category": "页签+双表",
+      "scene": "page_generate",
+      "moduleId": "2112373170365976578",
+      "prompt": "做一个「私有数据核对」页面：页签「数据进度」；顶部查询区选择日期；下方两张卡片分别为日数据进度、月数据进度，各一张核对表格，列为交易单元、原始功率预测、机组实际发电曲线、省内日前出清、省内实时出清、省间现货出清、月账单、操作。",
+      "expect": {
+        "maxErrors": 0,
+        "forbidInventedApis": true,
+        "requiredTypes": ["PageContainer", "Tabs", "Tab", "SearchForm", "DatePicker", "CardPro", "TablePro"],
+        "maxChartGrids": 0,
+        "minTableColumns": 7,
+        "maxTableColumns": 9
+      },
+      "expectNotes": {
+        "requiredTypes": "单个页签 + 两张卡片表格",
+        "minTableColumns": "原页 8 列",
+        "maxChartGrids": "原页无图表"
+      },
+      "source": "manual",
+      "provenance": "新能源陕西已迁移页面 2130935801125150722 (private-data-management/private-data-verification)",
+      "status": "active"
+    },
+    {
+      "seedId": "E4",
+      "name": "E4 结算报表",
+      "pageId": "2131242098366259201",
+      "pagePath": "trade-check/final-report",
+      "category": "页签+复杂分组表",
+      "scene": "page_generate",
+      "moduleId": "2112373170365976578",
+      "prompt": "做一个「结算报表」页面：两个页签「预结算单」「月结算单」。预结算单：查询区含标的日期、类型、交易单元名称、数据展现形式，右侧有「合并交易单元」开关；卡片顶部有导出数据和批量导出按钮，下方是多种结算项目的分组表头结算表格（电量、电价、电费等列）和分页。月结算单：查询区含标的日期、类型、交易单元名称；上方一张月度趋势图，下方明细表格带导出和分页。",
+      "expect": {
+        "maxErrors": 0,
+        "forbidInventedApis": true,
+        "requiredTypes": [
+          "PageContainer",
+          "Tabs",
+          "Tab",
+          "SearchForm",
+          "TablePro",
+          "Pagination",
+          "Button",
+          "Switch",
+          "ChartPro"
+        ],
+        "minTableColumns": 12,
+        "maxTableColumns": 60,
+        "maxChartGrids": 1
+      },
+      "expectNotes": {
+        "requiredTypes": "两页签、预结算分组表、开关、分页、月度图",
+        "minTableColumns": "原页预结算约 48 列分组表，先要求 12 列起",
+        "maxChartGrids": "月结算单一张趋势图"
+      },
+      "source": "manual",
+      "provenance": "新能源陕西已迁移页面 2131242098366259201 (trade-check/final-report)",
+      "status": "active"
+    },
+    {
+      "seedId": "E5",
+      "name": "E5 出力分析",
+      "pageId": "2133108662732525570",
+      "pagePath": "spot-trade/output-analysis",
+      "category": "页签+组合图+表",
+      "scene": "page_generate",
+      "moduleId": "2112373170365976578",
+      "prompt": "做一个「出力分析」页面：两个页签「准确率分析」「原始功率预测分析」。准确率分析：查询区含选择日期、类型、交易单元选择、数据展现形式；卡片内一块组合图（原始功率预测、实际出力、省内机组预计划结果、装机容量、偏差、准确率），下方「详细数据」卡片含导出按钮、7 列表格和分页。原始功率预测分析：查询区同样四字段加版本，下方一张对比图。",
+      "expect": {
+        "maxErrors": 0,
+        "forbidInventedApis": true,
+        "requiredTypes": [
+          "PageContainer",
+          "Tabs",
+          "Tab",
+          "SearchForm",
+          "DatePickerRange",
+          "Select",
+          "ChartPro",
+          "TablePro",
+          "Pagination"
+        ],
+        "maxChartGrids": 6,
+        "minTableColumns": 6,
+        "maxTableColumns": 8,
+        "requiredSeriesTypes": ["line"]
+      },
+      "expectNotes": {
+        "requiredTypes": "两页签、四个下拉、图表、明细表与分页",
+        "minTableColumns": "原页 7 列",
+        "maxChartGrids": "两页共 3 块图最多 5 grid"
+      },
+      "source": "manual",
+      "provenance": "新能源陕西已迁移页面 2133108662732525570 (spot-trade/output-analysis)",
+      "status": "active"
+    },
+    {
+      "seedId": "E6",
+      "name": "E6 电价分析",
+      "pageId": "2133109752660168705",
+      "pagePath": "spot-trade/electrovalence-analysis",
+      "category": "三页签+侧栏+图",
+      "scene": "page_generate",
+      "moduleId": "2112373170365976578",
+      "prompt": "做一个「电价分析」页面：三个页签「用户侧加权均价」「节点电价」「阻塞分析」。用户侧加权均价：查询区选择日期；卡片内电价分析图，含价格口径单选（日前>实时、实时>日前）。节点电价：查询区选择日期，左侧交易单元选择，右侧卡片电价分析图，同样有价格口径单选。阻塞分析：查询区选择日期，左侧交易单元选择，右侧一张阻塞分析日历表格（日期、状态、类型）和一张量价分析图。",
+      "expect": {
+        "maxErrors": 0,
+        "forbidInventedApis": true,
+        "requiredTypes": [
+          "PageContainer",
+          "Tabs",
+          "Tab",
+          "SearchForm",
+          "DatePickerRange",
+          "SideList",
+          "CardPro",
+          "ChartPro",
+          "TablePro",
+          "RadioButton"
+        ],
+        "minTableColumns": 3,
+        "maxTableColumns": 4,
+        "maxChartGrids": 8
+      },
+      "expectNotes": {
+        "requiredTypes": "三页签、侧栏选择、图表、日历表与价格口径单选",
+        "minTableColumns": "阻塞分析表格 3 列",
+        "maxChartGrids": "三页共 3 块图"
+      },
+      "source": "manual",
+      "provenance": "新能源陕西已迁移页面 2133109752660168705 (spot-trade/electrovalence-analysis)",
+      "status": "active"
+    },
+    {
+      "seedId": "E7",
+      "name": "E7 中长期交易决策",
+      "pageId": "2133434836356599809",
+      "pagePath": "long-term-trade/trade-decision",
+      "category": "页签+多图+多表",
+      "scene": "page_generate",
+      "moduleId": "2112373170365976578",
+      "prompt": "做一个「中长期交易决策」页面：页签「滚动交易决策」；顶部查询区为交易日期和交易单元选择；下方卡片头部有日期单选按钮组和导出数据、交易提醒、图表/表格切换按钮；主体为持仓分析和价格分析的双坐标图；下方「市场情况」表格（时段、买1至买5、卖1至卖5、装机-持仓电量、全月装机-持仓电量、分时电量、全月电量等，列头两行显示）。切换到表格视图时展示交易决策明细表（时间段、原始功率预测、持仓电量、敞口电量、日滚动成交电量及均价、日前/实时加权均价、卖一/买一、推荐交易方向等）。",
+      "expect": {
+        "maxErrors": 0,
+        "forbidInventedApis": true,
+        "requiredTypes": [
+          "PageContainer",
+          "Tabs",
+          "Tab",
+          "SearchForm",
+          "DatePicker",
+          "Select",
+          "CardPro",
+          "RadioButton",
+          "Button",
+          "ChartPro",
+          "TablePro"
+        ],
+        "minTableColumns": 12,
+        "maxTableColumns": 16,
+        "maxChartGrids": 2,
+        "requiredSeriesTypes": ["line", "bar"]
+      },
+      "expectNotes": {
+        "requiredTypes": "单页签、查询、工具栏、双图、两张表与查看切换",
+        "minTableColumns": "市场情况表 15 列、决策明细表 14 列",
+        "requiredSeriesTypes": "持仓/价格分析含折线与柱"
+      },
+      "source": "manual",
+      "provenance": "新能源陕西已迁移页面 2133434836356599809 (long-term-trade/trade-decision)",
+      "status": "active"
+    },
+    {
+      "seedId": "E8",
+      "name": "E8 现货交易决策",
+      "pageId": "2133432909044551682",
+      "pagePath": "spot-trade/spot-trade-decision",
+      "category": "查询右侧按钮+方案卡+图+表",
+      "scene": "page_generate",
+      "moduleId": "2112373170365976578",
+      "prompt": "做一个「现货交易决策」页面：顶部查询区为标的日期（默认次日）和查询/重置，右侧有上一天、下一天、方案对比按钮；左侧交易单元选择；右侧「现货日前申报」卡片内是价格分析和出力分析两张图及指标条；「推荐方案」卡片含方案卡片、应用至/批量导出按钮和方案明细表格（时段、用户侧加权价格-日前预测、机制电力、月度发侧均价、原始短期功率预测、中长期电力、中长期加权均价、调整系数、申报短期功率预测），带分页。",
+      "expect": {
+        "maxErrors": 0,
+        "forbidInventedApis": true,
+        "requiredTypes": [
+          "PageContainer",
+          "SearchForm",
+          "DatePicker",
+          "SideList",
+          "CardPro",
+          "ChartPro",
+          "CardSelect",
+          "TablePro",
+          "Button"
+        ],
+        "minTableColumns": 8,
+        "maxTableColumns": 10,
+        "maxChartGrids": 2,
+        "requiredSeriesTypes": ["line", "bar"]
+      },
+      "expectNotes": {
+        "requiredTypes": "查询卡右侧操作、方案卡片选择、双图与方案明细表",
+        "minTableColumns": "原页 9 列",
+        "maxChartGrids": "价格/出力两张图"
+      },
+      "source": "manual",
+      "provenance": "新能源陕西已迁移页面 2133432909044551682 (spot-trade/spot-trade-decision)",
+      "status": "active"
+    },
+    {
+      "seedId": "E9",
+      "name": "E9 私有数据导入",
+      "pageId": "2133431499125067777",
+      "pagePath": "private-data-management/private-data-import",
+      "category": "四页签+导入",
+      "scene": "page_generate",
+      "moduleId": "2112373170365976578",
+      "prompt": "做一个「私有数据导入」页面：四个页签「场站发电数据」「出清数据」「中长期数据」「数据同步日志」；每个页签顶部有查询区和左侧交易单元选择，右侧卡片含工具栏（模板下载/批量导入）和对应数据表格；中长期数据页签查询区支持日期类型、选择日期/日期区间、选择交易、交易周期、导入状态。",
+      "expect": {
+        "maxErrors": 0,
+        "forbidInventedApis": true,
+        "requiredTypes": [
+          "PageContainer",
+          "Tabs",
+          "Tab",
+          "SearchForm",
+          "DatePicker",
+          "SideList",
+          "CardPro",
+          "TablePro",
+          "FileImport"
+        ],
+        "minTableColumns": 7,
+        "maxTableColumns": 10
+      },
+      "expectNotes": {
+        "requiredTypes": "四页签、侧栏、卡片、表格与文件导入",
+        "minTableColumns": "场站表 8 列，取 7 宽松下限"
+      },
+      "source": "manual",
+      "provenance": "新能源陕西已迁移页面 2133431499125067777 (private-data-management/private-data-import)",
+      "status": "active"
+    }
+  ]
+}

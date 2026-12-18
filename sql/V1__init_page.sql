@@ -225,10 +225,12 @@ CREATE TABLE IF NOT EXISTS `pg_material_space` (
     `owner_name` VARCHAR(50) DEFAULT NULL COMMENT '所有者用户名快照',
     `is_default` TINYINT NOT NULL DEFAULT 0 COMMENT '是否默认空间：1 是 / 0 否（不可删除）',
     `sort` INT NOT NULL DEFAULT 0 COMMENT '排序（升序）',
+    `module_id` BIGINT DEFAULT NULL COMMENT '绑定的模块 ID（NULL=共享；默认空间恒为 NULL）',
     `deleted` TINYINT NOT NULL DEFAULT 0 COMMENT '软删除：0 正常 / 1 已删',
     `created_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT '创建时间',
     `updated_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP COMMENT '更新时间',
     PRIMARY KEY (`id`),
+    KEY `idx_material_space_module` (`module_id`),
     UNIQUE KEY `uk_material_space_code_active` ((IF(`deleted` = 0, `code`, NULL)))
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='物料空间（一级容器）';
 

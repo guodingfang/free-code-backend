@@ -36,6 +36,7 @@ public class AiProperties {
     private Variants variants = new Variants();
     private Lessons lessons = new Lessons();
     private Exemplars exemplars = new Exemplars();
+    private Materials materials = new Materials();
 
     @Data
     public static class Provider {
@@ -344,5 +345,23 @@ public class AiProperties {
         private int max = 2;
         /** 提纲段的字符上限（含标题）：几十个字符一条，超过说明拼接出了问题 */
         private int maxChars = 260;
+    }
+
+    /**
+     * 物料目录注入（图片 / 图标 / JSON）。
+     * <p>
+     * 物料来自 free-page 的共享物料库，按 {@code moduleId} 映射到空间；
+     * 只把与当前需求相关的少量素材放进 {@code platformResources.materials}。
+     */
+    @Data
+    public static class Materials {
+        /** 总开关：关掉后生成上下文不再带物料 */
+        private boolean enabled = true;
+        /** 单次最多注入的图标数 */
+        private int maxIcons = 6;
+        /** 单次最多注入的图片数 */
+        private int maxImages = 4;
+        /** 单次最多注入的 JSON 素材数 */
+        private int maxJson = 2;
     }
 }

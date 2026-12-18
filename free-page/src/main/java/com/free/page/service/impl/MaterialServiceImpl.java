@@ -93,6 +93,13 @@ public class MaterialServiceImpl implements MaterialService {
         }
         wrapper.eq(type != null, PgMaterial::getType, type)
                 .eq(dto.getSpaceId() != null, PgMaterial::getSpaceId, dto.getSpaceId());
+        if (dto.getModuleId() != null) {
+            List<Long> moduleSpaceIds = spaceService.idsForModule(dto.getModuleId());
+            if (moduleSpaceIds.isEmpty()) {
+                return PageResult.of(List.of(), 0);
+            }
+            wrapper.in(PgMaterial::getSpaceId, moduleSpaceIds);
+        }
         for (String tag : normalizeFilterTags(dto.getTags())) {
             wrapper.apply("JSON_CONTAINS(tags, JSON_QUOTE({0}))", tag);
         }

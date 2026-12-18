@@ -30,6 +30,9 @@ public class MaterialSpaceVO {
 
     private Integer sort;
 
+    @Schema(description = "绑定的模块 ID；NULL=共享（默认空间恒为空）")
+    private Long moduleId;
+
     @Schema(description = "空间下有效物料数量")
     private long materialCount;
 

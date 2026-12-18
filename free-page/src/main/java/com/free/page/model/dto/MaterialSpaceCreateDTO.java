@@ -24,4 +24,7 @@ public class MaterialSpaceCreateDTO {
 
     @Schema(description = "排序（升序，越小越靠前）", example = "0")
     private Integer sort;
+
+    @Schema(description = "绑定的模块 ID；不传/0 = 共享", example = "2112373170365976578")
+    private Long moduleId;
 }

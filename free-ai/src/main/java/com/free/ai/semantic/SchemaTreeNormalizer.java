@@ -95,9 +95,8 @@ public class SchemaTreeNormalizer {
             return warnings;
         }
 
-        // 先展开 Tab 中间层：Tab 不是注册组件（注册表里只有 Tabs / TabPanelPage），
-        // 留着它编辑器不会渲染标签页内容 —— 实测同一份 schema，删掉 Tab 层后 canvas 从 0 变 2。
-        unwrapTabLayer(nodes, elementsMap, warnings);
+        // 标签页契约：Tabs > Tab > 内容。Tab 是运行期结构节点（不是注册组件，但必须保留）；
+        // 早期版本会展开 Tab 层，导致页签内容与 Tabs 失去父子关系，这里不再这么做。
 
         // 按 childTypes 修正父级；非法子节点提升到最近的合法祖先，避免出现不存在的嵌套
         Map<String, Set<String>> allowedByType = childTypes(catalog);
@@ -148,48 +147,6 @@ public class SchemaTreeNormalizer {
         }
         warnings.add("已按 elementsMap 重建 elements 树，请复核层级");
         return warnings;
-    }
-
-    /**
-     * 展开 {@code Tab} 中间层：把它的子元素提给它的父级（通常是 {@code Tabs}），然后删掉该节点。
-     * <p>
-     * 为什么必须做：{@code Tab} **不是注册组件** —— 注册表里只有 {@code Tabs} 和 {@code TabPanelPage}。
-     * 页签内容挂在 {@code Tab} 下时编辑器不认识这一层，标签页区域渲染成空白。
-     * 实测同一个图表、同一份 api 绑定，只把 {@code Tab} 层去掉（或把图表提到
-     * {@code PageContainer} 下），canvas 就从 0 变成 2/1，三次复现。
-     * <p>
-     * 这也修正了一条历史错误约定：早期为消除 {@code CHILD_TYPE} 错误，让模型输出
-     * 「{@code Tabs > Tab > TabPanelPage}」三层并自动补 {@code Tab}，方向是错的。
-     * 正确结构是两层：{@code Tabs > TabPanelPage}，页签标题取面板的 {@code config.props.title}。
-     */
-    private void unwrapTabLayer(Map<String, ObjectNode> nodes, JsonNode elementsMap,
-                               List<String> warnings) {
-        List<ObjectNode> tabNodes = new ArrayList<>();
-        for (ObjectNode node : nodes.values()) {
-            if ("Tab".equals(text(node, "type"))) {
-                tabNodes.add(node);
-            }
-        }
-        if (tabNodes.isEmpty()) {
-            return;
-        }
-        for (ObjectNode tab : tabNodes) {
-            String tabId = text(tab, "id");
-            String grandParent = text(tab, "parentId");
-            for (ObjectNode node : nodes.values()) {
-                if (tabId.equals(text(node, "parentId"))) {
-                    // 子元素（TabPanelPage）直接挂到 Tab 的原父级（Tabs）上
-                    node.put("parentId", StringUtils.hasText(grandParent) ? grandParent : "");
-                }
-            }
-            nodes.remove(tabId);
-            // elementsMap 里也要删：它和 elements 必须一致，否则一致性校验会报错
-            if (elementsMap instanceof ObjectNode mapNode) {
-                mapNode.remove(tabId);
-            }
-            warnings.add("已展开 Tab 中间层（" + tabId + "）：Tab 不是注册组件，"
-                    + "页签内容应直接挂在 Tabs 下的 TabPanelPage 里");
-        }
     }
 
     private void fixChildTypes(Map<String, ObjectNode> nodes, Map<String, Set<String>> allowedByType,

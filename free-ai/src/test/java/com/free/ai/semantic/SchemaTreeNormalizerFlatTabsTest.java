@@ -14,29 +14,24 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 /**
  * 标签页结构的确定性归位。
  * <p>
- * 平台**没有 `Tab` 组件** —— 注册表里只有 `Tabs` 和 `TabPanelPage`。
- * 正确结构是两层：{@code Tabs > TabPanelPage > 内容}，页签标题取面板的
- * {@code config.props.title}。
+ * 平台契约是 {@code Tabs > Tab > 内容}：{@code Tab} 是运行期结构节点（pg_component
+ * 没有对应行，但 {@code Tabs.childTypes} 明确允许 Tab），必须保留，不能展开删除。
  * <p>
- * 历史教训：曾经为了让校验器不报 {@code CHILD_TYPE}，约定成
- * 「{@code Tabs > Tab > TabPanelPage}」三层并自动补 `Tab` 节点，
- * 结果模型照做、校验全绿，但**编辑器渲染不出标签页内容**。
- * 实测同一份 schema 只删掉 `Tab` 层（或把图表提到 `PageContainer` 下），
- * canvas 就从 0 变成 2/1，三次复现。所以这里既要求「扁平输出能归位」，
- * 也要求「旧的 Tab 层会被主动展开」。
+ * 迁移页（新能源-陕西）的 E4/E6 页面就是 {@code Tabs > Tab > 内容}，E7 在 Tab 下还有
+ * {@code TabPanelPage}；生成侧与参考页都按这个结构对齐。
  */
 class SchemaTreeNormalizerFlatTabsTest {
 
     private final ObjectMapper mapper = new ObjectMapper();
     private final SchemaTreeNormalizer normalizer = new SchemaTreeNormalizer();
 
-    /** 最小组件目录：只声明本用例关心的父子关系 */
+    /** 最小组件目录：只声明本用例关心的父子关系（与真实目录一致，不登记 Tab 组件） */
     private JsonNode catalog() throws Exception {
         return mapper.readTree("""
                 [
-                  {"type": "PageContainer", "childTypes": ["SearchForm", "Tabs", "TablePro", "Div"]},
+                  {"type": "PageContainer", "childTypes": ["SearchForm", "Tabs", "TabPanelPage", "TablePro", "Div"]},
                   {"type": "SearchForm", "childTypes": ["Select", "DatePickerRange"]},
-                  {"type": "Tabs", "childTypes": ["TabPanelPage"]},
+                  {"type": "Tabs", "childTypes": ["Tab"]},
                   {"type": "TabPanelPage", "childTypes": ["ChartPro", "TablePro"]},
                   {"type": "ChartPro", "childTypes": []},
                   {"type": "TablePro", "childTypes": []},
@@ -77,85 +72,20 @@ class SchemaTreeNormalizerFlatTabsTest {
     }
 
     @Test
-    void movesFlatPanelUnderSiblingTabs() throws Exception {
-        // 扁平：Tabs 与 TabPanelPage 都挂在根下
+    void movesFlatTabUnderSiblingTabs() throws Exception {
+        // 扁平：Tabs 与 Tab 都挂在根下（Tab 下已有内容）
         JsonNode schema = mapper.readTree("""
                 {
                   "elements": [
                     {"id": "root", "type": "PageContainer"},
                     {"id": "tabs", "type": "Tabs"},
-                    {"id": "panel1", "type": "TabPanelPage"},
-                    {"id": "chart1", "type": "ChartPro"}
+                    {"id": "tab1", "type": "Tab"}
                   ],
                   "elementsMap": {
                     "root":   {"id": "root",   "type": "PageContainer"},
-                    "tabs":   {"id": "tabs",   "type": "Tabs",          "parentId": "root"},
-                    "panel1": {"id": "panel1", "type": "TabPanelPage",  "parentId": "root"},
-                    "chart1": {"id": "chart1", "type": "ChartPro",      "parentId": "root"}
-                  }
-                }
-                """);
-
-        normalizer.normalize(schema, catalog());
-        JsonNode tree = root(schema);
-
-        // chart1 留在根下：ChartPro 的合法父级有 TabPanelPage 和 Div 两种，无法判定归属，
-        // 不替模型做主（真实目录里 PageContainer 也确实允许 ChartPro）。
-        assertEquals(List.of("tabs", "chart1"), childrenOf(tree, "root"),
-                "根下应留 Tabs 与无法判定的 ChartPro");
-        assertEquals(List.of("panel1"), childrenOf(tree, "tabs"),
-                "TabPanelPage 必须挂到 Tabs 下（两层，不要再插 Tab）");
-
-        assertEquals("tabs", schema.path("elementsMap").path("panel1").path("parentId").asText(),
-                "map 里的 parentId 也要同步");
-    }
-
-    @Test
-    void keepsMultiplePanelsInOrder() throws Exception {
-        JsonNode schema = mapper.readTree("""
-                {
-                  "elements": [
-                    {"id": "root", "type": "PageContainer"},
-                    {"id": "tabs", "type": "Tabs"},
-                    {"id": "panel_a", "type": "TabPanelPage"},
-                    {"id": "panel_b", "type": "TabPanelPage"}
-                  ],
-                  "elementsMap": {
-                    "root":    {"id": "root",    "type": "PageContainer"},
-                    "tabs":    {"id": "tabs",    "type": "Tabs",         "parentId": "root"},
-                    "panel_a": {"id": "panel_a", "type": "TabPanelPage", "parentId": "root"},
-                    "panel_b": {"id": "panel_b", "type": "TabPanelPage", "parentId": "root"}
-                  }
-                }
-                """);
-
-        normalizer.normalize(schema, catalog());
-        JsonNode tree = root(schema);
-
-        assertEquals(List.of("panel_a", "panel_b"), childrenOf(tree, "tabs"),
-                "两个面板都挂到同一个 Tabs 下，且保持文档顺序（顺序就是页签顺序）");
-    }
-
-    @Test
-    void leavesCorrectTwoLayerNestingUntouched() throws Exception {
-        JsonNode schema = mapper.readTree("""
-                {
-                  "elements": [
-                    {"id": "root", "type": "PageContainer", "elements": [
-                      {"id": "tabs", "type": "Tabs", "elements": [
-                        {"id": "panel1", "type": "TabPanelPage", "elements": [
-                          {"id": "chart1", "type": "ChartPro"},
-                          {"id": "table1", "type": "TablePro"}
-                        ]}
-                      ]}
-                    ]}
-                  ],
-                  "elementsMap": {
-                    "root":   {"id": "root",   "type": "PageContainer"},
-                    "tabs":   {"id": "tabs",   "type": "Tabs",         "parentId": "root"},
-                    "panel1": {"id": "panel1", "type": "TabPanelPage", "parentId": "tabs"},
-                    "chart1": {"id": "chart1", "type": "ChartPro",     "parentId": "panel1"},
-                    "table1": {"id": "table1", "type": "TablePro",     "parentId": "panel1"}
+                    "tabs":   {"id": "tabs",   "type": "Tabs", "parentId": "root"},
+                    "tab1":   {"id": "tab1",   "type": "Tab",  "parentId": "root"},
+                    "chart1": {"id": "chart1", "type": "ChartPro", "parentId": "tab1"}
                   }
                 }
                 """);
@@ -164,16 +94,47 @@ class SchemaTreeNormalizerFlatTabsTest {
         JsonNode tree = root(schema);
 
         assertEquals(List.of("tabs"), childrenOf(tree, "root"));
-        assertEquals(List.of("panel1"), childrenOf(tree, "tabs"));
-        assertEquals(List.of("chart1", "table1"), childrenOf(tree, "panel1"),
-                "内容不能被搬运或丢失");
+        assertEquals(List.of("tab1"), childrenOf(tree, "tabs"),
+                "扁平 Tab 必须挂到 Tabs 下（Tabs 的子节点只能是 Tab）");
+        assertEquals("tabs", schema.path("elementsMap").path("tab1").path("parentId").asText());
+        assertFalse(find(tree, "chart1").isMissingNode(), "Tab 里的内容不能丢");
     }
 
-    /**
-     * 旧的「三层」结构会被展开：{@code Tab} 不是注册组件，留着它编辑器不渲染页签内容。
-     */
     @Test
-    void unwrapsLegacyTabLayer() throws Exception {
+    void keepsTabWithDirectContent() throws Exception {
+        JsonNode schema = mapper.readTree("""
+                {
+                  "elements": [
+                    {"id": "root", "type": "PageContainer", "elements": [
+                      {"id": "tabs", "type": "Tabs", "elements": [
+                        {"id": "tab1", "type": "Tab", "elements": [
+                          {"id": "chart1", "type": "ChartPro"},
+                          {"id": "table1", "type": "TablePro"}
+                        ]}
+                      ]}
+                    ]}
+                  ],
+                  "elementsMap": {
+                    "root":   {"id": "root",   "type": "PageContainer"},
+                    "tabs":   {"id": "tabs",   "type": "Tabs",      "parentId": "root"},
+                    "tab1":   {"id": "tab1",   "type": "Tab",       "parentId": "tabs"},
+                    "chart1": {"id": "chart1", "type": "ChartPro",  "parentId": "tab1"},
+                    "table1": {"id": "table1", "type": "TablePro",  "parentId": "tab1"}
+                  }
+                }
+                """);
+
+        normalizer.normalize(schema, catalog());
+        JsonNode tree = root(schema);
+
+        assertEquals(List.of("tabs"), childrenOf(tree, "root"));
+        assertEquals(List.of("tab1"), childrenOf(tree, "tabs"));
+        assertEquals(List.of("chart1", "table1"), childrenOf(tree, "tab1"),
+                "Tabs > Tab > 内容的层级必须保持，Tab 不能被展开删除");
+    }
+
+    @Test
+    void keepsTabPanelPageInsideTab() throws Exception {
         JsonNode schema = mapper.readTree("""
                 {
                   "elements": [
@@ -200,12 +161,10 @@ class SchemaTreeNormalizerFlatTabsTest {
         normalizer.normalize(schema, catalog());
         JsonNode tree = root(schema);
 
-        assertTrue(find(tree, "tab1").isMissingNode(), "Tab 层必须被删掉");
-        assertTrue(schema.path("elementsMap").path("tab1").isMissingNode(),
-                "elementsMap 里的 Tab 也要清掉，否则一致性检查会报错");
-        assertEquals(List.of("panel1"), childrenOf(tree, "tabs"), "面板直接挂到 Tabs 下");
-        assertEquals(List.of("chart1"), childrenOf(tree, "panel1"), "图表不能丢");
-        assertEquals("tabs", schema.path("elementsMap").path("panel1").path("parentId").asText());
+        assertEquals(List.of("tab1"), childrenOf(tree, "tabs"));
+        assertEquals(List.of("panel1"), childrenOf(tree, "tab1"));
+        assertEquals(List.of("chart1"), childrenOf(tree, "panel1"), "内容不能被搬运或丢失");
+        assertTrue(schema.path("elementsMap").has("tab1"), "Tab 层必须保留");
     }
 
     @Test

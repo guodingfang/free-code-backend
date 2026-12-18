@@ -19,6 +19,10 @@ public class MaterialListDTO extends GenericListDTO {
     @Schema(description = "空间 ID 筛选；不传返回全部空间")
     private Long spaceId;
 
+    /** 模块筛选：可取该模块绑定的空间 + 默认共享空间；不传返回全部空间 */
+    @Schema(description = "模块 ID 筛选；传入时只返回该模块绑定的空间与默认空间")
+    private Long moduleId;
+
     /** 标签筛选（多标签 AND：物料必须同时包含这些标签） */
     @Schema(description = "标签筛选（AND 语义）", example = "[\"新能源\",\"深色\"]")
     private List<String> tags;
