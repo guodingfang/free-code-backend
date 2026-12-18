@@ -184,22 +184,34 @@ public class MaterialCatalogClient {
     }
 
     /**
-     * 相关度：需求与「物料名称 / 标签」的 2-gram 重叠。名称命中权重高于标签。
+     * 相关度：标签必须完整出现在需求里（避免「交易单元」误命中「交易日历」这种普通词切分歧义），
+     * 名称支持整名命中或至少 2 个 2-gram 重叠。
      */
     private static int score(String message, MaterialItem item) {
-        Set<String> query = bigrams(message);
-        if (query.isEmpty()) {
-            return 0;
-        }
-        Set<String> name = bigrams(item.name());
-        Set<String> tags = bigrams(String.join(" ", item.tags()));
+        String query = message.toLowerCase(Locale.ROOT);
         int score = 0;
-        for (String bg : query) {
-            if (name.contains(bg)) {
-                score += 3;
+        if (item.tags() != null) {
+            for (String tag : item.tags()) {
+                String normalized = tag == null ? "" : tag.trim().toLowerCase(Locale.ROOT);
+                if (normalized.length() >= 2 && query.contains(normalized)) {
+                    score += 20 + normalized.length();
+                }
             }
-            if (tags.contains(bg)) {
-                score += 2;
+        }
+        String name = item.name() == null ? "" : item.name().trim().toLowerCase(Locale.ROOT);
+        if (name.length() >= 2 && query.contains(name)) {
+            score += 40;
+        } else if (!name.isEmpty()) {
+            Set<String> queryBigrams = bigrams(message);
+            Set<String> nameBigrams = bigrams(name);
+            int shared = 0;
+            for (String bg : queryBigrams) {
+                if (nameBigrams.contains(bg)) {
+                    shared++;
+                }
+            }
+            if (shared >= 2) {
+                score += shared * 3;
             }
         }
         return score;

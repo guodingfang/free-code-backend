@@ -361,7 +361,8 @@ expect：`{ "maxErrors":0, "forbidInventedApis":true, "requiredTypes":["PageCont
 
 - free-ai 的 `MaterialCatalogClient` 调 free-page `/api/materials/list`（带 `moduleId`、分页 200），
   只取 `image / icon / json` 且 `url` 含 `/api/materials/asset?` 的物料；
-  按需求与「名称 / 标签」的 2-gram 相关度选，配额 `icon 6 / image 4 / json 2`（`ai.materials.*`）。
+  标签必须完整出现在需求中、名称整名命中或至少共享 2 个 2-gram（避免「交易单元」误命中「交易日历」），
+  配额 `icon 6 / image 4 / json 2`（`ai.materials.*`）。
 - `PlatformResourceCatalog` 输出 `platformResources.materials[{name,type,url,tags,width,height}]`；
   模块为空、无匹配、上游失败都降级为空列表，不阻塞生成。
 - 提示词已改：`page-generate` / `page-generate-from-plan` / `page-modify` 的输入说明与引用约束，
@@ -400,9 +401,27 @@ expect：`{ "maxErrors":0, "forbidInventedApis":true, "requiredTypes":["PageCont
   旧 `v1-2026-12-02` 保留为历史。
 - **物料**：上述 9.1–9.3 的后端实现与测试完成；`Tabs > Tab` 契约、`eval/case` 字符串 `moduleId` 解析也已修。
 
+**首轮评测（2026-12-18，9 题，`mode=struct`，`repeat=1`）**：
+
+| | 基线 `lessonMode=off` | 实验 `lessonMode=auto` |
+|---|---|---|
+| runId | `2026-12-18-150241` | `2026-12-18-151443` |
+| usable | **7 / 9（78%）** | **8 / 9（89%）** |
+| 需求符合率 | **0.879** | **0.932（+0.053）** |
+| 失败 | E6 `SCHEMA_SHAPE`（缺 `elementsMap`）、E7 `parseOk=false` | E4 `parseOk=false`（109s，单题复跑 auto 通过） |
+| compare | fixed `[E6, E7]`，regressed `[E4]`，`verdict=worse`（规则：只要有 regressed 即 worse） | |
+
+> E4 单独以 `auto` 复跑（`2026-12-18-152731`，1 题）为 `usable=true`、
+> `schemaValid=true`、仅 `minTableColumns` 观察项，说明该次回归更像生成长输出解析的偶发失败，
+> 而非规则内容导致。复跑与取消的探索 run 结果已清理，趋势里只保留两条正式 run。
+> `verdict=worse` 是「任何回归都判 worse」的保守口径，不能据此认定规则有害。
+> 实验轮注入到的规则：R1/R2/R3/R4/R6/R9/R11/R13/R14/R20/R22/R23 + 两条既有规则（按注入次数轮转）。
+> 评测失败自动生成了 4 条 `auto-eval` 待处理记忆（同一文案），未激活，等人审。
+
 待办：
 
-- 跑 `lessonMode=off` 基线 vs `auto` 对照，记录 `regression/compare`、`cases/health`、`items/usages`。
+- 观察 `cases/health`（当前 12 道含 v1 的 2 道：3 道 `too_easy`）；针对 E4 的 parse 失败再复跑 1–2 次确认。
+- 人审评测失败自动生成的 4 条 `pending` 记忆（重复文案）；确认是否合并/忽略。
 - `items/effects` 回写；物料使用率指标（`materialRefCount` 等）尚未加。
 - 前端物料空间编辑页需要展示/编辑 `moduleId`（后端字段已就绪）。
 

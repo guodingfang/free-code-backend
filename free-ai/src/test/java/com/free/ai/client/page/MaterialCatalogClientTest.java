@@ -86,4 +86,18 @@ class MaterialCatalogClientTest {
 
         assertThat(client.findRelevant("天气页面", 123L)).isEmpty();
     }
+
+    @Test
+    void doesNotMatchGenericWordInsideLongerTag() {
+        when(restTemplate.postForObject(anyString(), any(HttpEntity.class), eq(String.class)))
+                .thenReturn("""
+                        {"code":0,"data":{"total":1,"list":[
+                          {"name":"天气图标-阵雪","type":"icon","url":"/api/materials/asset?key=a",
+                           "tags":["交易日历","天气","图标"]}
+                        ]}}
+                        """);
+
+        // 「交易单元」只是包含了「交易」二字，不应命中「交易日历」素材
+        assertThat(client.findRelevant("做一个交易单元列表页", 123L)).isEmpty();
+    }
 }
