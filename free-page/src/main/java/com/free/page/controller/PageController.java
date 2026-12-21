@@ -21,9 +21,11 @@ import com.free.page.model.vo.PageBootstrapVO;
 import com.free.page.model.vo.PageEnvVO;
 import com.free.page.model.vo.PageMetaVO;
 import com.free.page.model.vo.PageVersionVO;
+import com.free.page.model.vo.PublishedMenuVO;
 import com.free.page.model.vo.PublishedPageVO;
 import com.free.page.service.PageBootstrapService;
 import com.free.page.service.PageAclService;
+import com.free.page.service.PagePublicMenuService;
 import com.free.page.service.PagePublicService;
 import com.free.page.service.PageService;
 import io.swagger.v3.oas.annotations.Operation;
@@ -51,6 +53,7 @@ public class PageController {
     private final PageService pageService;
     private final PageBootstrapService pageBootstrapService;
     private final PagePublicService pagePublicService;
+    private final PagePublicMenuService pagePublicMenuService;
     private final PageAclService pageAclService;
 
     @Operation(summary = "页面列表", description = "分页查询页面列表，支持按名称/状态/模块/访问路径筛选")
@@ -107,6 +110,18 @@ public class PageController {
                     "必须提供 id，或同时提供 moduleSlug 与 path");
         }
         return R.ok(pagePublicService.publishedByPath(moduleSlug, path, env));
+    }
+
+    @Operation(summary = "模块页面菜单",
+            description = "渲染器父应用左侧菜单：只返回页面 id / name / path / microAppEnabled，不含任何页面内容。"
+                    + "env 缺省 prod；prod 为已部署页面（匿名），dev 为工作副本（未发布也算），"
+                    + "test / pre 为对应环境有部署指针的页面；dev / test / pre 需登录。"
+                    + "模块不存在返回 1404；moduleSlug 缺失返回 1001。")
+    @SecurityRequirements
+    @GetMapping("/published/menu")
+    public R<PublishedMenuVO> publishedMenu(@RequestParam(required = false) String moduleSlug,
+                                            @RequestParam(required = false) String env) {
+        return R.ok(pagePublicMenuService.menu(moduleSlug, env));
     }
 
     @Operation(summary = "设置页面访问路径",

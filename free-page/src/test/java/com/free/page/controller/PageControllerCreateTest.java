@@ -4,6 +4,7 @@ import com.free.common.exception.BusinessException;
 import com.free.page.model.dto.PageCreateDTO;
 import com.free.page.service.PageAclService;
 import com.free.page.service.PageBootstrapService;
+import com.free.page.service.PagePublicMenuService;
 import com.free.page.service.PagePublicService;
 import com.free.page.service.PageService;
 import org.junit.jupiter.api.Test;
@@ -20,9 +21,10 @@ class PageControllerCreateTest {
     private final PageService pageService = mock(PageService.class);
     private final PageBootstrapService bootstrapService = mock(PageBootstrapService.class);
     private final PagePublicService publicService = mock(PagePublicService.class);
+    private final PagePublicMenuService menuService = mock(PagePublicMenuService.class);
     private final PageAclService aclService = mock(PageAclService.class);
     private final PageController controller =
-            new PageController(pageService, bootstrapService, publicService, aclService);
+            new PageController(pageService, bootstrapService, publicService, menuService, aclService);
 
     @Test
     void createWithoutModuleIdIsRejected() {
