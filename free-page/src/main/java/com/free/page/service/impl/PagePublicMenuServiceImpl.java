@@ -14,12 +14,14 @@ import com.free.page.model.vo.ModuleVO;
 import com.free.page.model.vo.PublishedMenuModuleVO;
 import com.free.page.model.vo.PublishedMenuPageVO;
 import com.free.page.model.vo.PublishedMenuVO;
+import com.free.page.model.entity.PgStyleSet;
 import com.free.page.repository.PageSchemaRepository;
 import com.free.page.repository.PageSchemaVersionRepository;
 import com.free.page.service.ModuleService;
 import com.free.page.service.PagePublicMenuService;
 import com.free.page.util.PageEnvSupport;
 import com.free.page.util.PagePathSupport;
+import com.free.page.service.support.PageAggregationSupport;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
@@ -53,6 +55,7 @@ public class PagePublicMenuServiceImpl implements PagePublicMenuService {
     private final PgPageEnvMapper pageEnvMapper;
     private final PageSchemaRepository schemaRepository;
     private final PageSchemaVersionRepository schemaVersionRepository;
+    private final PageAggregationSupport aggregationSupport;
 
     @Override
     public PublishedMenuVO menu(String moduleSlug, String env) {
@@ -82,6 +85,8 @@ public class PagePublicMenuServiceImpl implements PagePublicMenuService {
                 .sorted(menuOrder())
                 .toList();
         Map<Long, Boolean> microAppEnabled = loadMicroAppEnabled(visible, targetEnv, pointersByPage);
+        // 模块关联的样式集（完整 tokens，含 __mode），与 /pages/published 同源、同顺序
+        List<PgStyleSet> styleSets = aggregationSupport.loadStyleSets(module);
 
         List<PublishedMenuPageVO> rows = new ArrayList<>();
         for (PgPage page : visible) {
@@ -101,9 +106,22 @@ public class PagePublicMenuServiceImpl implements PagePublicMenuService {
                         .id(module.getId())
                         .slug(moduleSlugOf(module, moduleSlug))
                         .name(module.getName())
+                        .styleSetIds(styleSetIdsOf(module))
                         .build())
+                .styleSets(styleSets)
                 .pages(rows)
                 .build();
+    }
+
+    /** 模块 styleSetIds 转字符串数组（雪花 id 在 JSON 里按字符串传，与 styleSets[].id 对齐）。 */
+    private static List<String> styleSetIdsOf(ModuleVO module) {
+        if (module.getStyleSetIds() == null) {
+            return List.of();
+        }
+        return module.getStyleSetIds().stream()
+                .filter(Objects::nonNull)
+                .map(String::valueOf)
+                .toList();
     }
 
     /** 页面所属环境的定义与 /pages/published 保持一致。 */

@@ -1,5 +1,6 @@
 package com.free.page.model.vo;
 
+import com.free.page.model.entity.PgStyleSet;
 import lombok.Builder;
 import lombok.Data;
 
@@ -15,5 +16,10 @@ import java.util.List;
 public class PublishedMenuVO {
 
     private PublishedMenuModuleVO module;
+    /**
+     * 模块关联的样式集（含完整 tokens，含 {@code __mode}），按 {@code module.styleSetIds}
+     * 的顺序返回；不含未关联到本模块的全量样式集。前端只用 enabled 项并据此排序。
+     */
+    private List<PgStyleSet> styleSets;
     private List<PublishedMenuPageVO> pages;
 }

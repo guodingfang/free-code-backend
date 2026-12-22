@@ -10,12 +10,14 @@ import com.free.page.model.document.PageSchemaDoc;
 import com.free.page.model.document.PageSchemaVersionDoc;
 import com.free.page.model.entity.PgPage;
 import com.free.page.model.entity.PgPageEnv;
+import com.free.page.model.entity.PgStyleSet;
 import com.free.page.model.vo.ModuleVO;
 import com.free.page.model.vo.PublishedMenuPageVO;
 import com.free.page.model.vo.PublishedMenuVO;
 import com.free.page.repository.PageSchemaRepository;
 import com.free.page.repository.PageSchemaVersionRepository;
 import com.free.page.service.impl.PagePublicMenuServiceImpl;
+import com.free.page.service.support.PageAggregationSupport;
 import org.apache.ibatis.builder.MapperBuilderAssistant;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeAll;
@@ -59,6 +61,7 @@ class PagePublicMenuServiceTest {
     @Mock private PgPageEnvMapper pageEnvMapper;
     @Mock private PageSchemaRepository schemaRepository;
     @Mock private PageSchemaVersionRepository schemaVersionRepository;
+    @Mock private PageAggregationSupport aggregationSupport;
 
     @InjectMocks private PagePublicMenuServiceImpl service;
 
@@ -200,5 +203,35 @@ class PagePublicMenuServiceTest {
         assertThatThrownBy(() -> service.menu(" ", "prod"))
                 .isInstanceOf(BusinessException.class)
                 .extracting("code").isEqualTo(1001);
+    }
+
+    @Test
+    void menuIncludesModuleStyleSetsWithTokensAndOrderedIds() {
+        ModuleVO vo = ModuleVO.builder()
+                .id("10").slug("new-energy-shaanxi").name("新能源-陕西")
+                .styleSetIds(List.of(2L, 1L))
+                .build();
+        when(moduleService.getBySlug("new-energy-shaanxi")).thenReturn(vo);
+        when(pageMapper.selectList(any())).thenReturn(List.of());
+
+        PgStyleSet first = new PgStyleSet();
+        first.setId(2L);
+        first.setCode("shanxi_classic_blue");
+        first.setName("陕西经典蓝");
+        first.setStatus(1);
+        Map<String, Object> tokens = new HashMap<>();
+        tokens.put("--primary-color", "#3185DC");
+        tokens.put("__mode", "light");
+        first.setTokens(tokens);
+        when(aggregationSupport.loadStyleSets(vo)).thenReturn(List.of(first));
+
+        PublishedMenuVO menu = service.menu("new-energy-shaanxi", "prod");
+
+        assertThat(menu.getModule().getStyleSetIds()).containsExactly("2", "1");
+        assertThat(menu.getStyleSets()).hasSize(1);
+        assertThat(menu.getStyleSets().get(0).getId()).isEqualTo(2L);
+        assertThat(menu.getStyleSets().get(0).getTokens())
+                .containsEntry("--primary-color", "#3185DC")
+                .containsEntry("__mode", "light");
     }
 }
