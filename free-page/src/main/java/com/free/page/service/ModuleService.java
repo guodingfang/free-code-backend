@@ -30,6 +30,13 @@ public interface ModuleService {
     ModuleVO setMaterialSpaces(Long moduleId, List<String> spaceIds);
 
     /**
+     * 全量替换模块关联的样式集（原子）。空列表 = 解除全部关联；顺序即优先级。
+     * <p>
+     * 服务端一次校验模块与样式集存在性并保存，避免前端「读-改-写」的并发覆盖。
+     */
+    ModuleVO setStyleSets(Long moduleId, List<String> styleSetIds);
+
+    /**
      * 按 URL 段（slug）查模块，不存在时抛 1404。
      * <p>
      * 供公开接口「按模块 + 路径访问页面」使用；渲染器拿到的模块段是 kebab，

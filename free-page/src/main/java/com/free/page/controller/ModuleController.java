@@ -2,9 +2,11 @@ package com.free.page.controller;
 
 import com.free.common.core.R;
 import com.free.common.dto.IdDTO;
+import com.free.common.security.RequirePerm;
 import com.free.common.validation.UpdateGroup;
 import com.free.page.model.dto.ModuleCreateDTO;
 import com.free.page.model.dto.ModuleMaterialSpacesDTO;
+import com.free.page.model.dto.ModuleStyleSetsDTO;
 import com.free.page.model.dto.ModuleUpdateDTO;
 import com.free.page.model.vo.ModuleVO;
 import com.free.page.service.ModuleService;
@@ -49,6 +51,7 @@ public class ModuleController {
     }
 
     @Operation(summary = "更新模块", description = "更新模块信息")
+    @RequirePerm("module:update")
     @PostMapping("/update")
     public R<ModuleVO> update(@Validated(UpdateGroup.class) @RequestBody ModuleUpdateDTO dto) {
         return R.ok(moduleService.update(dto.getId(), dto));
@@ -57,9 +60,19 @@ public class ModuleController {
     @Operation(summary = "设置模块关联的物料空间",
             description = "全量替换模块的关联空间；spaceIds 为空数组表示解除全部关联；"
                     + "默认空间不可关联（1200）；空间不存在（1001）；返回更新后的模块（含 materialSpaceIds）")
+    @RequirePerm("module:update")
     @PostMapping("/material-spaces")
     public R<ModuleVO> setMaterialSpaces(@Valid @RequestBody ModuleMaterialSpacesDTO dto) {
         return R.ok(moduleService.setMaterialSpaces(dto.getModuleId(), dto.getSpaceIds()));
+    }
+
+    @Operation(summary = "设置模块关联的样式集",
+            description = "全量替换模块的 styleSetIds（原子；顺序即优先级，越靠后越高）；"
+                    + "样式集不存在（1100）；返回更新后的模块（含 styleSetIds）")
+    @RequirePerm("module:update")
+    @PostMapping("/style-sets")
+    public R<ModuleVO> setStyleSets(@Valid @RequestBody ModuleStyleSetsDTO dto) {
+        return R.ok(moduleService.setStyleSets(dto.getModuleId(), dto.getStyleSetIds()));
     }
 
     @Operation(summary = "删除模块", description = "逻辑删除模块")

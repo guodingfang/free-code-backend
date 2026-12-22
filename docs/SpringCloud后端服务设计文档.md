@@ -767,7 +767,7 @@ erDiagram
 
 **模板 /api/templates**：列表(`POST /list`，`GenericListDTO` 含 page/pageSize/keyword/moduleId)、新建(`POST /create`，`TemplateCreateDTO` 含 name/schema)、详情(`GET /detail`，params 含 id，含 schema)、更新(`POST /update`，`TemplateUpdateDTO`)、删除(`POST /delete`，`IdDTO`)、`POST /create-page`（`TemplateCreatePageDTO` 含 id/name → PageMeta）。
 
-**模块 /api/modules**：列表(`POST /list`)、新建(`POST /create`，`ModuleCreateDTO`)、详情(`GET /detail`，params 含 id)、更新(`POST /update`，`ModuleUpdateDTO`)、删除(`POST /delete`，`IdDTO`)、设置关联物料空间(`POST /material-spaces`，`{moduleId, spaceIds}`)。字段含 `envs/styleSetIds/defaultDictScopes`；`ModuleVO` 新增 `materialSpaceIds`（字符串数组），`ModuleCreateDTO/UpdateDTO` 可传 `materialSpaceIds` 全量替换（不传不改）。
+**模块 /api/modules**：列表(`POST /list`)、新建(`POST /create`，`ModuleCreateDTO`)、详情(`GET /detail`，params 含 id)、更新(`POST /update`，`ModuleUpdateDTO`，需 `module:update`)、删除(`POST /delete`，`IdDTO`)、设置关联物料空间(`POST /material-spaces`，`{moduleId, spaceIds}`，需 `module:update`)、设置关联样式集(`POST /style-sets`，`{moduleId, styleSetIds}`，需 `module:update`)。字段含 `envs/styleSetIds/defaultDictScopes`；`ModuleVO` 新增 `materialSpaceIds`（字符串数组），`ModuleCreateDTO/UpdateDTO` 可传 `materialSpaceIds` 全量替换（不传不改）。`style-sets` 原子全量替换：顺序即优先级、去重保序、校验样式集存在（1100），返回含 `styleSetIds` 的模块；`/modules/update` 仍支持只传 `{id, styleSetIds}` 局部更新。
 
 **数据源 /api/dataSources**：列表(`POST /list`，`GenericListDTO` 含 page/pageSize/keyword/moduleId/moduleIds)、新建(`POST /create`，`DataSourceCreateDTO` 含 code/name/moduleIds/sourceType/url/method/headers/params/body/result/mockData/interceptors)、详情(`GET /detail`，params 含 id)、更新(`POST /update`，`DataSourceUpdateDTO`)、删除(`POST /delete`，`IdDTO`)。
 
@@ -790,7 +790,8 @@ erDiagram
 **字典 /api/dicts**：列表(`POST /list`，`DictListDTO` 含 page/pageSize/keyword/moduleId/moduleIds/dictType/code)、新建(`POST /create`，`DictCreateDTO` 含 dictType/dictTypeName/moduleIds/items/remark)、详情(`GET /detail`，params 含 id)、更新(`POST /update`，`DictUpdateDTO`)、删除(`POST /delete`，`IdDTO`)。
 列表 `dictType` 精确匹配；`code` 为同义别名，二者都传时以 `dictType` 为准。
 
-**样式集 /api/styleSets**：列表(`POST /list`)、新建(`POST /create`，`StyleSetCreateDTO` 含 code/name/description/status/tokens)、详情(`POST /detail`，`IdDTO`)、更新(`POST /update`，`StyleSetUpdateDTO`)、删除(`POST /delete`，`IdDTO`)。
+**样式集 /api/styleSets**：列表(`POST /list`)、新建(`POST /create`，`StyleSetCreateDTO` 含 code/name/description/status/tokens，需 `styleSet:create`)、详情(`POST /detail`，`IdDTO`)、更新(`POST /update`，`StyleSetUpdateDTO`，需 `styleSet:update`；局部更新，code 创建后不可改)、删除(`POST /delete`，`IdDTO`，需 `styleSet:delete`；会清理所有模块的 `styleSetIds` 引用)。
+样式集校验：code 唯一（重复 1101）、≤50 且 `[A-Za-z0-9._-]`（字母数字开头），name ≤100，description ≤255，status 0/1；`tokens` 原样存取（key 为 `--xxx` 或 `__mode`，值为字符串；无 key 白名单、不限 CSS 值格式）。权限码种子见 `sql/V30__renderer_style_set_permissions.sql`。
 
 **演示 /api/demo**：`GET` → 完整 PageSchema（编辑器默认 mock 页）。
 

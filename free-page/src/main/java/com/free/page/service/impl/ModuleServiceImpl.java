@@ -16,9 +16,11 @@ import com.free.page.model.entity.PgModuleDataSource;
 import com.free.page.model.entity.PgModuleDict;
 import com.free.page.model.entity.PgModuleVariable;
 import com.free.page.model.entity.PgPage;
+import com.free.page.model.entity.PgStyleSet;
 import com.free.page.model.vo.ModuleVO;
 import com.free.page.service.MaterialSpaceService;
 import com.free.page.service.ModuleService;
+import com.free.page.service.StyleSetService;
 import com.free.page.util.PagePathSupport;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -28,6 +30,8 @@ import org.springframework.transaction.annotation.Transactional;
 import org.springframework.util.StringUtils;
 
 import java.util.List;
+import java.util.LinkedHashSet;
+import java.util.Set;
 import java.util.stream.Collectors;
 
 @Service
@@ -41,6 +45,7 @@ public class ModuleServiceImpl implements ModuleService {
     private final PgModuleDictMapper moduleDictMapper;
     private final PgPageMapper pageMapper;
     private final MaterialSpaceService materialSpaceService;
+    private final StyleSetService styleSetService;
     private final ModuleConverter moduleConverter;
 
     @Override
@@ -209,6 +214,33 @@ public class ModuleServiceImpl implements ModuleService {
         return toVO(module);
     }
 
+    @Override
+    @Transactional
+    public ModuleVO setStyleSets(Long moduleId, List<String> styleSetIds) {
+        if (moduleId == null) {
+            throw new BusinessException(ResultCode.PARAM_ERROR, "moduleId 不能为空");
+        }
+        PgModule module = moduleMapper.selectById(moduleId);
+        if (module == null) {
+            throw new BusinessException(ResultCode.NOT_FOUND, "模块不存在");
+        }
+        List<Long> ids = parseStyleSetIds(styleSetIds);
+        if (!ids.isEmpty()) {
+            Set<Long> found = styleSetService.listByIds(ids).stream()
+                    .map(PgStyleSet::getId)
+                    .collect(Collectors.toSet());
+            List<Long> missing = ids.stream().filter(id -> !found.contains(id)).toList();
+            if (!missing.isEmpty()) {
+                throw new BusinessException(ResultCode.NOT_FOUND,
+                        "样式集不存在: " + missing.stream().map(String::valueOf)
+                                .collect(Collectors.joining(", ")));
+            }
+        }
+        module.setStyleSetIds(ids);
+        moduleMapper.updateById(module);
+        return toVO(module);
+    }
+
     /**
      * 模块 VO 统一补上关联空间：detail / list / 保存后的返回都要带 materialSpaceIds，
      * 前端「模块详情 → 关联空间」据此回填多选框，不必再拉全量空间自己过滤。
@@ -233,6 +265,33 @@ public class ModuleServiceImpl implements ModuleService {
                 result.add(Long.parseLong(raw.trim()));
             } catch (NumberFormatException e) {
                 throw new BusinessException(ResultCode.PARAM_ERROR, "非法的空间 ID: " + raw);
+            }
+        }
+        return result;
+    }
+
+    /**
+     * 样式集 ID 列表 → Long 列表：保留首次出现顺序并去重；非法 id 按参数错误处理。
+     * 去重是为了避免同一模块的 styleSetIds 出现重复项（会让菜单 / 聚合重复返回同一份 tokens）。
+     */
+    private static List<Long> parseStyleSetIds(List<String> styleSetIds) {
+        if (styleSetIds == null) {
+            return List.of();
+        }
+        List<Long> result = new java.util.ArrayList<>();
+        Set<Long> seen = new LinkedHashSet<>();
+        for (String raw : styleSetIds) {
+            if (raw == null || raw.isBlank()) {
+                continue;
+            }
+            long id;
+            try {
+                id = Long.parseLong(raw.trim());
+            } catch (NumberFormatException e) {
+                throw new BusinessException(ResultCode.PARAM_ERROR, "非法的样式集 ID: " + raw);
+            }
+            if (seen.add(id)) {
+                result.add(id);
             }
         }
         return result;

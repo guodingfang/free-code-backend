@@ -2,6 +2,7 @@ package com.free.page.controller;
 
 import com.free.common.core.R;
 import com.free.common.dto.IdDTO;
+import com.free.common.security.RequirePerm;
 import com.free.common.validation.UpdateGroup;
 import com.free.page.model.dto.StyleSetCreateDTO;
 import com.free.page.model.dto.StyleSetUpdateDTO;
@@ -34,6 +35,7 @@ public class StyleSetController {
     }
 
     @Operation(summary = "新建样式集", description = "创建新样式集")
+    @RequirePerm("styleSet:create")
     @PostMapping("/create")
     public R<PgStyleSet> create(@Valid @RequestBody StyleSetCreateDTO dto) {
         return R.ok(service.create(dto));
@@ -46,12 +48,14 @@ public class StyleSetController {
     }
 
     @Operation(summary = "更新样式集", description = "更新样式集配置")
+    @RequirePerm("styleSet:update")
     @PostMapping("/update")
     public R<PgStyleSet> update(@Validated(UpdateGroup.class) @RequestBody StyleSetUpdateDTO dto) {
         return R.ok(service.update(dto));
     }
 
     @Operation(summary = "删除样式集", description = "逻辑删除样式集")
+    @RequirePerm("styleSet:delete")
     @PostMapping("/delete")
     public R<Void> delete(@Valid @RequestBody IdDTO dto) {
         service.delete(dto.getId());
