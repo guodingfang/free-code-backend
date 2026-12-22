@@ -23,7 +23,8 @@ public class PgPageEnv extends BaseEntity {
     /** test / pre / prod */
     private String env;
 
-    private Integer version;
+    /** 语义化版本号（1.0.x）；历史整数迁移为 1.0.N */
+    private String version;
 
     /** MongoDB page_schema_versions._id，冗余自 pg_page_version 便于直接定位快照 */
     private String schemaRef;

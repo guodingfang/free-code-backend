@@ -14,7 +14,7 @@ CREATE TABLE IF NOT EXISTS `pg_page` (
     `name` VARCHAR(100) NOT NULL COMMENT '页面名',
     `description` VARCHAR(255) DEFAULT NULL COMMENT '页面说明',
     `status` VARCHAR(20) DEFAULT 'draft' COMMENT 'draft/published/offline',
-    `version` INT DEFAULT 0 COMMENT '当前版本号（对应 pg_page_version.version）；Schema 正文在 Mongo page_schemas',
+    `version` VARCHAR(20) NOT NULL DEFAULT '1.0.0' COMMENT '当前版本号（语义化 1.0.x，对应 pg_page_version.version）；Schema 正文在 Mongo page_schemas',
     `author` VARCHAR(50) DEFAULT NULL COMMENT '创建人用户名（写入时快照）',
     `preview_img` VARCHAR(500) DEFAULT NULL COMMENT '预览图 URL',
     `module_id` BIGINT DEFAULT NULL COMMENT '所属模块 ID（pg_module.id），NULL = 未归属',
@@ -28,7 +28,7 @@ CREATE TABLE IF NOT EXISTS `pg_page` (
 CREATE TABLE IF NOT EXISTS `pg_page_version` (
     `id` BIGINT NOT NULL COMMENT '主键（雪花 ID，应用侧生成）',
     `page_id` BIGINT NOT NULL COMMENT '页面 ID（pg_page.id）',
-    `version` INT NOT NULL COMMENT '版本号，与 page_id 联合唯一（uk_page_version）',
+    `version` VARCHAR(20) NOT NULL COMMENT '版本号（语义化 1.0.x），与 page_id 联合唯一（uk_page_version）',
     `operator` VARCHAR(50) DEFAULT NULL COMMENT '操作人用户名（写入时快照）',
     `remark` VARCHAR(255) DEFAULT NULL COMMENT '版本备注',
     `schema_ref` VARCHAR(100) DEFAULT NULL COMMENT 'MongoDB schema 快照 _id',

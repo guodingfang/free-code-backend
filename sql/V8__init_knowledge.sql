@@ -264,7 +264,7 @@ CREATE TABLE IF NOT EXISTS `rq_page_index` (
     `page_id` BIGINT NOT NULL COMMENT '页面 ID（free-page 的 pg_page.id，跨库逻辑引用）',
     `page_name` VARCHAR(200) DEFAULT NULL COMMENT '页面名（写入时快照，供检索展示）',
     `module_id` BIGINT DEFAULT NULL COMMENT '归属模块 ID',
-    `published_version` INT DEFAULT NULL COMMENT '建立索引时页面的发布版本号',
+    `published_version` VARCHAR(20) DEFAULT NULL COMMENT '建立索引时页面的发布版本号（语义化 1.0.x）',
     `schema_ref` VARCHAR(100) DEFAULT NULL COMMENT 'Mongo rq_page_logic._id',
     `schema_hash` CHAR(64) DEFAULT NULL COMMENT 'Schema 哈希：未变化时跳过重建',
     `summary` TEXT COMMENT '可检索摘要',

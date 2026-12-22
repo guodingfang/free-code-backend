@@ -15,7 +15,8 @@ public class PageVersionVO {
 
     private String id;
     private String pageId;
-    private Integer version;
+    /** 语义化版本号（1.0.x） */
+    private String version;
     /** 操作人用户 ID（字符串化，前端按字符串处理） */
     private String operatorId;
     private String operator;

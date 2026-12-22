@@ -27,7 +27,8 @@ public class RqPageIndex extends BaseEntity {
 
     private Long moduleId;
 
-    private Integer publishedVersion;
+    /** 索引时页面的语义化版本号（1.0.x） */
+    private String publishedVersion;
 
     /** Mongo rq_page_logic._id */
     private String schemaRef;

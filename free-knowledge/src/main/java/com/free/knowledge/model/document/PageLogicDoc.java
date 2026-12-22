@@ -23,7 +23,8 @@ public class PageLogicDoc {
 
     private Long pageId;
 
-    private Integer version;
+    /** 页面语义化版本号（1.0.x） */
+    private String version;
 
     private String schemaHash;
 

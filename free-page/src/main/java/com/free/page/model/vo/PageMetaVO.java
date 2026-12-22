@@ -18,7 +18,8 @@ public class PageMetaVO {
     private String description;
     private String status;
     /** 工作副本当前版本号（pg_page.version） */
-    private Integer version;
+    /** 语义化版本号（1.0.x） */
+    private String version;
     /** 创建者用户 ID（字符串化，前端按字符串处理） */
     private String authorId;
     private String author;
@@ -33,6 +34,11 @@ public class PageMetaVO {
      * 仅列表接口填充（单页操作返回的 PageMeta 该字段为 null）。
      */
     private List<PageEnvVO> envs;
+    /**
+     * 本次发布实际部署到的环境名（按 test → pre → prod 排序）。
+     * 仅 publish 响应填充；其它接口为 null。
+     */
+    private List<String> deployedEnvs;
     private LocalDateTime createdAt;
     private LocalDateTime updatedAt;
 }

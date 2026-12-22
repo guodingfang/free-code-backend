@@ -74,7 +74,7 @@ public class PageMetaClient {
             return MetaResolution.ok(new FetchedPage(schema,
                     textOrNull(page.get("pageName")),
                     longOrNull(page.get("moduleId")),
-                    intOrNull(page.get("version"))));
+                    textOrNull(page.get("version"))));
         } catch (RestClientException e) {
             log.warn("free-page published 调用失败: pageId={}, error={}", pageId, e.getMessage());
             return MetaResolution.unavailable();
@@ -105,23 +105,6 @@ public class PageMetaClient {
         return null;
     }
 
-    private Integer intOrNull(JsonNode node) {
-        if (node == null || node.isNull()) {
-            return null;
-        }
-        if (node.isNumber()) {
-            return node.asInt();
-        }
-        if (node.isTextual()) {
-            try {
-                return Integer.parseInt(node.asText().trim());
-            } catch (NumberFormatException ignored) {
-                return null;
-            }
-        }
-        return null;
-    }
-
-    public record FetchedPage(Map<String, Object> schema, String pageName, Long moduleId, Integer version) {
+    public record FetchedPage(Map<String, Object> schema, String pageName, Long moduleId, String version) {
     }
 }

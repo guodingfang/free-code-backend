@@ -17,7 +17,8 @@ public class PageSchemaVersionDoc {
     @Id
     private String id;
     private String pageId;
-    private Integer version;
+    /** 语义化版本号（1.0.x） */
+    private String version;
     private Map<String, Object> schema;
     private String operator;
     /** 操作人用户 ID（逻辑引用 free_system.sys_user.id） */

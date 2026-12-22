@@ -136,7 +136,8 @@ public class PageSchemaExtractor {
 
         String pageName = asString(safeSchema.get("pageName"));
         Long moduleId = asLong(safeSchema.get("moduleId"));
-        Integer version = asInt(safeSchema.get("version"));
+        // 页面版本号自 2026-12 起是语义化字符串（1.0.x）；旧数据已迁移，asString 同时兼容旧整数
+        String version = asString(safeSchema.get("version"));
         String summary = buildSummary(pageName, elements.size(), elementTypes, sortedApis,
                 sortedDataSources, sortedDicts, sortedVariables);
         String schemaHash = canonicalHash(safeSchema);
@@ -410,21 +411,7 @@ public class PageSchemaExtractor {
         return null;
     }
 
-    private Integer asInt(Object value) {
-        if (value instanceof Number number) {
-            return number.intValue();
-        }
-        if (value instanceof String text && !text.isBlank()) {
-            try {
-                return Integer.parseInt(text.trim());
-            } catch (NumberFormatException ignored) {
-                return null;
-            }
-        }
-        return null;
-    }
-
-    public record Extracted(String pageName, Long moduleId, Integer version, String summary,
+    public record Extracted(String pageName, Long moduleId, String version, String summary,
                             List<String> elementTypes, List<String> apiCodes, List<String> dictTypes,
                             List<String> variableCodes, List<String> dataSourceCodes, int componentCount,
                             List<Map<String, Object>> elements, Map<String, Object> apis, Object dicts,

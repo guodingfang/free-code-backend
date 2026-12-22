@@ -238,7 +238,7 @@
 | name | VARCHAR(100) | NOT NULL | 页面名 |
 | description | VARCHAR(255) | | |
 | status | VARCHAR(20) | DEFAULT 'draft' | draft / published / offline |
-| version | INT | DEFAULT 0 | 发布递增 |
+| version | VARCHAR(20) | DEFAULT '1.0.0' | 语义化版本号（1.0.x）；历史整数已按 1.0.N 迁移，发布默认补丁位 +1 |
 | author | VARCHAR(50) | | 作者 |
 | preview_img | VARCHAR(500) | | 预览图 |
 | module_id | BIGINT | | 所属模块（可空） |
@@ -254,7 +254,7 @@
 | --- | --- | --- |
 | id | BIGINT | PK |
 | page_id | BIGINT | UK(page_id, version) |
-| version | INT | |
+| version | VARCHAR(20) | 语义化版本号（1.0.x） |
 | operator | VARCHAR(50) | 发布人 |
 | remark | VARCHAR(255) | |
 | schema_ref | VARCHAR(100) | MongoDB schema 快照 _id（或直接冗余 schema 字段，见下） |
@@ -272,7 +272,7 @@
 | id | BIGINT | PK |
 | page_id | BIGINT | UK(page_id, env) |
 | env | VARCHAR(16) | `test` / `pre` / `prod` |
-| version | INT | 指向 `pg_page_version.version`，**不新建版本** |
+| version | VARCHAR(20) | 指向 `pg_page_version.version`（语义化 1.0.x），**不新建版本** |
 | schema_ref | VARCHAR(100) | 冗余对应快照 `_id`，省一次解析 |
 | operator | VARCHAR(50) | 部署人 |
 | deployed_at | DATETIME | 最近一次部署时间 |
@@ -722,7 +722,7 @@ erDiagram
 | 方法/路径                           | 说明          | 响应 data / 说明                                                                                             |
 | ------------------------------- | ----------- | -------------------------------------------------------------------------------------------------------- |
 | POST `/api/pages/list`                | 列表          | body: `page?, pageSize?, keyword?, status?, moduleId?, path?, deleted?`；返回 `{ list: PageMeta[], total }`；按 updatedAt 倒序。`path` 按 `path_norm` 模糊匹配（大小写 / 首尾斜杠不敏感）。每项额外带 `path`（原文，可空）与 `envs: PageEnvVO[]`（test→pre→prod 顺序，未部署的环境不出现），用于列表展示各环境版本 |
-| POST `/api/pages/create`        | 新建          | `{ name, description?, moduleId }`；`moduleId` 必填（缺失/不存在 → 1001）；建 meta（draft, version=1，带 moduleId）+ 空 schema（带 moduleId）→ PageMeta                           |
+| POST `/api/pages/create`        | 新建          | `{ name, description?, moduleId }`；`moduleId` 必填（缺失/不存在 → 1001）；建 meta（draft, version=1.0.0，带 moduleId）+ 空 schema（带 moduleId）→ PageMeta                           |
 | GET `/api/pages/detail`       | 打开页面（取工作副本） | params: `id`；直接返回 **PageSchema**（含 elements/elementsMap/config/apis/events…）                                          |
 | GET `/api/pages/bootstrap`    | 编辑器启动聚合 | params: `id`；返回 `{ page, module, styleSets, componentConfigs, settings }`。`page` 与 `/detail` 完全一致；page 取不到则整体失败，其余子资源失败分别降级为 `null/[]/[]/null` |
 | GET `/api/pages/published`    | 页面内容聚合（支持环境） | params **二选一**：`id`，或 `moduleSlug` + `path`；另有 `env?`（`dev`/`test`/`pre`/`prod`，缺省 `prod`）。返回 `{ page, module, styleSets, dicts, variables, dataSources }`。`dev` 返回**工作副本**（未发布 / 已下线也可读）；`test`/`pre`/`prod` 返回**发布快照**，要求该环境存在部署指针，否则 1100；均可**匿名读取**。按路径访问时：slug 无模块 → 1404，该路径无页面 → 1405，`path` 按 `path_norm` 匹配（大小写不敏感）；**两种寻址返回的内容逐字相同**。其余为页面所属模块的实时资源。`module.envs` / `interceptors` 与数据源 `interceptors` 按当前 `env` 解析（详见下方 published 聚合说明） |
@@ -730,15 +730,15 @@ erDiagram
 | POST `/api/pages/path`        | 设置访问路径 | body `{ id, path }`；`path` 传空串 / null 表示清空。格式非法 1001、未归属模块 1406、同模块重复 1407（message 带冲突页面名）。保存页面时若 `schema.config.props.path` 存在，也走同一套校验 |
 | POST `/api/pages/update`      | 保存工作副本      | body `{ id, schema: PageSchema }`；同步 meta.name=pageName、updatedAt → PageMeta；**不记版本**。若 `schema.config.props.path` 键存在（含 null）则同步路径列并校验 1406/1407 |
 | POST `/api/pages/delete`   | 删除（软删）      | 置 deleted=1；body `{ id, force?: boolean }`；`force=true` 运维物理删除（禁连带 schema/版本清理，谨慎）→ null                                                  |
-| POST `/api/pages/publish`  | 发布          | body `{ id, env? }`；env 缺省 `prod`；状态→published、version+1、写版本快照、把目标环境指针指向新版本 → PageMeta                                                          |
+| POST `/api/pages/publish`  | 发布          | body `{ id, env?, envs?, version?, remark? }`；`envs` 非空时一次更新多个环境（优先于 `env`）；env 缺省 `prod`；`version` 缺省补丁位 +1，传了须为 `主.次.补丁` 且同页不重复（1101）；状态→published、写版本快照、把全部目标环境指针指向新版本 → PageMeta（顶层 `version` 字符串 + `deployedEnvs` + 全部环境指针 `envs`） |
 | POST `/api/pages/offline`  | 下线          | body `{ id, env? }`；指定 `env` 只移除该环境指针（另一环境不受影响；若已无任何环境指针则同时把状态置为 offline，防止旧回落语义复活）；不传 `env` 移除全部指针并把状态→offline → PageMeta                                                                                    |
-| POST `/api/pages/deploy`   | 部署已有版本到环境 | body `{ id, version, env }`；把已有版本绑定到 `test`/`pre`/`prod`，**不产生新版本、不改工作副本** → PageEnv                                                                   |
+| POST `/api/pages/deploy`   | 部署已有版本到环境 | body `{ id, version, env }`；`version` 为字符串 `1.0.x`（兼容旧整数 14 → 1.0.14）；把已有版本绑定到 `test`/`pre`/`prod`，**不产生新版本、不改工作副本** → PageEnv                                                                   |
 | POST `/api/pages/restore`  | 恢复          | body `{ id }`；置 deleted=0 → PageMeta                                                                                   |
-| POST `/api/pages/rollback` | 回滚          | body `{ id, version }`；从快照恢复 schema → schema                                                                      |
+| POST `/api/pages/rollback` | 回滚          | body `{ id, version }`；`version` 为字符串 `1.0.x`（兼容旧整数）；按 `(pageId, version)` 精确找快照恢复工作副本，**页面状态置为 draft**，环境指针不变 → schema                                                                      |
 | POST `/api/pages/copy`     | 复制          | body `{ id, name? }`；深拷贝+新 id → PageMeta                                                                  |
 | POST `/api/pages/template` | 存为模板        | body `{ id, name, description? }` → TemplateItem                                                          |
 | POST `/api/pages/module`   | 归属模块        | body `{ id, moduleId }` → PageMeta                                                                                |
-| POST `/api/pages/versions`  | 版本列表 | body: `{ id, page?, pageSize? }` | PageVersionRecord[]；每项 `envs` 表示当前指向该版本的环境（`["test"]` / `["test","prod"]` / `[]`）                                                      |
+| POST `/api/pages/versions`  | 版本列表 | body: `{ id, page?, pageSize? }` | PageVersionRecord[]；`version` 为字符串 `1.0.x`；**按 `createdAt desc` 排序**（不按版本号字符串排）；不分页、返回全部；每项 `envs` 表示当前指向该版本的环境（`["test"]` / `["test","prod"]` / `[]`）                                                      |
 
 > **GET 详情返回 PageSchema 直接作为工作副本**：Mongo `page_schemas` 存当前工作副本；MySQL pg_page 存 meta。GET 详情 = 取 Mongo 文档返回（即 mock 的 page_schemas 语义）；POST 保存 = 覆写 Mongo 文档 + 更新 pg_page 的 name/updatedAt。发布 = 复制工作副本到 `page_schema_versions` 并 version+1。
 >
@@ -760,6 +760,8 @@ erDiagram
 > **校验与边界**：路径非空但页面 `moduleId` 为空 → 1406（没有模块就没有合法 URL）；同模块规范化后重复 → 1407（message 带冲突页面名，**不清空原路径**）；改归属模块按**新模块**重校验，冲突则报错让用户先改路径；解绑模块 / 删除模块 → 清空该页面路径（避免「有路径但无模块」的非法状态）；复制页面**不继承路径**；软删页面的 `path_key` 变 NULL，路径立即可被同模块其它页占用；恢复时若路径已被占用，唯一索引拒绝并翻译成 1407。路径字符限 `a-z0-9 - _ . /`、长度 1–255、禁止 `.` / `..` 段。
 >
 > **存量数据**：`path` / `path_norm` 保持 NULL，继续走 `/<pageId>`，不做强制迁移；模块 `slug` 由 `ModuleSlugBackfillRunner` 在启动时按 code 回填（幂等，冲突跳过并告警），读取侧还有一层懒回填兜底。
+
+> **版本号语义化（2026-12-22）**：`pg_page.version` / `pg_page_version.version` / `pg_page_env.version` / `rq_page_index.published_version` 与 Mongo `page_schemas` / `page_schema_versions` / `rq_page_logic` 的 `version` 全部为字符串 `1.0.x`（历史整数按补丁位平移，如 `14 → 1.0.14`；新建页面初始 `1.0.0`）。`publish` 默认补丁位 +1，`version` 可手填（`^\d+\.\d+\.\d+$`，同页重复 1101）；`deploy` / `rollback` 接受字符串与旧整数；`/pages/versions` 按 `createdAt desc`（不按版本字符串）；`rollback` 后页面状态为 `draft`；`envs` 支持一次发布到多个环境。上线顺序：停 free-page / free-knowledge → 执行 `sql/V31__page_semver_version.sql` → 执行 `scripts/migrate-page-version-semver.js` → 启动新服务（V31 文件名字典序早于 V4/V8，已做表存在性守卫）。
 
 ### 4.8 其它页面域资源（free-page）
 

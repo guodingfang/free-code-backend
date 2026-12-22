@@ -18,7 +18,7 @@ public class PageIndexVO {
 
     private Long moduleId;
 
-    private Integer publishedVersion;
+    private String publishedVersion;
 
     private String schemaHash;
 

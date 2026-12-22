@@ -11,7 +11,7 @@ public class PageIndexRebuildResultVO {
 
     private Long pageId;
 
-    private Integer version;
+    private String version;
 
     private String schemaHash;
 

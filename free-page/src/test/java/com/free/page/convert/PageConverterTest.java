@@ -23,7 +23,7 @@ class PageConverterTest {
         page.setId(100L);
         page.setName("客户画像");
         page.setStatus("published");
-        page.setVersion(3);
+        page.setVersion("1.0.3");
         page.setAuthorId(9L);
         page.setAuthor("张三");
         page.setModuleId(7L);
@@ -36,7 +36,7 @@ class PageConverterTest {
         assertThat(vo.getAuthorId()).isEqualTo("9");
         assertThat(vo.getModuleId()).isEqualTo("7");
         assertThat(vo.getName()).isEqualTo("客户画像");
-        assertThat(vo.getVersion()).isEqualTo(3);
+        assertThat(vo.getVersion()).isEqualTo("1.0.3");
         assertThat(vo.getCreatedAt()).isEqualTo(LocalDateTime.of(2026, 1, 1, 10, 0, 0));
         // 模块名与环境指针由 service 回填
         assertThat(vo.getModuleName()).isNull();
@@ -59,7 +59,7 @@ class PageConverterTest {
         PgPageEnv pointer = new PgPageEnv();
         pointer.setPageId(100L);
         pointer.setEnv("prod");
-        pointer.setVersion(3);
+        pointer.setVersion("1.0.3");
         pointer.setOperatorId(9L);
         pointer.setOperator("张三");
         pointer.setDeployedAt(LocalDateTime.of(2026, 1, 2, 8, 30, 0));
@@ -68,7 +68,7 @@ class PageConverterTest {
 
         assertThat(vo.getPageId()).isEqualTo("100");
         assertThat(vo.getEnv()).isEqualTo("prod");
-        assertThat(vo.getVersion()).isEqualTo(3);
+        assertThat(vo.getVersion()).isEqualTo("1.0.3");
         assertThat(vo.getOperatorId()).isEqualTo("9");
         assertThat(vo.getDeployedAt()).isEqualTo(LocalDateTime.of(2026, 1, 2, 8, 30, 0));
     }
@@ -78,7 +78,7 @@ class PageConverterTest {
         PgPageVersion version = new PgPageVersion();
         version.setId(200L);
         version.setPageId(100L);
-        version.setVersion(2);
+        version.setVersion("1.0.2");
         version.setOperatorId(9L);
         version.setOperator("张三");
         version.setRemark("修复样式");
@@ -87,7 +87,7 @@ class PageConverterTest {
 
         assertThat(vo.getId()).isEqualTo("200");
         assertThat(vo.getPageId()).isEqualTo("100");
-        assertThat(vo.getVersion()).isEqualTo(2);
+        assertThat(vo.getVersion()).isEqualTo("1.0.2");
         assertThat(vo.getOperatorId()).isEqualTo("9");
         assertThat(vo.getRemark()).isEqualTo("修复样式");
         assertThat(vo.getEnvs()).isNull();

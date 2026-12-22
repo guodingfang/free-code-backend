@@ -229,7 +229,8 @@ public class PageReferenceServiceImpl implements PageReferenceService {
             if (StringUtils.hasText(index.getSchemaHash())) {
                 query.addCriteria(Criteria.where("schemaHash").is(index.getSchemaHash()));
             }
-            query.with(Sort.by(Sort.Direction.DESC, "version")).limit(1);
+            // 语义化版本号不能按字符串排序；同一 schemaHash 下取最近抽取的一份
+            query.with(Sort.by(Sort.Direction.DESC, "extractedAt")).limit(1);
             return mongoTemplate.findOne(query, PageLogicDoc.class);
         } catch (RuntimeException e) {
             log.debug("页面逻辑快照读取失败: pageId={}, error={}", index.getPageId(), e.getMessage());

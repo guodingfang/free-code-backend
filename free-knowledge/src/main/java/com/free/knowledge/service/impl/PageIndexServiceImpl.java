@@ -78,7 +78,7 @@ public class PageIndexServiceImpl implements PageIndexService {
         Map<String, Object> schema = dto.getSchema();
         String fetchedPageName = null;
         Long fetchedModuleId = null;
-        Integer fetchedVersion = null;
+        String fetchedVersion = null;
         if (schema == null || schema.isEmpty()) {
             PageMetaClient.FetchedPage fetched = pageMetaClient.fetchPublished(pageId, dto.getEnv());
             if (fetched == null) {
@@ -96,7 +96,7 @@ public class PageIndexServiceImpl implements PageIndexService {
         PageSchemaExtractor.Extracted extracted = pageSchemaExtractor.extract(schema);
         String pageName = firstNonBlank(dto.getPageName(), extracted.pageName(), fetchedPageName);
         Long moduleId = firstNonNull(dto.getModuleId(), extracted.moduleId(), fetchedModuleId);
-        Integer version = firstNonNull(dto.getVersion(), extracted.version(), fetchedVersion);
+        String version = firstNonNull(dto.getVersion(), extracted.version(), fetchedVersion);
         // 版本变化、抽取算法变化都要视为变更，因此一并计入 hash
         String schemaHash = HashUtils.sha256(extracted.schemaHash()
                 + "|v=" + version + "|ex=" + PageSchemaExtractor.EXTRACTOR_VERSION);
@@ -155,7 +155,7 @@ public class PageIndexServiceImpl implements PageIndexService {
         }
     }
 
-    private String upsertLogic(Long pageId, Integer version, String schemaHash,
+    private String upsertLogic(Long pageId, String version, String schemaHash,
                                PageSchemaExtractor.Extracted extracted, LocalDateTime now) {
         Query query = new Query(Criteria.where("pageId").is(pageId)
                 .and("version").is(version)

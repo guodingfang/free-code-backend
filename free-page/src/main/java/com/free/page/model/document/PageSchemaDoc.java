@@ -42,6 +42,7 @@ public class PageSchemaDoc {
      * 所以这里不能用「空列表等价于 null」的写法。
      */
     private List<String> styleSetIds;
-    private Integer version;
+    /** 语义化版本号（1.0.x） */
+    private String version;
     private LocalDateTime updatedAt;
 }

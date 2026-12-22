@@ -43,20 +43,25 @@ public interface PageService {
     /** 删除（软删） */
     void delete(Long id);
 
-    /** 发布：生成新版本快照，并部署到指定环境（缺省 prod） */
-    PageMetaVO publish(Long id, String env, Long operatorId, String operator);
+    /**
+     * 发布：生成新版本快照，并部署到目标环境（缺省 prod）。
+     * <p>
+     * envs 非空时一次原子更新多个环境；version 为空时补丁位 +1，传了则直接使用（同页不可重复）。
+     */
+    PageMetaVO publish(Long id, String env, List<String> envs, String version, String remark,
+                       Long operatorId, String operator);
 
     /** 下线：指定环境只移除该环境指针；env 为空则移除全部指针并置页面为 offline */
     PageMetaVO offline(Long id, String env);
 
     /** 把已有版本绑定到指定环境（不产生新版本） */
-    PageEnvVO deploy(Long id, Integer version, String env, Long operatorId, String operator);
+    PageEnvVO deploy(Long id, String version, String env, Long operatorId, String operator);
 
     /** 恢复 */
     PageMetaVO restore(Long id);
 
     /** 回滚 */
-    Map<String, Object> rollback(Long id, Integer version);
+    Map<String, Object> rollback(Long id, String version);
 
     /** 复制 */
     PageMetaVO copy(Long id, String name, Long authorId, String author);

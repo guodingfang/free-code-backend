@@ -32,11 +32,14 @@ public class PageVersionQueryServiceImpl implements PageVersionQueryService {
         List<PgPageVersion> versions = pageVersionMapper.selectList(
                 new LambdaQueryWrapper<PgPageVersion>()
                         .eq(PgPageVersion::getPageId, pageId)
-                        .orderByDesc(PgPageVersion::getVersion)
+                        // 语义化版本号的字符串序不等于版本序（1.10.0 会排在 1.9.0 前面）；
+                        // 版本列表按 createdAt 倒序返回，取最新/回滚选择都走时间。
+                        .orderByDesc(PgPageVersion::getCreatedAt)
+                        .orderByDesc(PgPageVersion::getId)
         );
 
         // 版本与环境是多对一：一次查完当前部署指针，避免逐版本查询
-        Map<Integer, List<String>> envsByVersion = pageEnvMapper.selectList(
+        Map<String, List<String>> envsByVersion = pageEnvMapper.selectList(
                         new LambdaQueryWrapper<PgPageEnv>().eq(PgPageEnv::getPageId, pageId))
                 .stream()
                 .collect(Collectors.groupingBy(PgPageEnv::getVersion,

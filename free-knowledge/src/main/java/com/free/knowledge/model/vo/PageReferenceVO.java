@@ -20,7 +20,7 @@ public class PageReferenceVO {
 
     private String pageName;
 
-    private Integer version;
+    private String version;
 
     private String schemaHash;
 

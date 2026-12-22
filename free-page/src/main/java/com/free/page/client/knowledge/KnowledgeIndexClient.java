@@ -37,7 +37,7 @@ public class KnowledgeIndexClient {
     private String internalToken;
 
     public void indexPage(Long pageId, String pageName, Long moduleId,
-                          PageSchemaDoc schema, Integer version) {
+                          PageSchemaDoc schema, String version) {
         if (internalToken == null || internalToken.isBlank() || pageId == null || schema == null) {
             return;
         }

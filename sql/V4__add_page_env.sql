@@ -20,7 +20,7 @@ CREATE TABLE IF NOT EXISTS `pg_page_env` (
     `id` BIGINT NOT NULL,
     `page_id` BIGINT NOT NULL,
     `env` VARCHAR(20) NOT NULL COMMENT '环境：test / pre / prod',
-    `version` INT NOT NULL COMMENT '当前指向的版本号',
+    `version` VARCHAR(20) NOT NULL COMMENT '当前指向的版本号（语义化 1.0.x）',
     `schema_ref` VARCHAR(100) DEFAULT NULL COMMENT 'MongoDB 快照 _id（冗余自 pg_page_version）',
     `operator` VARCHAR(50) DEFAULT NULL,
     `deployed_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,

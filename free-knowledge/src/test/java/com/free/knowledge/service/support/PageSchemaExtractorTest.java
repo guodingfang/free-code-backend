@@ -19,7 +19,7 @@ class PageSchemaExtractorTest {
 
         assertThat(extracted.pageName()).isEqualTo("中长期贷款分析");
         assertThat(extracted.moduleId()).isEqualTo(12L);
-        assertThat(extracted.version()).isEqualTo(3);
+        assertThat(extracted.version()).isEqualTo("1.0.3");
         assertThat(extracted.componentCount()).isEqualTo(3);
         assertThat(extracted.elementTypes()).containsExactly("data-table", "grid", "line-chart");
         assertThat(extracted.apiCodes()).containsExactly("loanTrend");
@@ -89,7 +89,7 @@ class PageSchemaExtractorTest {
         schema.put("pageId", "1001");
         schema.put("pageName", "中长期贷款分析");
         schema.put("moduleId", "12");
-        schema.put("version", 3);
+        schema.put("version", "1.0.3");
         schema.put("apis", Map.of(
                 "loanTrend", Map.of("dataSourceId", "9001", "dataSourceCode", "ds_loan_trend")));
         schema.put("dicts", Map.of("region", Map.of(), "loanType", Map.of()));

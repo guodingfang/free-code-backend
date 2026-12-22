@@ -22,6 +22,7 @@ public interface PageConverter {
 
     @Mapping(target = "moduleName", ignore = true)
     @Mapping(target = "envs", ignore = true)
+    @Mapping(target = "deployedEnvs", ignore = true)
     PageMetaVO toMetaVO(PgPage page);
 
     PageEnvVO toEnvVO(PgPageEnv pointer);

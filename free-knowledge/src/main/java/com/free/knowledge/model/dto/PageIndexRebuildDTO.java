@@ -21,7 +21,8 @@ public class PageIndexRebuildDTO {
     private Map<String, Object> schema;
 
     @Schema(description = "可选：页面 schema 版本，缺省取 schema.version")
-    private Integer version;
+    /** 页面语义化版本号（1.0.x）；缺省从 schema.version 或 free-page 取 */
+    private String version;
 
     @Schema(description = "可选：页面名称，缺省取 schema.pageName")
     private String pageName;

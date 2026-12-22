@@ -13,6 +13,8 @@
 | `run-dev.ps1` | 本地一键起 5 个服务 |
 | `run-free-ai.ps1` | 单独起 free-ai（从 .env 加载密钥） |
 | `run-knowledge-dev.ps1` | 单独起 free-knowledge（带向量/OCR 环境变量） |
+| `publish-pages.ps1` | 批量发布页面（按模块或 pageId），一次发布到多个环境；`-DryRun` 先核对目标（2026-12-22 版本号语义化配套） |
+| `migrate-page-version-semver.js` | Mongo 侧版本号迁移（`page_schemas` / `page_schema_versions` / `rq_page_logic` 的整数 → `1.0.N`），与 `sql/V31__page_semver_version.sql` 配套，幂等 |
 | `check-java-style.mjs` | 代码风格检查 |
 | `check-reference-selection.py` | 验证参考页面选样走的是 ngram 索引 |
 | `ingest-exemplars.py` | 范例池播种 |

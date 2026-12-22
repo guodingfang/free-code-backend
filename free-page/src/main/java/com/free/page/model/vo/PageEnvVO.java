@@ -14,7 +14,8 @@ public class PageEnvVO {
 
     private String pageId;
     private String env;
-    private Integer version;
+    /** 语义化版本号（1.0.x） */
+    private String version;
     /** 部署人用户 ID（字符串化，前端按字符串处理） */
     private String operatorId;
     private String operator;

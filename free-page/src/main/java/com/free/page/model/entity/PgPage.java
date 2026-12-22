@@ -14,7 +14,8 @@ public class PgPage extends BaseEntity {
     private String name;
     private String description;
     private String status;
-    private Integer version;
+    /** 语义化版本号（1.0.x）；历史整数迁移为 1.0.N */
+    private String version;
     private String author;
     /** 创建者用户 ID（逻辑引用 free_system.sys_user.id） */
     private Long authorId;

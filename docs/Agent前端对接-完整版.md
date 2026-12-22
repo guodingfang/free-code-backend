@@ -293,7 +293,7 @@ Python 只做编排与状态；权限、ACL、数据、写页面都在 Java。
   "pageId": "2103034169192497154",
   "moduleId": "2112373170365976578",
   "pageSchema": { "elements": [], "elementsMap": {} },
-  "baseVersion": 14,
+  "baseVersion": "1.0.14",
   "mode": "auto",
   "conversationId": "conversation-uuid"
 }
@@ -305,7 +305,7 @@ Python 只做编排与状态；权限、ACL、数据、写页面都在 Java。
 | `pageId` | 否 | 当前页面；有则先读页面，并把 Schema 作为生成上下文 |
 | `moduleId` | 否 | 当前模块（2026-12-18 新增）。规划/生成/修改/修复与 `list_materials` 都按它过滤物料、参考页、指标；**建议每轮都传**（后端不按会话持久化）。规划过的页面在生成时会沿用规划草稿里的 moduleId |
 | `pageSchema` | 否 | 编辑器**未保存**的 Schema；首轮传一次即可 |
-| `baseVersion` | 否 | 仅 `approve` 校验用，`/runs` 与 `/stream` 不校验 |
+| `baseVersion` | 否 | 仅 `approve` 校验用，`/runs` 与 `/stream` 不校验；页面版本号为语义化字符串 `1.0.x`，同时兼容旧整数（`14` 与 `"1.0.14"` 等价） |
 | `mode` | 否 | **只能是** `auto`（默认）/ `create` / `modify`，见 §13 |
 | `conversationId` | 否 | 有则启用多轮上下文，见 §8 |
 
@@ -350,6 +350,7 @@ Python 只做编排与状态；权限、ACL、数据、写页面都在 Java。
 ```text
 不传 → 跳过冲突校验，不会报错（当前前端正是如此，安全）
 传了 → approve 时比对「当前页面 version == run.base_version」
+        （两边都按语义化版本归一：整数 14 / "14" 视为 1.0.14；字符串按字面比较，如 1.0.9 != 1.0.10）
 ```
 
 ---
@@ -1195,7 +1196,7 @@ run.result.agent.artifacts.diff   = 元素变更
 approve 前会比对：
 
 ```text
-当前页面 version == run.base_version
+归一后的 当前页面 version == run.base_version（1.0.x 字符串，或旧整数按 1.0.N 归一）
 ```
 
 不一致返回 `400 / 1200`：`页面已被修改，请刷新后重试`。

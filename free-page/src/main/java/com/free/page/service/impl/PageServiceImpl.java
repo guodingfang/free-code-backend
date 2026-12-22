@@ -36,6 +36,7 @@ import com.free.page.service.PageAclService;
 import com.free.page.service.PageVersionQueryService;
 import com.free.page.util.PageEnvSupport;
 import com.free.page.util.PagePathSupport;
+import com.free.page.util.PageVersionSupport;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.dao.DataIntegrityViolationException;
@@ -51,6 +52,7 @@ import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -154,7 +156,7 @@ public class PageServiceImpl implements PageService {
         page.setAuthorId(authorId);
         page.setAuthor(author);
         page.setStatus("draft");
-        page.setVersion(1);
+        page.setVersion(PageVersionSupport.INITIAL);
         pageMapper.insert(page);
 
         // 创建空 schema 到 Mongo
@@ -170,7 +172,7 @@ public class PageServiceImpl implements PageService {
         schema.setApis(new HashMap<>());
         schema.setEvents(new ArrayList<>());
         schema.setVariables(new ArrayList<>());
-        schema.setVersion(1);
+        schema.setVersion(PageVersionSupport.INITIAL);
         schema.setUpdatedAt(LocalDateTime.now());
         schemaRepository.save(schema);
 
@@ -230,7 +232,7 @@ public class PageServiceImpl implements PageService {
             return workingCopySchema(page);
         }
 
-        Integer resolvedVersion;
+        String resolvedVersion;
         String schemaRef;
         // 一次取出全部环境指针：既能定位目标环境，也能判断该页面是否已改用「环境部署」语义
         List<PgPageEnv> pointers = pageEnvMapper.selectList(
@@ -329,7 +331,7 @@ public class PageServiceImpl implements PageService {
         return result;
     }
 
-    private PgPageVersion findVersion(Long pageId, Integer version) {
+    private PgPageVersion findVersion(Long pageId, String version) {
         if (version == null) {
             return null;
         }
@@ -533,15 +535,17 @@ public class PageServiceImpl implements PageService {
 
     @Override
     @Transactional
-    public PageMetaVO publish(Long id, String env, Long operatorId, String operator) {
-        String targetEnv = PageEnvSupport.requireDeployable(env);
+    public PageMetaVO publish(Long id, String env, List<String> envs, String version,
+                              String remark, Long operatorId, String operator) {
         PgPage page = pageMapper.selectById(id);
         if (page == null) {
             throw new BusinessException(ResultCode.NOT_FOUND, "页面不存在");
         }
+        List<String> targets = resolvePublishTargets(env, envs);
+        String newVersion = resolvePublishVersion(id, page, version);
+        String normalizedRemark = normalizeRemark(remark);
 
-        // 递增版本
-        int newVersion = (page.getVersion() != null ? page.getVersion() : 0) + 1;
+        // 新版本 + 状态 published
         page.setVersion(newVersion);
         page.setStatus("published");
         pageMapper.updateById(page);
@@ -564,6 +568,7 @@ public class PageServiceImpl implements PageService {
             pageVersion.setVersion(newVersion);
             pageVersion.setOperatorId(operatorId);
             pageVersion.setOperator(operator);
+            pageVersion.setRemark(normalizedRemark);
             pageVersion.setSchemaRef(versionDoc.getId());
             pageVersionMapper.insert(pageVersion);
 
@@ -571,16 +576,76 @@ public class PageServiceImpl implements PageService {
             schema.setVersion(newVersion);
             schemaRepository.save(schema);
 
-            // 发布即部署到目标环境（缺省 prod，保持原有语义）
-            upsertEnvPointer(id, targetEnv, newVersion, versionDoc.getId(), operatorId, operator);
+            // 发布即部署到全部目标环境（单环境缺省 prod；多环境一次事务更新全部指针）
+            for (String targetEnv : targets) {
+                upsertEnvPointer(id, targetEnv, newVersion, versionDoc.getId(), operatorId, operator);
+            }
 
             // 事务提交后再回调知识域重建页面索引；失败 fail-open，不影响发布结果
             schedulePageIndex(id, page.getName(), page.getModuleId(), schema, newVersion);
         }
 
+        // 工作副本 schema 缺失时旧行为是「版本号已改但没写快照/指针」，这里如实返回 deployedEnvs=[]
+        List<String> deployedEnvs = schema == null ? List.of() : targets;
         auditClient.record("PAGE_PUBLISH", "发布页面", "page", id,
-                page.getName() + " -> " + targetEnv + " v" + newVersion);
-        return pageConverter.toMetaVO(page);
+                page.getName() + " -> " + String.join("/", targets) + " v" + newVersion
+                        + (normalizedRemark == null ? "" : "（" + normalizedRemark + "）")
+                        + (schema == null ? "（schema 缺失，未生成快照）" : ""));
+        PageMetaVO result = pageConverter.toMetaVO(page);
+        // 顶层 version 是本次新版本；envs 是该页当前全部环境指针（与 /pages/list 同形）；
+        // deployedEnvs 是本次实际部署的目标环境，避免前端再从 /pages/versions 反推。
+        result.setDeployedEnvs(deployedEnvs);
+        result.setEnvs(loadPageEnvs(List.of(page)).getOrDefault(id, List.of()));
+        return result;
+    }
+
+    /**
+     * 发布目标环境：envs 非空时优先（一次可传多个），否则用 env（缺省 prod）。
+     * 只允许 test / pre / prod；按 test → pre → prod 固定顺序返回并去重。
+     */
+    private List<String> resolvePublishTargets(String env, List<String> envs) {
+        LinkedHashSet<String> targets = new LinkedHashSet<>();
+        if (envs != null && !envs.isEmpty()) {
+            for (String item : envs) {
+                targets.add(PageEnvSupport.requireDeployable(item));
+            }
+        } else {
+            targets.add(PageEnvSupport.requireDeployable(env));
+        }
+        List<String> ordered = new ArrayList<>(targets);
+        ordered.sort(Comparator.comparingInt(this::envRank));
+        return ordered;
+    }
+
+    /**
+     * 发布版本：显式传入则用（必须 主.次.补丁 且同页不重复）；否则补丁位 +1。
+     * 自动递增遇到已存在版本（历史脏数据）时继续 +1，直到找到未使用的版本。
+     */
+    private String resolvePublishVersion(Long pageId, PgPage page, String requested) {
+        if (StringUtils.hasText(requested)) {
+            String explicit = PageVersionSupport.requireExplicit(requested);
+            if (findVersion(pageId, explicit) != null) {
+                throw new BusinessException(ResultCode.ALREADY_EXISTS,
+                        "版本号已存在: " + explicit);
+            }
+            return explicit;
+        }
+        String next = PageVersionSupport.bumpPatch(page.getVersion());
+        while (findVersion(pageId, next) != null) {
+            next = PageVersionSupport.bumpPatch(next);
+        }
+        return next;
+    }
+
+    private static String normalizeRemark(String remark) {
+        if (!StringUtils.hasText(remark)) {
+            return null;
+        }
+        String value = remark.trim();
+        if (value.length() > 200) {
+            throw new BusinessException(ResultCode.PARAM_ERROR, "remark 不能超过 200 字符");
+        }
+        return value;
     }
 
     @Override
@@ -615,14 +680,15 @@ public class PageServiceImpl implements PageService {
 
     @Override
     @Transactional
-    public PageEnvVO deploy(Long id, Integer version, String env, Long operatorId, String operator) {
+    public PageEnvVO deploy(Long id, String version, String env, Long operatorId, String operator) {
         PgPage page = pageMapper.selectById(id);
         if (page == null) {
             throw new BusinessException(ResultCode.NOT_FOUND, "页面不存在");
         }
         String targetEnv = PageEnvSupport.requireDeployable(env);
 
-        PgPageVersion versionRecord = findVersion(id, version);
+        String resolvedVersion = PageVersionSupport.requireLookup(version);
+        PgPageVersion versionRecord = findVersion(id, resolvedVersion);
         if (versionRecord == null || !StringUtils.hasText(versionRecord.getSchemaRef())) {
             throw new BusinessException(ResultCode.NOT_FOUND, "版本快照不存在");
         }
@@ -631,7 +697,8 @@ public class PageServiceImpl implements PageService {
             throw new BusinessException(ResultCode.NOT_FOUND, "版本快照不存在");
         }
 
-        PgPageEnv pointer = upsertEnvPointer(id, targetEnv, version, versionRecord.getSchemaRef(), operatorId, operator);
+        PgPageEnv pointer = upsertEnvPointer(id, targetEnv, resolvedVersion,
+                versionRecord.getSchemaRef(), operatorId, operator);
         return pageConverter.toEnvVO(pointer);
     }
 
@@ -642,7 +709,7 @@ public class PageServiceImpl implements PageService {
      * 消费方各自去处理；谁失败都不该让发布回滚。
      */
     private void schedulePageIndex(Long pageId, String pageName, Long moduleId,
-                                   PageSchemaDoc schema, Integer version) {
+                                   PageSchemaDoc schema, String version) {
         Runnable callback = () -> {
             knowledgeIndexClient.indexPage(pageId, pageName, moduleId, schema, version);
             // 发布是比 adoption 更强的信号：adoption 只说明"我保存了"，
@@ -664,7 +731,7 @@ public class PageServiceImpl implements PageService {
     /**
      * 把页面在指定环境的指针指向某个版本；不存在则创建，存在则更新。
      */
-    private PgPageEnv upsertEnvPointer(Long pageId, String env, Integer version, String schemaRef,
+    private PgPageEnv upsertEnvPointer(Long pageId, String env, String version, String schemaRef,
                                        Long operatorId, String operator) {
         PgPageEnv pointer = pageEnvMapper.selectOne(new LambdaQueryWrapper<PgPageEnv>()
                 .eq(PgPageEnv::getPageId, pageId)
@@ -724,18 +791,19 @@ public class PageServiceImpl implements PageService {
 
     @Override
     @Transactional
-    public Map<String, Object> rollback(Long id, Integer version) {
+    public Map<String, Object> rollback(Long id, String version) {
         PgPage page = pageMapper.selectById(id);
         if (page == null) {
             throw new BusinessException(ResultCode.NOT_FOUND, "页面不存在");
         }
 
-        // 从版本快照恢复
-        List<PageSchemaVersionDoc> versions = schemaVersionRepository.findByPageIdOrderByVersionDesc(String.valueOf(id));
-        PageSchemaVersionDoc target = versions.stream()
-                .filter(v -> version.equals(v.getVersion()))
-                .findFirst()
-                .orElseThrow(() -> new BusinessException(ResultCode.NOT_FOUND, "版本快照不存在"));
+        // 从版本快照恢复：按精确版本查找，不按版本号字符串排序（1.10.0 与 1.9.0 的字符串序不等于版本序）
+        String resolvedVersion = PageVersionSupport.requireLookup(version);
+        PageSchemaVersionDoc target = schemaVersionRepository
+                .findByPageIdAndVersion(String.valueOf(id), resolvedVersion);
+        if (target == null) {
+            throw new BusinessException(ResultCode.NOT_FOUND, "版本快照不存在");
+        }
 
         // 覆写工作副本
         PageSchemaDoc schema = schemaRepository.findByPageId(String.valueOf(id));
@@ -759,6 +827,12 @@ public class PageServiceImpl implements PageService {
         schema.setUpdatedAt(LocalDateTime.now());
         schemaRepository.save(schema);
 
+        // 回滚 = 把旧版本内容放回工作副本，页面回到草稿待重新发布；环境部署指针保持不变
+        if (!"draft".equals(page.getStatus())) {
+            page.setStatus("draft");
+            pageMapper.updateById(page);
+        }
+
         return getSchema(id);
     }
 
@@ -777,7 +851,7 @@ public class PageServiceImpl implements PageService {
         newPage.setAuthorId(authorId);
         newPage.setAuthor(author);
         newPage.setStatus("draft");
-        newPage.setVersion(1);
+        newPage.setVersion(PageVersionSupport.INITIAL);
         newPage.setModuleId(source.getModuleId());
         pageMapper.insert(newPage);
 
@@ -803,7 +877,7 @@ public class PageServiceImpl implements PageService {
             newSchema.setOverlays(deepCopy(sourceSchema.getOverlays()));
             newSchema.setStyleSetIds(sourceSchema.getStyleSetIds() == null
                     ? null : new ArrayList<>(sourceSchema.getStyleSetIds()));
-            newSchema.setVersion(1);
+            newSchema.setVersion(PageVersionSupport.INITIAL);
             newSchema.setUpdatedAt(LocalDateTime.now());
             schemaRepository.save(newSchema);
         }

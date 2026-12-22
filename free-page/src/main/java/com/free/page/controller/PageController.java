@@ -157,7 +157,8 @@ public class PageController {
     @PostMapping("/publish")
     public R<PageMetaVO> publish(@Valid @RequestBody PageActionDTO dto) {
         pageAclService.assertPublish(dto.getId());
-        return R.ok(pageService.publish(dto.getId(), dto.getEnv(),
+        return R.ok(pageService.publish(dto.getId(), dto.getEnv(), dto.getEnvs(),
+                dto.getVersion(), dto.getRemark(),
                 UserContext.getUserId(), UserContext.getUsername()));
     }
 
