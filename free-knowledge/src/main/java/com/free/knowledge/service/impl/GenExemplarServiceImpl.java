@@ -1,6 +1,11 @@
 package com.free.knowledge.service.impl;
 
 import com.free.knowledge.model.document.GenExemplarDoc;
+import com.free.knowledge.model.dto.ExemplarListDTO;
+import com.free.knowledge.model.vo.ExemplarVO;
+import com.free.common.constant.ResultCode;
+import com.free.common.core.PageResult;
+import com.free.common.exception.BusinessException;
 import com.free.knowledge.repository.GenExemplarRepository;
 import com.free.knowledge.service.GenExemplarService;
 import com.free.knowledge.service.support.PageSchemaExtractor;
@@ -413,6 +418,75 @@ public class GenExemplarServiceImpl implements GenExemplarService {
             result.put("hitTotal", 0);
         }
         return result;
+    }
+
+    @Override
+    public PageResult<ExemplarVO> list(ExemplarListDTO dto) {
+        int pageNo = dto != null && dto.getPage() != null && dto.getPage() > 0 ? dto.getPage() : 1;
+        int pageSize = dto != null && dto.getPageSize() != null
+                ? Math.min(Math.max(dto.getPageSize(), 1), 100) : 20;
+        String keyword = dto != null && StringUtils.hasText(dto.getKeyword())
+                ? dto.getKeyword().trim().toLowerCase() : null;
+        Long moduleId = dto == null ? null : dto.getModuleId();
+        String source = dto != null && StringUtils.hasText(dto.getSource())
+                ? dto.getSource().trim() : null;
+        Boolean enabled = dto == null ? null : dto.getEnabled();
+
+        List<GenExemplarDoc> all = repository.findAll();
+        List<GenExemplarDoc> filtered = new ArrayList<>();
+        for (GenExemplarDoc doc : all == null ? List.<GenExemplarDoc>of() : all) {
+            if (doc == null) {
+                continue;
+            }
+            if (enabled != null && !enabled.equals(Boolean.TRUE.equals(doc.getEnabled()))) {
+                continue;
+            }
+            if (moduleId != null && !moduleId.equals(doc.getModuleId())) {
+                continue;
+            }
+            if (source != null && !source.equals(doc.getSource())) {
+                continue;
+            }
+            if (keyword != null && !matchesKeyword(doc, keyword)) {
+                continue;
+            }
+            filtered.add(doc);
+        }
+        // 浏览顺序：质量分高的在前，其次命中次数多的，最后按入库时间新的在前
+        filtered.sort(Comparator
+                .comparing((GenExemplarDoc doc) -> doc.getQuality() == null ? 0d : doc.getQuality(),
+                        Comparator.reverseOrder())
+                .thenComparing(doc -> doc.getHitCount() == null ? 0 : doc.getHitCount(),
+                        Comparator.reverseOrder())
+                .thenComparing(doc -> doc.getCreatedAt() == null ? LocalDateTime.MIN : doc.getCreatedAt(),
+                        Comparator.reverseOrder()));
+
+        long start = (long) (pageNo - 1) * pageSize;
+        if (start >= filtered.size()) {
+            return PageResult.of(List.of(), filtered.size());
+        }
+        int from = (int) start;
+        int to = Math.min(from + pageSize, filtered.size());
+        List<ExemplarVO> rows = filtered.subList(from, to).stream()
+                .map(doc -> ExemplarVO.from(doc, false))
+                .toList();
+        return PageResult.of(rows, filtered.size());
+    }
+
+    @Override
+    public ExemplarVO detail(String id) {
+        GenExemplarDoc doc = StringUtils.hasText(id)
+                ? repository.findById(id.trim()).orElse(null) : null;
+        if (doc == null) {
+            throw new BusinessException(ResultCode.NOT_FOUND, "范例不存在: " + id);
+        }
+        return ExemplarVO.from(doc, true);
+    }
+
+    private static boolean matchesKeyword(GenExemplarDoc doc, String keyword) {
+        String prompt = doc.getPrompt() == null ? "" : doc.getPrompt().toLowerCase();
+        String summary = doc.getSummary() == null ? "" : doc.getSummary().toLowerCase();
+        return prompt.contains(keyword) || summary.contains(keyword);
     }
 
     @Override

@@ -1,6 +1,9 @@
 package com.free.knowledge.service;
 
 import com.free.knowledge.model.document.GenExemplarDoc;
+import com.free.knowledge.model.dto.ExemplarListDTO;
+import com.free.knowledge.model.vo.ExemplarVO;
+import com.free.common.core.PageResult;
 
 import java.util.List;
 import java.util.Map;
@@ -30,6 +33,12 @@ public interface GenExemplarService {
 
     /** 池子概况：总数 / 覆盖模块 / 命中分布 */
     Map<String, Object> stats();
+
+    /** 范例池列表（分页；不返回完整 schema，用于前端「范例池」浏览） */
+    PageResult<ExemplarVO> list(ExemplarListDTO dto);
+
+    /** 单条范例详情（含完整 PageSchema）；不存在时抛 1100 */
+    ExemplarVO detail(String id);
 
     /** 启用或下架单条范例 */
     Map<String, Object> setEnabled(String id, boolean enabled);

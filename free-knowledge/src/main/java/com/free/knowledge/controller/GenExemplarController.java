@@ -3,6 +3,8 @@ package com.free.knowledge.controller;
 import com.free.common.core.R;
 import com.free.common.security.RequirePerm;
 import com.free.knowledge.model.document.GenExemplarDoc;
+import com.free.knowledge.model.dto.ExemplarListDTO;
+import com.free.knowledge.model.vo.ExemplarVO;
 import com.free.knowledge.service.GenExemplarService;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
@@ -14,7 +16,6 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
-import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
@@ -47,21 +48,23 @@ public class GenExemplarController {
                        @RequestParam(required = false) Long moduleId,
                        @RequestParam(defaultValue = "3") int limit) {
         List<GenExemplarDoc> docs = genExemplarService.search(prompt, moduleId, limit);
-        List<Map<String, Object>> rows = new java.util.ArrayList<>();
-        for (GenExemplarDoc doc : docs) {
-            Map<String, Object> row = new LinkedHashMap<>();
-            row.put("id", doc.getId());
-            row.put("prompt", doc.getPrompt());
-            row.put("moduleId", doc.getModuleId());
-            row.put("elementTypes", doc.getElementTypes());
-            row.put("componentCount", doc.getComponentCount());
-            row.put("quality", doc.getQuality());
-            row.put("hitCount", doc.getHitCount());
-            row.put("enabled", doc.getEnabled());
-            row.put("lastHitAt", doc.getLastHitAt());
-            rows.add(row);
-        }
-        return R.ok(rows);
+        return R.ok(docs.stream().map(doc -> ExemplarVO.from(doc, false)).toList());
+    }
+
+    @Operation(summary = "范例池列表（分页）",
+            description = "不传 prompt 的浏览入口：按需求原文 / 摘要关键词、模块、来源、启用状态过滤；"
+                    + "返回每条的需求原文、摘要、来源、页面结构摘要（elementTypes/componentCount）、质量分、命中次数等；"
+                    + "完整 PageSchema 见 /detail（列表不带，避免响应过大）")
+    @PostMapping("/list")
+    public R<?> list(@RequestBody(required = false) ExemplarListDTO dto) {
+        return R.ok(genExemplarService.list(dto));
+    }
+
+    @Operation(summary = "范例详情（含完整 PageSchema）",
+            description = "按 id 查看一条范例的完整内容；不存在返回 1100")
+    @GetMapping("/detail")
+    public R<?> detail(@RequestParam String id) {
+        return R.ok(genExemplarService.detail(id));
     }
 
     @Operation(summary = "启用 / 下架范例",
