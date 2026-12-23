@@ -35,4 +35,44 @@ class ModuleExtensionsJsonTest {
                 "{\"code\":\"m\",\"name\":\"模块\",\"extensions\":[{\"id\":\"x\"}]}",
                 ModuleCreateDTO.class)).isInstanceOf(Exception.class);
     }
+
+    @Test
+    void parsesExtensionConfigsObjectWithNestedStructures() throws Exception {
+        String json = "{\"code\":\"m\",\"name\":\"模块\",\"extensionConfigs\":{"
+                + "\"date-switch\":{\"segments\":[{\"id\":\"seg_2026\",\"label\":\"2026 年\","
+                + "\"start\":\"2026-01-01\",\"end\":\"2026-12-31\"}]},"
+                + "\"unknown-cap\":{\"anything\":[1,\"x\",true]}}}";
+        ModuleCreateDTO dto = mapper.readValue(json, ModuleCreateDTO.class);
+
+        assertThat(dto.getExtensionConfigs()).containsOnlyKeys("date-switch", "unknown-cap");
+        assertThat(dto.getExtensionConfigs().get("date-switch").toString()).contains("seg_2026");
+    }
+
+    @Test
+    void emptyObjectIsNotNullSoItCanClearOnUpdate() throws Exception {
+        ModuleCreateDTO dto = mapper.readValue(
+                "{\"code\":\"m\",\"name\":\"模块\",\"extensionConfigs\":{}}",
+                ModuleCreateDTO.class);
+
+        assertThat(dto.getExtensionConfigs()).isNotNull().isEmpty();
+    }
+
+    @Test
+    void rejectsNonObjectExtensionConfigs() {
+        assertThatThrownBy(() -> mapper.readValue(
+                "{\"code\":\"m\",\"name\":\"模块\",\"extensionConfigs\":[]}",
+                ModuleCreateDTO.class)).isInstanceOf(Exception.class);
+        assertThatThrownBy(() -> mapper.readValue(
+                "{\"code\":\"m\",\"name\":\"模块\",\"extensionConfigs\":\"date-switch\"}",
+                ModuleCreateDTO.class)).isInstanceOf(Exception.class);
+    }
+
+    @Test
+    void nullExtensionConfigsStaysNullSoUpdateCanSkip() throws Exception {
+        ModuleCreateDTO dto = mapper.readValue(
+                "{\"code\":\"m\",\"name\":\"模块\",\"extensionConfigs\":null}",
+                ModuleCreateDTO.class);
+
+        assertThat(dto.getExtensionConfigs()).isNull();
+    }
 }

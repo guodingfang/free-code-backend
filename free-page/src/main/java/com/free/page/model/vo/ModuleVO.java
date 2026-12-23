@@ -40,6 +40,10 @@ public class ModuleVO {
      * 不校验能力是否已安装：旧数据 / 未安装的能力原样返回，由前端忽略。
      */
     private List<String> extensions;
+    /**
+     * 模块级扩展能力默认配置（按能力 id 索引，原样返回）；无配置时为 {@code {}}。
+     */
+    private Map<String, Object> extensionConfigs;
     private LocalDateTime createdAt;
     private LocalDateTime updatedAt;
 }

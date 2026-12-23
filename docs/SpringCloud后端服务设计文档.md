@@ -315,6 +315,7 @@
 | default_dict_scopes | JSON | 默认字典作用域 |
 | interceptors | JSON | 模块级拦截器配置（数组，结构同数据源 L3 拦截器）|
 | extensions | JSON | 已启用的可选扩展能力 id 数组（如 `["date-switch"]`）；NULL / 缺省按 `[]` 读取；不校验能力是否已安装 |
+| extension_configs | JSON | 模块级扩展能力默认配置（按能力 id 索引的 JSON 对象，如 `{"date-switch":{"segments":[...]}}`）；NULL / 缺省按 `{}` 读取；内部结构原样存取 |
 | deleted | TINYINT | DEFAULT 0（逻辑删除） |
 | created_at / updated_at | DATETIME | |
 
@@ -772,6 +773,7 @@ erDiagram
 
 **模块 /api/modules**：列表(`POST /list`)、新建(`POST /create`，`ModuleCreateDTO`)、详情(`GET /detail`，params 含 id)、更新(`POST /update`，`ModuleUpdateDTO`，需 `module:update`)、删除(`POST /delete`，`IdDTO`)、设置关联物料空间(`POST /material-spaces`，`{moduleId, spaceIds}`，需 `module:update`)、设置关联样式集(`POST /style-sets`，`{moduleId, styleSetIds}`，需 `module:update`)。字段含 `envs/styleSetIds/defaultDictScopes/extensions`；`ModuleVO` 新增 `materialSpaceIds`（字符串数组），`ModuleCreateDTO/UpdateDTO` 可传 `materialSpaceIds` 全量替换（不传不改）。`style-sets` 原子全量替换：顺序即优先级、去重保序、校验样式集存在（1100），返回含 `styleSetIds` 的模块；`/modules/update` 仍支持只传 `{id, styleSetIds}` 局部更新。
 `extensions`（2026-12-23）：模块启用的可选扩展能力 id 字符串数组（首个 `date-switch`）；仅接受字符串数组、去重并忽略空值、不校验能力是否已安装；create 不传写 `[]`，update 不传/传 null 不修改、传 `[]` 清空。`ModuleVO` / `PublicModuleVO` 恒返回 `extensions`（存量 NULL 按 `[]`），`/modules/list`、`/modules/detail`、`/pages/bootstrap` 的 `module`、`/pages/published` 的 `module` 均携带；`/pages/published/menu` 暂不返回。页面 `config.extensions` / 元素 `config.extensions` 仍随 schema 原样存取，无新增页面字段或接口。DB 迁移 `sql/V32__module_extensions.sql`。
+`extensionConfigs`（2026-12-23 同日增补）：模块级扩展能力默认配置，按能力 id 索引的普通 JSON 对象（如 `{"date-switch":{"segments":[...]}}`），后端只原样存取、不解析内部结构；顶层仅接受 JSON 对象（数组/字符串→1001），未知能力 id 照存；create 不传写 `{}`，update 不传/传 null 不修改、传 `{}` 清空。读取接口与 `extensions` 相同，存量 NULL 按 `{}` 返回。DB 迁移 `sql/V33__module_extension_configs.sql`；`/pages/published/menu` 暂不返回。
 
 **数据源 /api/dataSources**：列表(`POST /list`，`GenericListDTO` 含 page/pageSize/keyword/moduleId/moduleIds)、新建(`POST /create`，`DataSourceCreateDTO` 含 code/name/moduleIds/sourceType/url/method/headers/params/body/result/mockData/interceptors)、详情(`GET /detail`，params 含 id)、更新(`POST /update`，`DataSourceUpdateDTO`)、删除(`POST /delete`，`IdDTO`)。
 

@@ -7,6 +7,7 @@ import org.junit.jupiter.api.Test;
 import org.mapstruct.factory.Mappers;
 
 import java.util.List;
+import java.util.Map;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -25,11 +26,13 @@ class ModuleConverterExtensionsTest {
                 .name("新能源-山西")
                 .styleSetIds(List.of(1L))
                 .extensions(List.of("date-switch", "future-cap"))
+                .extensionConfigs(Map.of("date-switch", Map.of("segments", List.of())))
                 .build();
 
         PublicModuleVO publicVO = converter.toPublicVO(source);
 
         assertThat(publicVO.getExtensions()).containsExactly("date-switch", "future-cap");
+        assertThat(publicVO.getExtensionConfigs()).containsKey("date-switch");
         assertThat(publicVO.getStyleSetIds()).containsExactly(1L);
     }
 
@@ -40,9 +43,11 @@ class ModuleConverterExtensionsTest {
         entity.setCode("newEnergyShanxi");
         entity.setName("新能源-山西");
         entity.setExtensions(List.of("date-switch"));
+        entity.setExtensionConfigs(Map.of("date-switch", Map.of("segments", List.of())));
 
         ModuleVO vo = converter.toVO(entity);
 
         assertThat(vo.getExtensions()).containsExactly("date-switch");
+        assertThat(vo.getExtensionConfigs()).containsKey("date-switch");
     }
 }

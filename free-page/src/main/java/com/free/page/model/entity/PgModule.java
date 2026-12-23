@@ -49,6 +49,16 @@ public class PgModule extends BaseEntity {
     @TableField(typeHandler = JacksonTypeHandler.class)
     private List<String> extensions;
 
+    /**
+     * 模块级扩展能力默认配置：按能力 id 索引的自由 JSON 对象（如
+     * {@code {"date-switch":{"segments":[...]}}}）。
+     * <p>
+     * 后端只原样存取，不校验 / 不解析内部结构；未知能力 id 同样照存。
+     * 存量模块缺省视为 {@code {}}。
+     */
+    @TableField(typeHandler = JacksonTypeHandler.class)
+    private Map<String, Object> extensionConfigs;
+
     @TableLogic
     private Integer deleted;
 }

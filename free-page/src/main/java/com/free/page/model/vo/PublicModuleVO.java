@@ -33,4 +33,6 @@ public class PublicModuleVO {
     private Object interceptors;
     /** 已启用的扩展能力 id 列表；无能力时为 [] */
     private List<String> extensions;
+    /** 模块级扩展能力默认配置（按能力 id 索引）；无配置时为 {} */
+    private Map<String, Object> extensionConfigs;
 }

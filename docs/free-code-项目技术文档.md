@@ -629,6 +629,7 @@ free-gateway 校验签名与有效期 → 解析出 userId/username
 | `default_dict_scopes` | json | 默认字典作用域 |
 | `interceptors` | json | 模块级拦截器 |
 | `extensions` | json | 已启用的可选扩展能力 id 数组（`date-switch` 等）；NULL 按 `[]` |
+| `extension_configs` | json | 模块级扩展能力默认配置（按能力 id 索引）；NULL 按 `{}` |
 
 ##### 三张模块关联表
 
@@ -2500,7 +2501,6 @@ free-eval       89
 
 **文档维护**：改数据表结构、接口签名、核心链路时同一次提交内回写本文。
 所有数字（表数、接口数、代码行数、测试数）都可在文中方法重新实测校验。
-
 
 
 

@@ -2,6 +2,7 @@ package com.free.page.model.dto;
 
 import com.fasterxml.jackson.databind.annotation.JsonDeserialize;
 import com.free.page.util.StrictStringListDeserializer;
+import com.free.page.util.StrictObjectDeserializer;
 import io.swagger.v3.oas.annotations.media.Schema;
 import jakarta.validation.constraints.NotBlank;
 import lombok.Data;
@@ -56,4 +57,9 @@ public class ModuleCreateDTO {
             example = "[\"date-switch\"]")
     @JsonDeserialize(using = StrictStringListDeserializer.class)
     private List<String> extensions;
+
+    @Schema(description = "模块级扩展能力默认配置（按能力 id 索引的 JSON 对象，原样存取；update 不传=不修改；传 {} = 清空）",
+            example = "{\"date-switch\":{\"segments\":[{\"id\":\"seg_2026\",\"label\":\"2026 年\",\"start\":\"2026-01-01\",\"end\":\"2026-12-31\"}]}}")
+    @JsonDeserialize(using = StrictObjectDeserializer.class)
+    private Map<String, Object> extensionConfigs;
 }

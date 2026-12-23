@@ -30,8 +30,10 @@ import org.springframework.transaction.annotation.Transactional;
 import org.springframework.util.StringUtils;
 
 import java.util.ArrayList;
-import java.util.List;
+import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import java.util.stream.Collectors;
 
@@ -82,6 +84,8 @@ public class ModuleServiceImpl implements ModuleService {
         module.setDefaultDictScopes(dto.getDefaultDictScopes());
         module.setInterceptors(dto.getInterceptors());
         module.setExtensions(normalizeExtensions(dto.getExtensions()));
+        module.setExtensionConfigs(dto.getExtensionConfigs() != null
+                ? dto.getExtensionConfigs() : new LinkedHashMap<>());
         try {
             moduleMapper.insert(module);
         } catch (DataIntegrityViolationException e) {
@@ -190,6 +194,7 @@ public class ModuleServiceImpl implements ModuleService {
         if (dto.getDefaultDictScopes() != null) module.setDefaultDictScopes(dto.getDefaultDictScopes());
         if (dto.getInterceptors() != null) module.setInterceptors(dto.getInterceptors());
         if (dto.getExtensions() != null) module.setExtensions(normalizeExtensions(dto.getExtensions()));
+        if (dto.getExtensionConfigs() != null) module.setExtensionConfigs(dto.getExtensionConfigs());
         try {
             moduleMapper.updateById(module);
         } catch (DataIntegrityViolationException e) {
@@ -253,6 +258,9 @@ public class ModuleServiceImpl implements ModuleService {
         vo.setMaterialSpaceIds(materialSpaceService.spaceIdsForModule(module.getId()));
         // 存量模块 extensions 为 NULL：统一按 [] 返回，前端无需区分缺失字段与空数组
         vo.setExtensions(module.getExtensions() == null ? List.of() : module.getExtensions());
+        // 存量模块 extensionConfigs 为 NULL：统一按 {} 返回；内部结构原样透传，不做解析 / 校验
+        vo.setExtensionConfigs(module.getExtensionConfigs() == null
+                ? Map.of() : module.getExtensionConfigs());
         return vo;
     }
 

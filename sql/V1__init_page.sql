@@ -81,6 +81,7 @@ CREATE TABLE IF NOT EXISTS `pg_module` (
     `default_dict_scopes` JSON DEFAULT NULL COMMENT '默认字典作用域（JSON）',
     `interceptors` JSON DEFAULT NULL COMMENT '模块级拦截器配置（JSON）',
     `extensions` JSON DEFAULT NULL COMMENT '已启用的可选扩展能力 id 数组（JSON；空/缺省表示未启用）',
+    `extension_configs` JSON DEFAULT NULL COMMENT '模块级扩展能力默认配置（JSON 对象；按能力 id 索引，空/缺省表示未配置）',
     `deleted` TINYINT DEFAULT 0 COMMENT '软删除：0 正常 / 1 已删',
     `created_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT '创建时间',
     `updated_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP COMMENT '更新时间',
