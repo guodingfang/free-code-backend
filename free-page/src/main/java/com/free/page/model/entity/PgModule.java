@@ -41,6 +41,14 @@ public class PgModule extends BaseEntity {
     @TableField(typeHandler = JacksonTypeHandler.class)
     private Object interceptors;
 
+    /**
+     * 已启用的可选扩展能力 id 列表（如 {@code date-switch}）。
+     * <p>
+     * 自由 JSON 数组：不校验 id 是否已安装，未知能力原样保存、由前端忽略；存量模块缺省视为 {@code []}。
+     */
+    @TableField(typeHandler = JacksonTypeHandler.class)
+    private List<String> extensions;
+
     @TableLogic
     private Integer deleted;
 }

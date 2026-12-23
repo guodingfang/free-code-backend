@@ -31,4 +31,6 @@ public class PublicModuleVO {
     private Map<String, Object> envs;
     private List<Long> styleSetIds;
     private Object interceptors;
+    /** 已启用的扩展能力 id 列表；无能力时为 [] */
+    private List<String> extensions;
 }

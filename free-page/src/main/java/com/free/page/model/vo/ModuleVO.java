@@ -34,6 +34,12 @@ public class ModuleVO {
      * 所以「一个模块关联多个空间」由多条空间记录指向同一模块实现；默认空间不参与。
      */
     private List<String> materialSpaceIds;
+    /**
+     * 已启用的扩展能力 id 列表（如 {@code date-switch}）；无能力时为 {@code []}。
+     * <p>
+     * 不校验能力是否已安装：旧数据 / 未安装的能力原样返回，由前端忽略。
+     */
+    private List<String> extensions;
     private LocalDateTime createdAt;
     private LocalDateTime updatedAt;
 }

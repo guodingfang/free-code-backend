@@ -1,5 +1,7 @@
 package com.free.page.model.dto;
 
+import com.fasterxml.jackson.databind.annotation.JsonDeserialize;
+import com.free.page.util.StrictStringListDeserializer;
 import io.swagger.v3.oas.annotations.media.Schema;
 import jakarta.validation.constraints.NotBlank;
 import lombok.Data;
@@ -49,4 +51,9 @@ public class ModuleCreateDTO {
 
     @Schema(description = "关联的物料空间 ID 列表（全量替换；不传则不修改；传空数组表示解除全部关联）")
     private List<String> materialSpaceIds;
+
+    @Schema(description = "已启用的扩展能力 id 列表（字符串数组；去重、忽略空值；不校验能力是否已安装；update 不传=不修改）",
+            example = "[\"date-switch\"]")
+    @JsonDeserialize(using = StrictStringListDeserializer.class)
+    private List<String> extensions;
 }

@@ -29,6 +29,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.util.StringUtils;
 
+import java.util.ArrayList;
 import java.util.List;
 import java.util.LinkedHashSet;
 import java.util.Set;
@@ -80,6 +81,7 @@ public class ModuleServiceImpl implements ModuleService {
         module.setStyleSetIds(dto.getStyleSetIds());
         module.setDefaultDictScopes(dto.getDefaultDictScopes());
         module.setInterceptors(dto.getInterceptors());
+        module.setExtensions(normalizeExtensions(dto.getExtensions()));
         try {
             moduleMapper.insert(module);
         } catch (DataIntegrityViolationException e) {
@@ -187,6 +189,7 @@ public class ModuleServiceImpl implements ModuleService {
         if (dto.getStyleSetIds() != null) module.setStyleSetIds(dto.getStyleSetIds());
         if (dto.getDefaultDictScopes() != null) module.setDefaultDictScopes(dto.getDefaultDictScopes());
         if (dto.getInterceptors() != null) module.setInterceptors(dto.getInterceptors());
+        if (dto.getExtensions() != null) module.setExtensions(normalizeExtensions(dto.getExtensions()));
         try {
             moduleMapper.updateById(module);
         } catch (DataIntegrityViolationException e) {
@@ -248,7 +251,30 @@ public class ModuleServiceImpl implements ModuleService {
     private ModuleVO toVO(PgModule module) {
         ModuleVO vo = moduleConverter.toVO(module);
         vo.setMaterialSpaceIds(materialSpaceService.spaceIdsForModule(module.getId()));
+        // 存量模块 extensions 为 NULL：统一按 [] 返回，前端无需区分缺失字段与空数组
+        vo.setExtensions(module.getExtensions() == null ? List.of() : module.getExtensions());
         return vo;
+    }
+
+    /**
+     * 扩展能力 id 归一：只接受字符串数组，去空白、去重并保留首次出现顺序；
+     * 不校验 id 是否已安装（能力包可能晚于模块配置上线）。
+     */
+    private static List<String> normalizeExtensions(List<String> extensions) {
+        if (extensions == null) {
+            return List.of();
+        }
+        LinkedHashSet<String> normalized = new LinkedHashSet<>();
+        for (String raw : extensions) {
+            if (raw == null) {
+                continue;
+            }
+            String value = raw.trim();
+            if (!value.isEmpty()) {
+                normalized.add(value);
+            }
+        }
+        return new ArrayList<>(normalized);
     }
 
     /** 字符串 ID 列表 → Long 列表；非法数字按参数错误处理。 */
