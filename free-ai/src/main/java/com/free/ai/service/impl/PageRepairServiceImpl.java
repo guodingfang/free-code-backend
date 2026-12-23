@@ -72,7 +72,9 @@ public class PageRepairServiceImpl implements PageRepairService {
         if (referencePages != null && !referencePages.isNull() && !referencePages.isEmpty()) {
             payload.set("referencePages", referencePages);
         }
-        payload.put("instruction", "只修复 validation.errors 中的错误，输出完整 PageSchema；"
+        payload.put("instruction", "修复 validation.errors 中的错误，以及 validation.warnings 里 code 为 "
+                + "PROP_TYPE / UNKNOWN_PROP / SEARCH_FORM_EVENTS_MISSING / SEARCH_FORM_FIELD_UNBOUND / "
+                + "FIRST_SCREEN_NO_DATA 的问题，输出完整 PageSchema；"
                 + "资源引用只能使用 platformResources 里的 code，素材 URL 只能使用 "
                 + "platformResources.materials 里的 url，不要编造");
 

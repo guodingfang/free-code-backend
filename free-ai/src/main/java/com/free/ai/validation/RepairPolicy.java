@@ -20,7 +20,10 @@ public final class RepairPolicy {
      * 刻意**不含** {@code NO_DATA_BINDING}（要先在数据源管理里建资源，重新生成也改不了）
      * 和 {@code CONTRACT_STYLE_DEFAULTED}（默认值补齐，不算错）。
      */
-    public static final Set<String> REPAIRABLE_WARNING_CODES = Set.of("PROP_TYPE", "UNKNOWN_PROP");
+    public static final Set<String> REPAIRABLE_WARNING_CODES = Set.of(
+            "PROP_TYPE", "UNKNOWN_PROP",
+            // 查询表单/首屏：模型改 defaultValues / events / autoLoad 就能修好（2026-12-23 山西训练）
+            "SEARCH_FORM_EVENTS_MISSING", "SEARCH_FORM_FIELD_UNBOUND", "FIRST_SCREEN_NO_DATA");
 
     private RepairPolicy() {
     }

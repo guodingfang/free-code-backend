@@ -70,6 +70,9 @@ PageSchema 是一个 JSON 对象，顶层字段如下（字段缺失时保持缺
 ]
 ```
 
+> 上面这段事件应写在对应元素的 **`config.events`** 里（例如 `SearchForm` 元素）；页面顶层 `events` 不会驱动组件自带按钮。
+> 查询 / 重置按钮的事件名固定为 `onSearch` / `onReset`，详见「查询表单（SearchForm）与首屏默认渲染」。
+
 ### 平台数据源
 
 平台数据源用 `apis` 条目声明 `dataSourceCode` / `dataSourceId`（校验器按这两个字段检查存在性），
@@ -165,6 +168,52 @@ PageSchema **没有**顶层 `metrics` 字段，不要发明。指标只用于决
 >
 > 嵌套必须遵守组件目录的 `childTypes`：只有父组件 `childTypes` 里列出的类型才能作为子节点；
 > `DataCard`、`ChartPro` 是叶子组件，不要再往里放子元素。
+
+## 查询表单（SearchForm）与首屏默认渲染
+
+**SearchForm 自带「查询」「重置」按钮**，不要再生成名为「查询」「重置」的 Button 子节点；
+查询/重置动作必须写在 **SearchForm 元素自己的 `config.events`**（不是页面顶层 `events`，也不是字段节点）：
+
+- `onSearch`：查询/筛选，必须 `callApi` 调用需要刷新的数据接口（有分页时先 `setVariable` 把 `page` 置 1）；
+- `onReset`：先 `resetVariable` 重置查询变量，再 `callApi` / `refresh` 重新取数（不要只重置不查询）；
+- 其它右侧操作按钮（上一天/下一天/上月/当月/方案对比/批量导出等）放在 SearchForm 的
+  `slots` 的 `extra` 插槽里（`"slots": [{"name": "extra", "elements": [{...Button...}]}]`），
+  不要和查询字段一起排在表单区。
+
+```json
+"config": {
+  "events": [
+    { "nickName": "查询事件", "eventName": "onSearch",
+      "actions": [{ "type": "callApi", "params": { "apiId": "api_list" } }] },
+    { "nickName": "重置事件", "eventName": "onReset",
+      "actions": [
+        { "type": "resetVariable", "params": { "paths": ["searchForm"] } },
+        { "type": "callApi", "params": { "apiId": "api_list" } }
+      ] }
+  ]
+}
+```
+
+查询字段用 `config.props.formItem.name` 绑定 `变量名.字段名`（如 `searchForm.searchTime`），
+变量必须是已声明、`type: "object"` 的变量，且带 `defaultValue`。日期默认值用表达式，不要空串或写死日期：
+
+```json
+"defaultValue": {
+  "searchTime": ["{{ date.offset(-7,'date') }}", "{{ date.today('date') }}"],
+  "page": 1, "pageSize": 20, "total": 0
+}
+```
+
+**首屏默认渲染**（打开页面、不点查询也要有默认数据）：
+
+1. 查询变量有 `defaultValue`（日期不能写死或留空串）；
+2. 主数据接口 `autoLoad: true`，或在数据组件上写 `config.api.apiId`（挂载即取数）；
+3. 依赖接口用 `autoLoadOrder` 排在主数据前（交易单元/下拉选项 0~3，主数据图表/表格 10~12）；
+4. 需要默认选中第一项时，用接口 `variableWrites`（如 source `0.unitName` → target `unitNameList.0`）
+   或 `SideList` 的 `autoSelectFirst: true`；
+5. `Tabs` 写 `defaultActiveKey`；
+6. 查询/重置事件的 `eventName` 必须是 `onSearch` / `onReset`；写错或漏配，页面按钮点击无反应；
+   没有上述默认值/自动加载，首屏是空白。
 
 ## 标签页结构（Tabs > Tab）
 

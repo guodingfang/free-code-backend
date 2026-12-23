@@ -113,6 +113,7 @@ public class PageSchemaValidator {
         checkBindingCoverage(elementsMap, warnings, seen);
         checkBindingRefs(schema, elementsMap, errors, warnings, seen);
         checkDataMapping(elementsMap, errors, seen);
+        checkSearchFormAndFirstScreen(schema, elementsMap, warnings, seen);
         return coverage;
     }
 
@@ -355,6 +356,174 @@ public class PageSchemaValidator {
         // 兼容旧写法：元素顶层 api
         JsonNode api = element.get("api");
         return api != null && api.isObject() && StringUtils.hasText(text(api, "apiId"));
+    }
+
+    // ---------------------------------------------------------------- 查询表单 / 首屏
+
+    /**
+     * 查询表单与首屏默认渲染（山西 26 页训练 2026-12-23）。
+     * <p>
+     * SearchForm 自带查询/重置按钮，事件只能写在元素 {@code config.events} 的
+     * {@code onSearch} / {@code onReset} 上；查询字段要绑定已声明的 object 变量；
+     * 页面要有 autoLoad 接口或元素 {@code config.api.apiId}，否则打开就是空白页。
+     * <p>
+     * 这些是可修复的**警告**（不改变 validated），由 {@link RepairPolicy} 触发一次修复，
+     * 修不好仍会在 warnings 里保留，先不升级为评测硬失败。
+     */
+    private void checkSearchFormAndFirstScreen(JsonNode schema, JsonNode elementsMap,
+                                               List<ValidationIssue> warnings, Set<String> seen) {
+        Map<String, JsonNode> declared = declaredVariables(schema.get("variables"));
+        boolean hasSearchForm = false;
+        boolean hasDataComponent = false;
+        boolean loaded = hasAutoLoadApi(schema);
+        var fields = elementsMap.fields();
+        while (fields.hasNext()) {
+            var entry = fields.next();
+            String key = entry.getKey();
+            JsonNode element = entry.getValue();
+            String type = text(element, "type");
+            String id = text(element, "id");
+            if ("SearchForm".equals(type)) {
+                hasSearchForm = true;
+                checkSearchFormEvents(key, element, warnings, seen);
+            }
+            if (type != null && DATA_COMPONENTS.contains(type)) {
+                hasDataComponent = true;
+            }
+            if (!loaded && hasApiId(element)) {
+                loaded = true;
+            }
+            JsonNode formItem = element.path("config").path("props").path("formItem");
+            String fieldName = text(formItem, "name");
+            if (StringUtils.hasText(fieldName)) {
+                checkQueryFieldBinding(key, id, fieldName, declared, warnings, seen);
+            }
+        }
+        if ((hasSearchForm || hasDataComponent) && !loaded) {
+            add(warnings, seen, issue("FIRST_SCREEN_NO_DATA", "/elements", null,
+                    "页面没有 autoLoad=true 的接口，也没有元素绑定 config.api.apiId，打开后首屏可能是空白"));
+        }
+    }
+
+    private void checkSearchFormEvents(String key, JsonNode element, List<ValidationIssue> warnings,
+                                       Set<String> seen) {
+        String id = text(element, "id");
+        JsonNode events = element.path("config").path("events");
+        boolean hasSearch = false;
+        boolean hasReset = false;
+        boolean searchCalls = false;
+        boolean resetCalls = false;
+        for (JsonNode event : jsonArrayOrSingle(events)) {
+            String eventName = text(event, "eventName");
+            boolean calls = hasCallApiOrRefresh(event.get("actions"));
+            if ("onSearch".equals(eventName)) {
+                hasSearch = true;
+                searchCalls = searchCalls || calls;
+            } else if ("onReset".equals(eventName)) {
+                hasReset = true;
+                resetCalls = resetCalls || calls;
+            }
+        }
+        String path = "/elementsMap/" + key + "/config/events";
+        if (!hasSearch || !hasReset) {
+            add(warnings, seen, issue("SEARCH_FORM_EVENTS_MISSING", path, id,
+                    "SearchForm 缺少查询/重置事件（onSearch/onReset 必须写在元素 config.events，"
+                            + "页面顶层 events 不驱动查询/重置按钮）"));
+            return;
+        }
+        if (!searchCalls || !resetCalls) {
+            add(warnings, seen, issue("SEARCH_FORM_EVENTS_MISSING", path, id,
+                    "SearchForm 的 onSearch/onReset 缺少 callApi/refresh 动作，点击后不会刷新数据"));
+        }
+    }
+
+    private boolean hasCallApiOrRefresh(JsonNode actions) {
+        for (JsonNode action : jsonArrayOrSingle(actions)) {
+            String type = text(action, "type");
+            if ("callApi".equals(type) || "refresh".equals(type)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private List<JsonNode> jsonArrayOrSingle(JsonNode node) {
+        List<JsonNode> result = new ArrayList<>();
+        if (node == null) {
+            return result;
+        }
+        if (node.isArray()) {
+            for (JsonNode item : node) {
+                if (item.isObject()) {
+                    result.add(item);
+                }
+            }
+        } else if (node.isObject()) {
+            result.add(node);
+        }
+        return result;
+    }
+
+    private void checkQueryFieldBinding(String key, String id, String fieldName,
+                                        Map<String, JsonNode> declared,
+                                        List<ValidationIssue> warnings, Set<String> seen) {
+        int dot = fieldName.indexOf('.');
+        String prefix = dot > 0 ? fieldName.substring(0, dot) : fieldName;
+        JsonNode variable = declared.get(prefix);
+        if (dot <= 0 || variable == null) {
+            add(warnings, seen, issue("SEARCH_FORM_FIELD_UNBOUND",
+                    "/elementsMap/" + key + "/config/props/formItem/name", id,
+                    "查询字段 " + fieldName + " 没有绑定已声明的变量（formItem.name 应写「变量名.字段名」）"));
+            return;
+        }
+        String variableType = text(variable, "type");
+        if (StringUtils.hasText(variableType) && !"object".equals(variableType)) {
+            add(warnings, seen, issue("SEARCH_FORM_FIELD_UNBOUND",
+                    "/elementsMap/" + key + "/config/props/formItem/name", id,
+                    "查询字段绑定的变量 " + prefix + " 不是 object 类型（当前 " + variableType + "）"));
+            return;
+        }
+        JsonNode defaultValue = variable.get("defaultValue");
+        boolean missing = defaultValue == null || defaultValue.isNull()
+                || (defaultValue.isTextual() && !StringUtils.hasText(defaultValue.asText()))
+                || (defaultValue.isContainerNode() && defaultValue.isEmpty());
+        if (missing) {
+            add(warnings, seen, issue("FIRST_SCREEN_NO_DATA", "/variables/" + prefix, null,
+                    "查询变量 " + prefix + " 缺少 defaultValue，首屏可能没有默认查询条件"));
+        }
+    }
+
+    private Map<String, JsonNode> declaredVariables(JsonNode variables) {
+        Map<String, JsonNode> result = new LinkedHashMap<>();
+        if (variables == null) {
+            return result;
+        }
+        if (variables.isArray()) {
+            for (JsonNode item : variables) {
+                String name = firstText(item, "name", "code");
+                if (StringUtils.hasText(name)) {
+                    result.put(name, item);
+                }
+            }
+        } else if (variables.isObject()) {
+            variables.fields().forEachRemaining(entry -> result.put(entry.getKey(), entry.getValue()));
+        }
+        return result;
+    }
+
+    private boolean hasAutoLoadApi(JsonNode schema) {
+        JsonNode apis = schema.get("apis");
+        if (apis == null || !apis.isObject()) {
+            return false;
+        }
+        var fields = apis.fields();
+        while (fields.hasNext()) {
+            JsonNode api = fields.next().getValue();
+            if (api != null && api.isObject() && api.path("autoLoad").asBoolean(false)) {
+                return true;
+            }
+        }
+        return false;
     }
 
     // ---------------------------------------------------------------- 结构

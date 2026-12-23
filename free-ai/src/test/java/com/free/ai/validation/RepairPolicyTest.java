@@ -52,6 +52,17 @@ class RepairPolicyTest {
     }
 
     @Test
+    void searchFormAndFirstScreenWarningsTriggerRepair() {
+        // 2026-12-23 山西训练：这两类问题模型改 events / defaultValue / autoLoad 就能修
+        assertTrue(RepairPolicy.needsRepair(result(List.of(),
+                List.of(issue("SEARCH_FORM_EVENTS_MISSING")))));
+        assertTrue(RepairPolicy.needsRepair(result(List.of(),
+                List.of(issue("SEARCH_FORM_FIELD_UNBOUND")))));
+        assertTrue(RepairPolicy.needsRepair(result(List.of(),
+                List.of(issue("FIRST_SCREEN_NO_DATA")))));
+    }
+
+    @Test
     void styleDefaultedWarningDoesNotTriggerRepair() {
         assertFalse(RepairPolicy.needsRepair(
                 result(List.of(), List.of(issue("CONTRACT_STYLE_DEFAULTED")))));

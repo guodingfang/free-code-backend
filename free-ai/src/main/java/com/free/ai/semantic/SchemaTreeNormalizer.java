@@ -10,6 +10,7 @@ import org.springframework.util.StringUtils;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -35,6 +36,8 @@ public class SchemaTreeNormalizer {
         if (elementsMap == null || !elementsMap.isObject() || elementsMap.isEmpty()) {
             return warnings;
         }
+        // 树里的 slots（SearchForm 的 extra 插槽）不在 elementsMap 里，重建树前先按节点 id 记下来
+        Map<String, JsonNode> slotsById = captureSlots(schema);
         moveTopLevelFields((ObjectNode) schema, (ObjectNode) elementsMap, warnings);
         normalizeCollections((ObjectNode) schema, warnings);
         pruneElementsMap((ObjectNode) schema, (ObjectNode) elementsMap, warnings);
@@ -64,7 +67,10 @@ public class SchemaTreeNormalizer {
             return warnings;
         }
 
-        // SearchForm 自带查询/重置按钮；模型再生成 Button 会重复，直接剔除
+        // SearchForm 自带「查询」「重置」按钮；模型若再生成同名 Button 则去重。
+        // 不能删 SearchForm 下所有 Button：上一天/下一天/上月/当月/方案对比等业务按钮是合法的
+        // （真实页面放在 slots.extra）。删除前先把 onClick 动作迁移到 SearchForm 的
+        // onSearch / onReset，避免把查询/重置信道一起丢掉。
         Map<String, String> typeById = new LinkedHashMap<>();
         for (ObjectNode node : nodes.values()) {
             typeById.put(text(node, "id"), text(node, "type"));
@@ -77,12 +83,17 @@ public class SchemaTreeNormalizer {
             String parentId = text(node, "parentId");
             String buttonText = text(node.path("config").path("props"), "text");
             String buttonLabel = text(node.path("config").path("props"), "label");
-            boolean builtin = "SearchForm".equals(typeById.get(parentId))
-                    || "查询".equals(buttonText) || "重置".equals(buttonText)
-                    || "查询".equals(buttonLabel) || "重置".equals(buttonLabel);
-            if (builtin) {
-                redundant.add(text(node, "id"));
+            String label = StringUtils.hasText(buttonText) ? buttonText : buttonLabel;
+            boolean queryButton = "查询".equals(label);
+            boolean resetButton = "重置".equals(label);
+            if (!queryButton && !resetButton) {
+                continue;
             }
+            ObjectNode parent = nodes.get(parentId);
+            if (parent != null && "SearchForm".equals(text(parent, "type"))) {
+                migrateButtonEvents(parent, node, resetButton ? "onReset" : "onSearch");
+            }
+            redundant.add(text(node, "id"));
         }
         for (String id : redundant) {
             nodes.remove(id);
@@ -134,6 +145,7 @@ public class SchemaTreeNormalizer {
                 array.add(child);
             }
         }
+        attachSlotsAndMoveExtraButtons(nodes, slotsById);
         if (roots.isEmpty()) {
             // 兜底：所有 parentId 都成环时，全部作为根节点，避免循环序列化
             for (ObjectNode node : nodes.values()) {
@@ -147,6 +159,178 @@ public class SchemaTreeNormalizer {
         }
         warnings.add("已按 elementsMap 重建 elements 树，请复核层级");
         return warnings;
+    }
+
+    /**
+     * 把原 elements 树里节点上挂的 slots（SearchForm 的 extra 插槽）按节点 id 记下来。
+     * <p>
+     * slots 不在 elementsMap 里，而重建树只认 elementsMap；不先记下来会在重建时整块丢掉。
+     */
+    private Map<String, JsonNode> captureSlots(JsonNode schema) {
+        Map<String, JsonNode> slotsById = new LinkedHashMap<>();
+        collectSlots(schema.get("elements"), slotsById);
+        return slotsById;
+    }
+
+    private void collectSlots(JsonNode node, Map<String, JsonNode> slotsById) {
+        if (node == null) {
+            return;
+        }
+        if (node.isArray()) {
+            for (JsonNode child : node) {
+                collectSlots(child, slotsById);
+            }
+            return;
+        }
+        if (!node.isObject()) {
+            return;
+        }
+        String id = text(node, "id");
+        JsonNode slots = node.get("slots");
+        if (StringUtils.hasText(id) && slots != null && slots.isArray() && !slots.isEmpty()) {
+            slotsById.put(id, slots.deepCopy());
+        }
+        collectSlots(node.get("elements"), slotsById);
+    }
+
+    /**
+     * 重建树后把 slots 接回去，并把 SearchForm 下剩余的 Button 收进 extra 插槽：
+     * <ul>
+     *   <li>真实页面把「上一天 / 下一天 / 上月 / 当月 / 方案对比」等操作按钮放在
+     *       {@code SearchForm.slots[{name:"extra"}].elements}，不占表单区；</li>
+     *   <li>模型若把这类按钮直接挂在 SearchForm 的子节点里，同样收进 extra 插槽；</li>
+     *   <li>已经在 slots 里的元素从 elements 子节点中移除，避免同一元素被渲染两次。</li>
+     * </ul>
+     */
+    private void attachSlotsAndMoveExtraButtons(Map<String, ObjectNode> nodes,
+                                                Map<String, JsonNode> slotsById) {
+        for (ObjectNode node : nodes.values()) {
+            String id = text(node, "id");
+            JsonNode captured = slotsById.get(id);
+            boolean searchForm = "SearchForm".equals(text(node, "type"));
+            if (captured == null && !searchForm) {
+                continue;
+            }
+            ArrayNode slots = captured != null && captured.isArray()
+                    ? (ArrayNode) captured.deepCopy()
+                    : JsonNodeFactory.instance.arrayNode();
+            ObjectNode extraSlot = null;
+            Set<String> allSlotIds = new LinkedHashSet<>();
+            for (JsonNode slot : slots) {
+                JsonNode slotElements = slot.get("elements");
+                if (slotElements != null && slotElements.isArray()) {
+                    for (JsonNode element : slotElements) {
+                        String elementId = text(element, "id");
+                        if (StringUtils.hasText(elementId)) {
+                            allSlotIds.add(elementId);
+                        }
+                    }
+                }
+                if ("extra".equals(text(slot, "name")) && slot instanceof ObjectNode slotObject) {
+                    extraSlot = slotObject;
+                }
+            }
+            if (searchForm && extraSlot == null) {
+                extraSlot = JsonNodeFactory.instance.objectNode();
+                extraSlot.put("name", "extra");
+                extraSlot.putArray("elements");
+                slots.add(extraSlot);
+            }
+            ArrayNode children = node.get("elements") instanceof ArrayNode array ? array : null;
+            if (children != null) {
+                ArrayNode kept = JsonNodeFactory.instance.arrayNode();
+                for (JsonNode child : children) {
+                    String childId = text(child, "id");
+                    if (StringUtils.hasText(childId) && allSlotIds.contains(childId)) {
+                        continue;
+                    }
+                    boolean extraButton = searchForm && extraSlot != null
+                            && "Button".equals(text(child, "type"));
+                    if (extraButton) {
+                        ArrayNode extraElements = (ArrayNode) extraSlot.get("elements");
+                        boolean exists = false;
+                        for (JsonNode existing : extraElements) {
+                            if (StringUtils.hasText(childId) && childId.equals(text(existing, "id"))) {
+                                exists = true;
+                                break;
+                            }
+                        }
+                        if (!exists) {
+                            extraElements.add(child.deepCopy());
+                        }
+                        continue;
+                    }
+                    kept.add(child);
+                }
+                node.set("elements", kept);
+            }
+            if (!slots.isEmpty()) {
+                node.set("slots", slots);
+            }
+        }
+    }
+
+    /**
+     * 把 SearchForm 下重复按钮的 onClick 动作迁移成 SearchForm 的 onSearch / onReset。
+     * 只在目标事件缺失（或 actions 为空）时补上，不覆盖模型已经写好的事件。
+     */
+    private void migrateButtonEvents(ObjectNode searchForm, ObjectNode button, String eventName) {
+        JsonNode buttonEvents = button.path("config").path("events");
+        for (JsonNode event : eventNodes(buttonEvents)) {
+            if (!"onClick".equals(text(event, "eventName"))) {
+                continue;
+            }
+            JsonNode actions = event.get("actions");
+            if (actions != null && actions.isArray() && !actions.isEmpty()) {
+                ensureSearchFormEvent(searchForm, eventName, actions);
+            }
+        }
+    }
+
+    private List<JsonNode> eventNodes(JsonNode events) {
+        List<JsonNode> result = new ArrayList<>();
+        if (events == null) {
+            return result;
+        }
+        if (events.isArray()) {
+            for (JsonNode event : events) {
+                if (event.isObject()) {
+                    result.add(event);
+                }
+            }
+        } else if (events.isObject()) {
+            result.add(events);
+        }
+        return result;
+    }
+
+    private void ensureSearchFormEvent(ObjectNode searchForm, String eventName, JsonNode actions) {
+        ObjectNode config = object(searchForm, "config");
+        ArrayNode events;
+        JsonNode current = config.get("events");
+        if (current instanceof ArrayNode array) {
+            events = array;
+        } else if (current != null && current.isObject()) {
+            events = JsonNodeFactory.instance.arrayNode();
+            events.add(current);
+            config.set("events", events);
+        } else {
+            events = config.putArray("events");
+        }
+        for (JsonNode event : events) {
+            if (!eventName.equals(text(event, "eventName"))) {
+                continue;
+            }
+            JsonNode existing = event.get("actions");
+            if (existing == null || (existing.isArray() && existing.isEmpty())) {
+                ((ObjectNode) event).set("actions", actions.deepCopy());
+            }
+            return;
+        }
+        ObjectNode event = events.addObject();
+        event.put("nickName", "onSearch".equals(eventName) ? "查询事件" : "重置事件");
+        event.put("eventName", eventName);
+        event.set("actions", actions.deepCopy());
     }
 
     private void fixChildTypes(Map<String, ObjectNode> nodes, Map<String, Set<String>> allowedByType,
@@ -461,6 +645,33 @@ public class SchemaTreeNormalizer {
         if (children != null && children.isArray()) {
             for (JsonNode child : children) {
                 syncTreeNode(child, elementsMap, added);
+            }
+        }
+        // SearchForm 的操作按钮在 slots（例如 extra）里，同样要进 elementsMap，
+        // 否则重建树时只剩 elementsMap 里的节点，slots 里的按钮会整块消失。
+        JsonNode slots = node.get("slots");
+        if (slots != null && slots.isArray()) {
+            for (JsonNode slot : slots) {
+                JsonNode slotElements = slot.get("elements");
+                if (slotElements == null || !slotElements.isArray()) {
+                    continue;
+                }
+                for (JsonNode child : slotElements) {
+                    if (!child.isObject()) {
+                        continue;
+                    }
+                    String childId = text(child, "id");
+                    if (StringUtils.hasText(childId) && !elementsMap.has(childId)) {
+                        ObjectNode copy = child.deepCopy();
+                        if (!StringUtils.hasText(text(copy, "parentId"))
+                                && StringUtils.hasText(id)) {
+                            copy.put("parentId", id);
+                        }
+                        elementsMap.set(childId, copy);
+                        added[0]++;
+                    }
+                    syncTreeNode(child, elementsMap, added);
+                }
             }
         }
     }
