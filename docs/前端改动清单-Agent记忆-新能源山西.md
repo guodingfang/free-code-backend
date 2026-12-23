@@ -47,6 +47,7 @@ POST /api/knowledge/page-index/list  { moduleId: "2134829534765789186" }
 - 没有重复导入陕西 seed；旧的 `6b0e3764…2d0`（SearchForm 不要再加 Button）保持 `retired`，没有与 R24 同时生效。
 - 可选 R27（默认选中与默认页签）未激活（seed 的 `optionalSeedItems` 仅作预留）。
 - 导入时校验过 R18/R24-R26 的 title/text/note 与 seed 完全一致（UTF-8 字节级核对）。曾出现过一次本地脚本编码问题，已用 curl(UTF-8) 重写修正，最终库内容正确。
+- 同样地，v3 题库首次写入时因 Windows PowerShell `Invoke-RestMethod` 的请求/响应编码问题导致 name/prompt 等中文出现乱码；已用 curl + UTF-8 文件逐题重写 v3 的 21 道题（含 2 道 disabled）与 purpose，并复核 `cases/detail` 原始字节无乱码标记（`æ/ç/è/é/Ã`）。**如后续导入 seed，请用 curl/脚本文件（UTF-8），不要用 PowerShell 的 `Invoke-RestMethod` 传输中文。**
 
 ### 2.2 `items/preview` 实测（10 道题面）
 
@@ -159,6 +160,7 @@ free-ai 已用新 jar 重启（8083，`scripts/run-free-ai.ps1` 等价方式：�
 ## 7. 待办 / 待确认
 
 1. **评测实跑**：本轮完成了数据导入与代码改动，尚未在本机发起 `lessonMode=off/auto` 两轮对照（10 题 × 2 轮，估算每轮约 10 分钟 / 18 万 tokens）。需要我代跑的话告知即可（或前端在评测页自行发起）。
+   - 说明：曾发起了一轮 `lessonMode=off`（task `6b2b8d6df9d3734ddc6b47f2`，runId `2026-12-23-165943`），因发现题库中文乱码、题面不可用而立即取消（done 4/10，状态 cancelled）；乱码修复后尚未重新发起。该取消记录会留在评测运行历史里，不参与对照。
 2. **新增评测断言键**（`requiredSearchFormEvents` / `firstScreenReady`）：本轮未做；当前以生成后校验的 warnings 暴露。
 3. R27（默认选中与默认页签）仍为可选、未激活。
 4. R24/R25 在 preview 的轮转排序中暂时排在老的 manual 规则之后（§2.2）；若希望它们更快生效，可考虑单独调整轮转策略（非本轮范围）。
