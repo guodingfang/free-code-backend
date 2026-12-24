@@ -57,6 +57,13 @@ public class PlatformResourceCatalog {
     private final MetricsClient metricsClient;
     private final MaterialCatalogClient materialCatalogClient;
 
+    /**
+     * 三个全局资源清单（数据源 / 字典 / 变量）不随需求与模块变化，
+     * 用与 {@code PageResourceClient} 相同的 TTL 口径缓存，避免每次生成都重复打 3 次 HTTP。
+     * 之前每次生成都重新拉，失败时三次超时还会叠加在 SSE 开始之前。
+     */
+    private volatile ListCache listCache = new ListCache(null, 0L);
+
     public PlatformResourceCatalog(
             @Qualifier("pageResourceRestTemplate") RestTemplate pageResourceRestTemplate,
             AiJson aiJson,
@@ -90,13 +97,10 @@ public class PlatformResourceCatalog {
         ObjectNode payload = aiJson.mapper().createObjectNode();
         String text = message == null ? "" : message;
 
-        List<NamedItem> dataSources = load(serviceId, "/api/dataSources/list", "code", "name");
-        List<NamedItem> dicts = load(serviceId, "/api/dicts/list", "dictType", "dictTypeName");
-        List<NamedItem> variables = load(serviceId, "/api/variables/list", "code", "name");
-
-        putDataSources(payload, dataSources, text, config, warnings);
-        putDicts(payload, dicts, text);
-        putVariables(payload, variables, text);
+        ResourceLists lists = loadLists(serviceId, validation);
+        putDataSources(payload, lists.dataSources(), text, config, warnings);
+        putDicts(payload, lists.dicts(), text);
+        putVariables(payload, lists.variables(), text);
         putMetrics(payload, text, moduleId, config);
         putMaterials(payload, text, moduleId);
 
@@ -106,6 +110,39 @@ public class PlatformResourceCatalog {
         payload.put("note", "只能引用这里的 code；dataSources[].contract.responseData 是可用字段；"
                 + "素材只能用 materials[].url；没有匹配资源时保持静态结构并写 warnings，不要编造 code 或 URL");
         return new CatalogResult(payload, warnings);
+    }
+
+    private ResourceLists loadLists(String serviceId, AiProperties.Validation validation) {
+        long now = System.currentTimeMillis();
+        ListCache cache = listCache;
+        if (cache.lists() != null && now < cache.expiresAt()) {
+            return cache.lists();
+        }
+        ResourceLists loaded = new ResourceLists(
+                load(serviceId, "/api/dataSources/list", "code", "name"),
+                load(serviceId, "/api/dicts/list", "dictType", "dictTypeName"),
+                load(serviceId, "/api/variables/list", "code", "name"));
+        // 全部为空更可能是上游不可达（也可能真的没有资源）：用 failure-cache-ttl 短缓存，尽快重试；
+        // 有数据时按 cache-ttl（默认 5 分钟）缓存。
+        long ttl = loaded.isEmpty()
+                ? millisOr(validation.getFailureCacheTtl(), 30_000L)
+                : millisOr(validation.getCacheTtl(), 300_000L);
+        listCache = new ListCache(loaded, now + Math.max(ttl, 1_000L));
+        return loaded;
+    }
+
+    private static long millisOr(java.time.Duration value, long fallback) {
+        return value == null ? fallback : Math.max(value.toMillis(), 1_000L);
+    }
+
+    private record ListCache(ResourceLists lists, long expiresAt) {
+    }
+
+    private record ResourceLists(List<NamedItem> dataSources, List<NamedItem> dicts,
+                                 List<NamedItem> variables) {
+        boolean isEmpty() {
+            return dataSources.isEmpty() && dicts.isEmpty() && variables.isEmpty();
+        }
     }
 
     // ---------------------------------------------------------------- 物料

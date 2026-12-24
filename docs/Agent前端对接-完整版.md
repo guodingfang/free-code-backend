@@ -5,7 +5,7 @@
 >
 > | 项 | 值 |
 > |---|---|
-> | 文档版本 | 2026-11-17 |
+> | 文档版本 | 2026-11-17（2026-12-24 增补 `step.progress`） |
 > | 服务 | `free-agent`（Python），经 `free-gateway:8080` 暴露 |
 > | 前端入口 | `/api/agent/**` |
 
@@ -416,6 +416,10 @@ while (true) {
         armIdle();
         appendStep(data);              // { index, tool, status, detail, latency_ms }
         break;
+      case 'step.progress':
+        armIdle();
+        onProgress?.(data);            // 可选：不改也能正常收其它事件
+        break;
       case 'ping':
         armIdle();                     // ← 必须，否则长任务被判断线
         break;
@@ -434,6 +438,7 @@ while (true) {
 
 ```text
 run.started
+step.progress
 step.completed
 ping
 run.completed
@@ -470,6 +475,36 @@ run.failed
 }
 ```
 
+`step.progress`（2026-12-24 新增，**向后兼容**；不监听也能正常收到其它事件）：
+
+```json
+{ "code": 0, "message": "ok", "data": { "type": "step.started", "tool": "plan_page", "index": 1 } }
+```
+
+```json
+{
+  "code": 0,
+  "message": "ok",
+  "data": {
+    "type": "tool.progress",
+    "tool": "generate_page",
+    "phase": "content",
+    "reasoningChars": 1191,
+    "contentChars": 955,
+    "elapsedMs": 14389,
+    "preview": "……"
+  }
+}
+```
+
+- `type=step.started`：某个工具**开始前**发。`plan_page`（约 20s）与 `generate_page`（约 80s）
+  开始前先发这条，前端可以把该步显示为「进行中」，不再是长时间黑盒等待。
+- `type=tool.progress`：`generate_page` / `modify_page` / `repair_page` 执行期间约 **0.5s 一条**。
+  `phase` 为 `reasoning`（模型思考）或 `content`（正在写的 PageSchema）；`reasoningChars` /
+  `contentChars` 是该步累计字符数；`elapsedMs` 是该步已耗时；`preview` 是当前阶段最后
+  ≤160 字符，可直接做滚动预览，也可以只用来显示进度。
+- 进度事件**不落库**，不改 `steps` / `run.completed`；纯展示用，可忽略。
+
 `ping`：
 
 ```json
@@ -499,6 +534,9 @@ run.failed
 ### 5.3 心跳
 
 每 15 秒一帧 `event: ping`，即使某个 step 长时间无输出也会持续发送。
+
+> 2026-12-24 起，慢步骤（规划/生成）期间还会持续收到 `step.progress`（见 5.2）；
+> `ping` 仍然保留，两者的作用不同：`ping` 只保活/续期，`progress` 是可见进度。
 
 ```text
 用途：续期前端空闲超时 + 保活中间代理

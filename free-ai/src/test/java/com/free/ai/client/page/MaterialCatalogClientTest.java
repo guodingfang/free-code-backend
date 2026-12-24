@@ -15,6 +15,7 @@ import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -85,6 +86,23 @@ class MaterialCatalogClientTest {
                 .thenThrow(new RuntimeException("free-page down"));
 
         assertThat(client.findRelevant("天气页面", 123L)).isEmpty();
+    }
+
+    /** 同一模块的物料清单只拉一次：相关度按需求实时算，清单本身可以短缓存。 */
+    @Test
+    void cachesMaterialListPerModule() {
+        properties.getMaterials().setMaxIcons(6);
+        when(restTemplate.postForObject(anyString(), any(HttpEntity.class), eq(String.class)))
+                .thenReturn("""
+                        {"code":0,"data":{"total":1,"list":[
+                          {"name":"天气图标","type":"icon","url":"/api/materials/asset?key=a","tags":["天气"]}
+                        ]}}
+                        """);
+
+        assertThat(client.findRelevant("天气页面", 123L)).hasSize(1);
+        assertThat(client.findRelevant("另一个天气页面", 123L)).hasSize(1);
+
+        verify(restTemplate, times(1)).postForObject(anyString(), any(HttpEntity.class), eq(String.class));
     }
 
     @Test

@@ -168,6 +168,10 @@ public class AiChatServiceImpl implements AiChatService {
     }
 
     public SseEmitter stream(ChatStreamDTO dto, Long userId) {
+        // 用户真实等待从进入接口开始：包括准备阶段（配额/历史/资源目录/参考页/组件目录/写消息）。
+        // 之前 startedAt 在准备完成后才记，latencyMs 低估了实际等待。
+        // 修复预算仍以 LLM 开始计时（state.llmStartedAt），避免准备慢时把可用于修复的时间算少。
+        long requestStartedAt = System.currentTimeMillis();
         ensureConfigured();
 
         AiSceneHandler scene = sceneRegistry.get(dto.getScene());
@@ -302,6 +306,21 @@ public class AiChatServiceImpl implements AiChatService {
             throw e;
         }
 
+        long preparedAt = System.currentTimeMillis();
+        int messageCount = messages.size();
+        int lastIndex = Math.max(0, messageCount - 1);
+        int systemChars = messageCount > 0 ? textLength(messages.get(0)) : 0;
+        int userChars = messageCount > 0 ? textLength(messages.get(lastIndex)) : 0;
+        int historyChars = 0;
+        for (int i = 1; i < lastIndex; i++) {
+            historyChars += textLength(messages.get(i));
+        }
+        // 一条 INFO 就能回答「这次慢/大在哪」：准备用了多久、提示词由哪几块组成
+        log.info("AI 请求准备 scene={} prepMs={} systemChars={} historyMsgs={} historyChars={} "
+                        + "userChars={} inputContextBytes={}",
+                scene.code(), preparedAt - requestStartedAt, systemChars,
+                Math.max(0, messageCount - 2), historyChars, userChars, contextInfo.contextBytes());
+
         long timeoutMs = Math.max(30_000L, streamTimeout().toMillis());
         SseEmitter emitter;
         try {
@@ -345,7 +364,9 @@ public class AiChatServiceImpl implements AiChatService {
         state.inputSchemaBytes = contextInfo.schemaBytes();
         state.writer = writer;
         state.ticket = ticket;
-        state.startedAt = System.currentTimeMillis();
+        state.startedAt = requestStartedAt;
+        // LLM 真正开始的时间：修复预算按它算，保证准备阶段变慢不会挤压修复窗口
+        state.llmStartedAt = System.currentTimeMillis();
         state.enrichWarnings = enrichWarnings;
         state.platformResources = platformResources;
         state.referencePages = referencePages;
@@ -640,7 +661,8 @@ public class AiChatServiceImpl implements AiChatService {
         // 每次循环前重算预算 —— 早期实现只在进循环前算一次，
         // 多轮时最后一轮可能已经超出总超时预算。
         while (!truncated && rounds < maxRounds && needsRepair(result)) {
-            long elapsed = System.currentTimeMillis() - state.startedAt;
+            // 预算从 LLM 开始算，不把准备阶段（资源/目录/检索/写消息）算进修复窗口
+            long elapsed = System.currentTimeMillis() - state.llmStartedAt;
             long budgetDeadline = (long) (budget * ratio);
             if (elapsed >= budgetDeadline) {
                 log.info("页面校验修复提前结束（预算不足） conversationId={}, rounds={}, elapsedMs={}",
@@ -703,7 +725,7 @@ public class AiChatServiceImpl implements AiChatService {
         AiProperties.Validation config = properties.getValidation();
         double ratio = config == null ? 0.7 : Math.max(0.1, Math.min(0.95,
                 config.getRepairBudgetRatio()));
-        long elapsed = System.currentTimeMillis() - state.startedAt;
+        long elapsed = System.currentTimeMillis() - state.llmStartedAt;
         return elapsed < (long) (streamTimeout().toMillis() * ratio);
     }
 
@@ -719,7 +741,7 @@ public class AiChatServiceImpl implements AiChatService {
         double ratio = config == null ? 0.7 : Math.max(0.1, Math.min(0.95,
                 config.getRepairBudgetRatio()));
         long deadline = (long) (streamTimeout().toMillis() * ratio);
-        long elapsed = System.currentTimeMillis() - state.startedAt;
+        long elapsed = System.currentTimeMillis() - state.llmStartedAt;
         return Duration.ofMillis(Math.max(MIN_REPAIR_TIMEOUT_MS, deadline - elapsed));
     }
 
@@ -897,6 +919,14 @@ public class AiChatServiceImpl implements AiChatService {
     private AiUsageCalculator.Usage usage(StreamState state, String content, String reasoning) {
         return AiUsageCalculator.calculate(state.usage, state.repairPromptTokens,
                 state.repairCompletionTokens, content, reasoning);
+    }
+
+    private static int textLength(com.free.ai.client.chat.ChatMessage message) {
+        if (message == null) {
+            return 0;
+        }
+        String text = message.text();
+        return text == null ? 0 : text.length();
     }
 
     private void sendError(StreamState state, int code, String message,
@@ -1303,7 +1333,10 @@ public class AiChatServiceImpl implements AiChatService {
         private SseEventWriter writer;
         private DeltaPacer deltaPacer;
         private QuotaService.QuotaTicket ticket;
+        /** 请求进入时间：用于 latencyMs / 事件里的耗时（包含准备阶段） */
         private long startedAt;
+        /** LLM 请求开始时间：修复预算按它计算 */
+        private long llmStartedAt;
         private List<String> enrichWarnings = List.of();
         private JsonNode platformResources;
         private JsonNode referencePages;

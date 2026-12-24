@@ -20,6 +20,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
 
 /**
  * 物料目录读取通道（free-ai → free-page）。
@@ -43,6 +44,14 @@ public class MaterialCatalogClient {
     private final RestTemplate pageResourceRestTemplate;
     private final AiJson aiJson;
     private final AiProperties properties;
+
+    /**
+     * moduleId → 该模块物料清单的短缓存。
+     * <p>
+     * 物料是永久共享资源、列表变化很少，但每次生成都会分页拉一遍（最多 10 页）。
+     * 相关度排序仍按本次需求实时计算，这里只缓存「清单」。
+     */
+    private final Map<Long, MaterialCacheEntry> cache = new ConcurrentHashMap<>();
 
     public MaterialCatalogClient(
             @Qualifier("pageResourceRestTemplate") RestTemplate pageResourceRestTemplate,
@@ -84,9 +93,15 @@ public class MaterialCatalogClient {
         if (!serviceId.matches(SERVICE_ID_PATTERN)) {
             return List.of();
         }
+        long now = System.currentTimeMillis();
+        MaterialCacheEntry cached = cache.get(moduleId);
+        if (cached != null && now < cached.expiresAt()) {
+            return cached.items();
+        }
         HttpHeaders headers = new HttpHeaders();
         headers.setContentType(MediaType.APPLICATION_JSON);
         List<MaterialItem> result = new ArrayList<>();
+        boolean failed = false;
         for (int page = 1; page <= MAX_PAGES; page++) {
             Map<String, Object> body = new LinkedHashMap<>();
             body.put("page", page);
@@ -98,7 +113,8 @@ public class MaterialCatalogClient {
                         new HttpEntity<>(body, headers), String.class);
                 JsonNode root = aiJson.tryRead(response);
                 if (root == null || root.path("code").asInt(-1) != 0) {
-                    return List.of();
+                    failed = true;
+                    break;
                 }
                 JsonNode data = root.path("data");
                 JsonNode list = data.path("list");
@@ -118,10 +134,22 @@ public class MaterialCatalogClient {
             } catch (RuntimeException e) {
                 // 物料是增强：读不到按「没有物料」继续，绝不阻塞生成
                 log.debug("物料目录拉取失败，本次不注入物料: {}", e.getMessage());
-                return List.of();
+                failed = true;
+                break;
             }
         }
-        return result;
+        long ttl = failed
+                ? millisOr(validation.getFailureCacheTtl(), 30_000L)
+                : millisOr(validation.getCacheTtl(), 300_000L);
+        cache.put(moduleId, new MaterialCacheEntry(List.copyOf(result), now + Math.max(ttl, 1_000L)));
+        return failed ? List.of() : result;
+    }
+
+    private static long millisOr(java.time.Duration value, long fallback) {
+        return value == null ? fallback : Math.max(value.toMillis(), 1_000L);
+    }
+
+    private record MaterialCacheEntry(List<MaterialItem> items, long expiresAt) {
     }
 
     private static MaterialItem toItem(JsonNode item) {
