@@ -244,7 +244,7 @@ PageSchema **没有**顶层 `metrics` 字段，不要发明。指标只用于决
 ## 口径切换（RadioButton）与条件显示（Condition）
 
 - 「价格口径 / 偏差口径 / 指标口径 / 图表-表格视图」这类**页内切换**用 `RadioButton`（按钮式单选），
-  不要用 `Radio` 或另造一组 `Button`：`config.props.formItem.name` 写「变量.字段」（如 `metricConfig.cost`），
+  不要用 `Radio`、`Segmented` 或另造一组 `Button`：`config.props.formItem.name` 写「变量.字段」（如 `metricConfig.cost`），
   `config.props.options` 写 `[{ "label": "...", "value": "..." }]`，`config.events` 的 `onChange`
   里 `setVariable` 写变量并 `callApi` 重取数据。
 - 同一区域按状态显示不同内容用 `Condition` 容器：`config.props.when` 写 `{{ vars.view === 'chart' }}`
