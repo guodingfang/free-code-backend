@@ -42,6 +42,7 @@ import com.free.ai.semantic.AssetGateway;
 import com.free.ai.semantic.SemanticContextEnricher;
 import com.free.ai.support.AiJson;
 import com.free.ai.support.IssueSignatures;
+import com.free.ai.support.QueryTexts;
 import com.free.ai.validation.PageSchemaValidator;
 import com.free.ai.validation.RepairPolicy;
 import com.free.ai.validation.ValidationIssue;
@@ -224,15 +225,21 @@ public class AiChatServiceImpl implements AiChatService {
 
             // 页面场景：先注入真实资源目录（AI 助手直接生成时没有 Plan，模型只能靠它）
             if (scene.producesPageSchema()) {
+                // page_generate_from_plan 的消息通常只有「请按已确认的规划生成完整 PageSchema」，
+                // 真正的需求在 context.plan 里。资源目录、参考页、范例检索与记忆关键词闸门
+                // 都拿 message 当查询；只用模板话会让带关键词的规则全部落空。
+                // 这里拼一份「消息 + 规划摘要/章节/组件/交互」的查询文本，只用于找资料，不改消息本身。
+                JsonNode planForQuery = dto.getContext().getExtra().get("plan");
+                String knowledgeQuery = QueryTexts.withPlan(dto.getMessage(), planForQuery);
                 PlatformResourceCatalog.CatalogResult catalog =
-                        platformResourceCatalog.build(dto.getMessage(), contextPreparer.moduleId(dto));
+                        platformResourceCatalog.build(knowledgeQuery, contextPreparer.moduleId(dto));
                 platformResources = catalog.payload();
                 if (platformResources != null && !platformResources.isEmpty()) {
                     dto.getContext().getExtra().put("platformResources", platformResources);
                 }
                 enrichWarnings.addAll(catalog.warnings());
                 contextPreparer.fillComponentCatalog(dto);
-                referencePages = referencePageClient.fetch(dto.getMessage(), contextPreparer.moduleId(dto), 3);
+                referencePages = referencePageClient.fetch(knowledgeQuery, contextPreparer.moduleId(dto), 3);
                 if (referencePages != null && !referencePages.isEmpty()) {
                     dto.getContext().getExtra().put("referencePages", referencePages);
                 }
@@ -250,7 +257,7 @@ public class AiChatServiceImpl implements AiChatService {
                 // 这条验收永远不成立（关掉规则，变体还在）。
                 if (LessonContext.enabled()) {
                     AssetGateway.Bundle assets = assetGateway.assemble(
-                            AiQualityItem.LAYER_ACT, scene.code(), dto.getMessage(),
+                            AiQualityItem.LAYER_ACT, scene.code(), knowledgeQuery,
                             dto.getContext().getPageSchema(), contextPreparer.moduleId(dto));
                     if (!assets.isEmpty()) {
                         dto.setAddendum(assets.block());

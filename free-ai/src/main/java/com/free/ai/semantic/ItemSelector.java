@@ -62,11 +62,8 @@ public class ItemSelector {
         }
         Set<String> sceneTypes = componentTypes(pageSchema);
         Set<String> seenText = new LinkedHashSet<>();
-        List<AiQualityItem> picked = new ArrayList<>();
+        List<AiQualityItem> candidates = new ArrayList<>();
         for (AiQualityItem item : active) {
-            if (picked.size() >= max) {
-                break;
-            }
             if (!injectsToLayer(item, layer)) {
                 continue;
             }
@@ -83,9 +80,57 @@ public class ItemSelector {
             if (normalized == null || !seenText.add(normalized)) {
                 continue;
             }
-            picked.add(item);
+            candidates.add(item);
         }
-        return picked;
+        // 通过闸门之后按「与本次需求的相关度」排，而不是只按注入次数轮转：
+        // 轮转会塞进一条与需求无关的通用规则，把关键词/组件精准命中的规则挤出预算。
+        // 相关度 = 命中的关键词数 + 页面里真的出现了该组件（空 schema 不算组件相关）。
+        // 其余次序保持原口径：已验证有效 > 相关度 > 机械可判定 > 注入次数少 > id。
+        candidates.sort((left, right) -> {
+            boolean leftGood = AiQualityItem.VERDICT_EFFECTIVE.equals(left.getVerdict());
+            boolean rightGood = AiQualityItem.VERDICT_EFFECTIVE.equals(right.getVerdict());
+            if (leftGood != rightGood) {
+                return leftGood ? -1 : 1;
+            }
+            int byRelevance = Integer.compare(
+                    relevance(right, message, sceneTypes), relevance(left, message, sceneTypes));
+            if (byRelevance != 0) {
+                return byRelevance;
+            }
+            if (left.autoManaged() != right.autoManaged()) {
+                return left.autoManaged() ? -1 : 1;
+            }
+            int byCount = Integer.compare(left.getInjectionCount(), right.getInjectionCount());
+            if (byCount != 0) {
+                return byCount;
+            }
+            String leftId = left.getId() == null ? "" : left.getId();
+            String rightId = right.getId() == null ? "" : right.getId();
+            return leftId.compareTo(rightId);
+        });
+        if (candidates.size() > max) {
+            return List.copyOf(candidates.subList(0, max));
+        }
+        return List.copyOf(candidates);
+    }
+
+    /** 相关度：命中的关键词个数 + 页面里真的出现该组件（空页面不算） */
+    private static int relevance(AiQualityItem item, String message, Set<String> sceneTypes) {
+        int score = 0;
+        if (item.getWhenKeywords() != null && StringUtils.hasText(message)) {
+            String haystack = message.toLowerCase(Locale.ROOT);
+            for (String keyword : item.getWhenKeywords()) {
+                if (StringUtils.hasText(keyword)
+                        && haystack.contains(keyword.toLowerCase(Locale.ROOT))) {
+                    score++;
+                }
+            }
+        }
+        if (StringUtils.hasText(item.getComponent()) && !"?".equals(item.getComponent())
+                && !sceneTypes.isEmpty() && sceneTypes.contains(item.getComponent())) {
+            score++;
+        }
+        return score;
     }
 
     /**

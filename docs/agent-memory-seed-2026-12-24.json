@@ -1,0 +1,140 @@
+{
+  "generatedAt": "2026-12-24",
+  "source": "新能源-陕西(20页) + 新能源-山西(26页) 共 46 个已发布页面（test 环境）",
+  "environment": "http://192.168.9.123:9539",
+  "items": [
+    {
+      "id": "6b2c7916bd382a4c23d7e7f9",
+      "title": "弹框与抽屉（overlays）",
+      "kind": "SCHEMA_SHAPE",
+      "layers": [
+        "plan",
+        "act"
+      ],
+      "whenKeywords": [
+        "弹框",
+        "弹窗",
+        "抽屉",
+        "新增",
+        "编辑",
+        "保存",
+        "取消"
+      ],
+      "text": "弹框/抽屉写在页面顶层 overlays 数组（不放 elements）：每层含 id/kind(modal|drawer)/name/title/visibleVar/width/elements/elementsMap/config；visibleVar 是 variables 里的 boolean（defaultValue:false），页面按钮 onClick 用 setVariable 置 true；层内动作写 config.events 的 onConfirm。",
+      "note": "seed: 新能源 46 个已发布页面归纳 2026-12-24（22 页共 51 个 overlays；visibleVar 均为 boolean 变量 default false，页面按钮 setVariable=true 打开；41 个 onConfirm；关闭用 setVariable=false）",
+      "status": "active"
+    },
+    {
+      "id": "6b2c7916bd382a4c23d7e7fa",
+      "title": "条件渲染 Condition.when",
+      "kind": "SCHEMA_SHAPE",
+      "layers": [
+        "plan",
+        "act"
+      ],
+      "whenKeywords": [
+        "切换",
+        "显示",
+        "隐藏",
+        "条件",
+        "视图"
+      ],
+      "text": "按状态显示不同内容（图表/表格/明细切换）：用同一个变量控制；多个 Condition 容器各自写 config.props.when 为表达式（如 {{ vars.view === 'chart' }}，false 不渲染），切换时只在 RadioButton/Button 事件里 setVariable 改这个变量，不要删元素或用 CSS 显隐。",
+      "note": "seed: 46 页归纳 2026-12-24（16 页 84 个 Condition；when 均为 {{ }} 表达式，如 vars.weatherDetailMode === 'chart'、vars.dayView !== 'table'）",
+      "status": "active"
+    },
+    {
+      "id": "6b2c7916bd382a4c23d7e7fb",
+      "title": "口径切换用 RadioButton",
+      "kind": "ACTION",
+      "layers": [
+        "plan",
+        "act"
+      ],
+      "whenKeywords": [
+        "切换",
+        "口径",
+        "单选",
+        "勾选"
+      ],
+      "text": "口径切换用 RadioButton：config.props.formItem.name 写「变量.字段」（如 metricConfig.cost），options 写 [{label,value}]；config.events 的 onChange 用 {{ $event }} 取当前值或 setVariable 写变量，再 callApi 重取数据；不要另加 Button 冒充单选。",
+      "note": "seed: 46 页归纳 2026-12-24（19 页 32 个 RadioButton，21 个带 config.events.onChange；options 均为数组）",
+      "status": "active"
+    },
+    {
+      "id": "6b2c7916bd382a4c23d7e7fc",
+      "title": "动态列 columnsScript 与 rowsScript",
+      "kind": "DATA_BINDING",
+      "layers": [
+        "plan",
+        "act"
+      ],
+      "whenKeywords": [
+        "动态列",
+        "动态表头",
+        "多级",
+        "分组表头",
+        "列不固定",
+        "字段不固定",
+        "表格",
+        "明细"
+      ],
+      "text": "响应列不固定或多级表头时用 TablePro 的 columnsScript（JS 函数体字符串，return 列定义数组，可读 apis/vars）；用 rowsScript（return 映射后的行数组，入参 rows 为原始行）把数组/嵌套结构转成扁平行字段（字段名与生成的列一致，如 s0/s1…）；同时设 columnsScriptEnabled/rowsScriptEnabled:true，columns 留 []。",
+      "note": "seed: 46 页归纳 2026-12-24（107 张表中 30 张用 columnsScript、57 张用 rowsScript；结算报表/营收总览/出清结果分析等）",
+      "status": "active"
+    },
+    {
+      "id": "6b2c7916bd382a4c23d7e7fd",
+      "title": "表格操作列用 renderKind",
+      "kind": "SCHEMA_SHAPE",
+      "layers": [
+        "plan",
+        "act"
+      ],
+      "whenKeywords": [
+        "操作",
+        "枚举",
+        "开关",
+        "列类型",
+        "操作列"
+      ],
+      "text": "表格「操作」列用列定义 renderKind:'actions' + actionButtons:[{label,type,link,actions:[...]}]（不写 field，actions 用 {{ $event.row.字段 }} 取行值）；枚举列用 renderKind:'enum'+enumOptions，开关列用 renderKind:'switch'+switchActiveValue/switchApiId。",
+      "note": "seed: 46 页归纳 2026-12-24（107 张表：renderKind=enum 72 列、actions 23 列、input 7 列、switch 2 列、icon 2 列；actions 列用 actionButtons 且无 field）",
+      "status": "active"
+    },
+    {
+      "id": "6b2c7916bd382a4c23d7e7fe",
+      "title": "分页用独立 Pagination",
+      "kind": "DATA_BINDING",
+      "layers": [
+        "act"
+      ],
+      "whenKeywords": [
+        "分页",
+        "翻页",
+        "页码",
+        "每页"
+      ],
+      "text": "分页用独立 Pagination：config.props.currentPage/total/pageSize 绑变量或接口字段（{{ vars.searchParams.page }}、{{ apis.api_list.data.total }}）；config.events 的 onChange 里 callApi，参数取 {{ $event.currentPage }} / {{ $event.pageSize }}；currentPage 绑变量时用 setVariable 或 variableWrites 写回。",
+      "note": "seed: 46 页归纳 2026-12-24（34 个 Pagination，33 个带 config.events.onChange；29 个 callApi 用 $event.currentPage/pageSize，14 个接口用 variableWrites 写 page/pageSize/total）",
+      "status": "active"
+    },
+    {
+      "id": "6b2c7916bd382a4c23d7e7ff",
+      "title": "接口 url 必须复用已有接口",
+      "kind": "DATA_BINDING",
+      "layers": [
+        "act"
+      ],
+      "whenKeywords": [
+        "接口",
+        "api",
+        "url",
+        "路径"
+      ],
+      "text": "接口定义（apis）的 url 只能复用 referencePages/platformResources 里已有的同模块接口或平台数据源；没有可用接口时保留可渲染的静态结构并在 warnings 说明，不要编造 /api/<模块>/... 路径。",
+      "note": "seed: 46 页归纳 2026-12-24（409 个接口全部是 /api/newEnergyShaanxi 或 /api/newEnergyShanxi 下的真实接口；eval 的 forbidInventedApis 按 url 前缀判定）",
+      "status": "active"
+    }
+  ]
+}

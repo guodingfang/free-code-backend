@@ -193,6 +193,45 @@ class ItemSelectorTest {
                 .containsExactly("3", "2", "1");
     }
 
+    /**
+     * 槽位有限时，命中了关键词的规则优先于没命中关键词的通用规则。
+     * <p>
+     * 老口径只按注入次数轮转：通用规则（如“表格空单元格默认留空”）会占掉槽位，
+     * 而“分页参数取 $event.currentPage”这种与本题直接相关的规则进不来，
+     * 页面上看起来"记忆开启了"，实际注入的却是无关约束。
+     */
+    @Test
+    void prefersKeywordMatchedItemOverGenericWhenCapped() {
+        AiQualityItem generic = item("1", "通用规则必须遵守内容一。",
+                List.of(AiQualityItem.LAYER_ACT), List.of("page_generate"));
+        AiQualityItem paging = item("2", "分页规则必须遵守内容二。",
+                List.of(AiQualityItem.LAYER_ACT), List.of("page_generate"));
+        paging.setWhenKeywords(List.of("分页", "页码"));
+        given(generic, paging);
+
+        assertThat(selector().select(AiQualityItem.LAYER_ACT, "page_generate",
+                "表格需要分页", null, 1))
+                .extracting(AiQualityItem::getId)
+                .containsExactly("2");
+    }
+
+    /** 页面里真实出现了该组件时，组件专属规则比通用规则更相关 */
+    @Test
+    void prefersComponentPresentItemOverGenericWhenCapped() throws Exception {
+        AiQualityItem generic = item("1", "通用规则必须遵守内容一。",
+                List.of(AiQualityItem.LAYER_ACT), List.of("page_modify"));
+        AiQualityItem chart = item("2", "ChartPro 规则必须遵守内容二。",
+                List.of(AiQualityItem.LAYER_ACT), List.of("page_modify"));
+        chart.setComponent("ChartPro");
+        given(generic, chart);
+        var withChart = mapper.readTree("{\"elementsMap\":{\"c\":{\"type\":\"ChartPro\"}}}");
+
+        assertThat(selector().select(AiQualityItem.LAYER_ACT, "page_modify",
+                "改一下", withChart, 1))
+                .extracting(AiQualityItem::getId)
+                .containsExactly("2");
+    }
+
     /** 生效但正文为空的项不能注入：没有正文就没有任何东西能进 prompt */
     @Test
     void skipsItemsWithoutText() {

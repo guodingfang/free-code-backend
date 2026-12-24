@@ -302,8 +302,14 @@ public class AiProperties {
     public static class Lessons {
         /** 总开关：关掉后任何规则都不注入（一键回到基线行为） */
         private boolean enabled = true;
-        /** 单层最多注入几条 */
-        private int maxLessons = 5;
+        /**
+         * 单层最多注入几条。
+         * <p>
+         * 由 5 提到 8（2026-12-24）：46 个已发布页面归纳出的规则已超过 30 条，
+         * 5 条槽位下大量与本题直接相关的规则（分页/弹框/动态列/条件渲染）挤不进来；
+         * 字符预算仍是硬闸（默认 1200），所以真正的上限由预算决定，而不是条数。
+         */
+        private int maxLessons = 8;
         /** act/plan 层注入内容总字符上限 */
         private int maxInjectChars = 1200;
         /** reason 层（ReAct 决策消息）的字符上限：决策只用 256 token 输出，不能挤占它 */
