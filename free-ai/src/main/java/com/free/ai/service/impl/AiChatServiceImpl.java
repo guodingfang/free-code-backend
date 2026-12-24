@@ -680,6 +680,9 @@ public class AiChatServiceImpl implements AiChatService {
             if (outcome == null || outcome.parsed() == null || !outcome.parsed().isParseOk()
                     || outcome.parsed().getSchema() == null || !outcome.parsed().getSchema().isObject()) {
                 // 修复没产出可用结果：保留原结果，别把好的换坏的
+                log.warn("页面校验自动修复未产出可用结果，保留原始结果 conversationId={}, errors={}",
+                        state.conversationId,
+                        result.getErrors() == null ? 0 : result.getErrors().size());
                 break;
             }
             ParsedResult repaired = outcome.parsed();

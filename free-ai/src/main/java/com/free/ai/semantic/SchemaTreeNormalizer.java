@@ -34,7 +34,16 @@ public class SchemaTreeNormalizer {
         }
         JsonNode elementsMap = schema.get("elementsMap");
         if (elementsMap == null || !elementsMap.isObject() || elementsMap.isEmpty()) {
-            return warnings;
+            // 模型偶尔只输出 elements 树、完全没有 elementsMap（或给了空对象）。
+            // 以前这里直接返回，校验器随即报「缺少 elementsMap 对象」，整页作废；
+            // 树本身是完整的，可以直接从树重建 elementsMap（确定性搬运，不让模型重来一遍）。
+            ObjectNode rebuilt = elementsMapFromTree(schema);
+            if (rebuilt == null) {
+                return warnings;
+            }
+            ((ObjectNode) schema).set("elementsMap", rebuilt);
+            elementsMap = rebuilt;
+            warnings.add("已按 elements 树重建 elementsMap（" + rebuilt.size() + " 个元素）");
         }
         // 树里的 slots（SearchForm 的 extra 插槽）不在 elementsMap 里，重建树前先按节点 id 记下来
         Map<String, JsonNode> slotsById = captureSlots(schema);
@@ -134,6 +143,32 @@ public class SchemaTreeNormalizer {
                 roots.add(node);
             }
         }
+        // 根节点兜底：已有 PageContainer 根时，其余无父节点的元素（如只在 elementsMap 里、
+        // elements 树里没挂上的「孤儿」—— 模型常把搜索区的操作按钮漏在树外）收进 PageContainer。
+        // 否则校验报「页面结构扁平」，会触发一轮整页重生成；结构搬运是确定性的，不该让模型重来。
+        if (roots.size() > 1) {
+            ObjectNode containerRoot = null;
+            for (ObjectNode root : roots) {
+                if (ROOT_TYPE.equals(text(root, "type"))) {
+                    containerRoot = root;
+                    break;
+                }
+            }
+            String containerId = containerRoot == null ? null : text(containerRoot, "id");
+            if (StringUtils.hasText(containerId)) {
+                List<ObjectNode> adopted = new ArrayList<>();
+                for (ObjectNode root : roots) {
+                    if (root == containerRoot) {
+                        continue;
+                    }
+                    root.put("parentId", containerId);
+                    children.computeIfAbsent(containerId, k -> new ArrayList<>()).add(root);
+                    adopted.add(root);
+                }
+                roots.removeAll(adopted);
+                warnings.add("已将 " + adopted.size() + " 个未挂到 elements 树的元素收进 PageContainer");
+            }
+        }
         for (ObjectNode node : nodes.values()) {
             String id = text(node, "id");
             List<ObjectNode> list = children.get(id);
@@ -159,6 +194,49 @@ public class SchemaTreeNormalizer {
         }
         warnings.add("已按 elementsMap 重建 elements 树，请复核层级");
         return warnings;
+    }
+
+    /**
+     * 用 elements 树重建 elementsMap：模型没有给 elementsMap（或给了空对象）时，
+     * 树本身仍然可用。按树的嵌套关系写回 parentId，节点（含 slots 里的元素）都进 map。
+     * 任何没有 id 的节点跳过 —— 它会由校验器报 ELEMENT_ID，按正常修复链路处理。
+     */
+    private ObjectNode elementsMapFromTree(JsonNode schema) {
+        JsonNode tree = schema.get("elements");
+        if (tree == null || !tree.isArray() || tree.isEmpty()) {
+            return null;
+        }
+        ObjectNode map = JsonNodeFactory.instance.objectNode();
+        collectTreeToMap(tree, null, map);
+        return map.isEmpty() ? null : map;
+    }
+
+    private void collectTreeToMap(JsonNode nodes, String parentId, ObjectNode map) {
+        if (nodes == null || !nodes.isArray()) {
+            return;
+        }
+        for (JsonNode node : nodes) {
+            if (node == null || !node.isObject()) {
+                continue;
+            }
+            String id = text(node, "id");
+            if (StringUtils.hasText(id) && !map.has(id)) {
+                ObjectNode copy = ((ObjectNode) node).deepCopy();
+                if (StringUtils.hasText(parentId)) {
+                    copy.put("parentId", parentId);
+                } else {
+                    copy.remove("parentId");
+                }
+                map.set(id, copy);
+                collectTreeToMap(node.get("elements"), id, map);
+            }
+            JsonNode slots = node.get("slots");
+            if (slots != null && slots.isArray()) {
+                for (JsonNode slot : slots) {
+                    collectTreeToMap(slot == null ? null : slot.get("elements"), id, map);
+                }
+            }
+        }
     }
 
     /**
@@ -211,9 +289,18 @@ public class SchemaTreeNormalizer {
             if (captured == null && !searchForm) {
                 continue;
             }
-            ArrayNode slots = captured != null && captured.isArray()
-                    ? (ArrayNode) captured.deepCopy()
-                    : JsonNodeFactory.instance.arrayNode();
+            // 插槽必须有名字（如 extra）：模型偶尔造出没有 name 的插槽（实测把交易单元 SideList
+            // 和右侧 Div 塞进 name=null 的槽里）。这类槽渲染端不认识；里面的元素已经按 parentId
+            // 进入树，保留它会变成「同时挂在树上和槽里」，校验报元素 id 重复。
+            ArrayNode slots = JsonNodeFactory.instance.arrayNode();
+            if (captured != null && captured.isArray()) {
+                for (JsonNode slot : captured) {
+                    if (slot instanceof ObjectNode slotObject
+                            && StringUtils.hasText(text(slotObject, "name"))) {
+                        slots.add(slotObject.deepCopy());
+                    }
+                }
+            }
             ObjectNode extraSlot = null;
             Set<String> allSlotIds = new LinkedHashSet<>();
             for (JsonNode slot : slots) {
@@ -919,6 +1006,9 @@ public class SchemaTreeNormalizer {
     }
 
     private void normalizeShape(ObjectNode element) {
+        // 模型偶尔把 elementsMap 误写在某个元素节点里（实测 2026-12-24 晋E8 现货交易决策），
+        // 元素上不该有这份字段，留着只会让重建后的元素带着一份过期的旧映射。
+        element.remove("elementsMap");
         ObjectNode config = object(element, "config");
         JsonNode topProps = element.get("props");
         if (topProps instanceof ObjectNode source) {

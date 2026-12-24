@@ -175,4 +175,115 @@ class SchemaTreeNormalizerRootTest {
 
         assertTrue(schema.path("elements").isEmpty(), "空页面不该凭空造根");
     }
+
+    /**
+     * 模型只给了完整的 elements 树、没有 elementsMap：从树重建，而不是让整页作废。
+     * 实测（2026-12-24 晋E8 现货交易决策）模型输出 elements 树 22 个元素，elementsMap 整个缺失。
+     */
+    @Test
+    void rebuildsElementsMapFromTreeWhenMissing() throws Exception {
+        JsonNode schema = mapper.readTree("""
+                {
+                  "elements": [
+                    {"id": "root", "type": "PageContainer",
+                     "elements": [
+                       {"id": "sf", "type": "SearchForm"},
+                       {"id": "card", "type": "CardPro",
+                        "elements": [{"id": "tbl", "type": "TablePro"}]}
+                     ]}
+                  ]
+                }
+                """);
+
+        List<String> warnings = normalizer.normalize(schema, null);
+
+        JsonNode map = schema.path("elementsMap");
+        assertEquals(4, map.size(), "树里每个节点都要进 elementsMap: " + map);
+        assertEquals("root", map.path("sf").path("parentId").asText());
+        assertEquals("root", map.path("card").path("parentId").asText());
+        assertEquals("card", map.path("tbl").path("parentId").asText());
+        assertEquals(1, schema.path("elements").size());
+        assertEquals("root", schema.path("elements").get(0).path("id").asText());
+        assertTrue(warnings.stream().anyMatch(w -> w.contains("重建 elementsMap")), "要留 warning：" + warnings);
+    }
+
+    /**
+     * elementsMap 里有、elements 树里没挂上、也没有 parentId 的「孤儿」节点：
+     * 已有 PageContainer 根时把它们收进根，而不是变成第二个顶层节点触发「页面结构扁平」。
+     * 实测（2026-12-24 晋E6 电价分析）2 个「上月/当月」按钮只在 elementsMap 里。
+     */
+    @Test
+    void adoptsOrphanMapEntriesIntoExistingPageContainer() throws Exception {
+        JsonNode schema = mapper.readTree("""
+                {
+                  "elements": [
+                    {"id": "root", "type": "PageContainer",
+                     "elements": [{"id": "tbl", "type": "TablePro"}]}
+                  ],
+                  "elementsMap": {
+                    "root": {"id": "root", "type": "PageContainer"},
+                    "tbl": {"id": "tbl", "type": "TablePro", "parentId": "root"},
+                    "orphan": {"id": "orphan", "type": "Button"}
+                  }
+                }
+                """);
+
+        List<String> warnings = normalizer.normalize(schema, null);
+
+        JsonNode elements = schema.path("elements");
+        assertEquals(1, elements.size(), "顶层必须只剩 PageContainer: " + elements);
+        assertEquals("root", elements.get(0).path("id").asText());
+        boolean orphanUnderRoot = false;
+        for (JsonNode child : elements.get(0).path("elements")) {
+            if ("orphan".equals(child.path("id").asText())) {
+                orphanUnderRoot = true;
+                assertEquals("root", child.path("parentId").asText());
+            }
+        }
+        assertTrue(orphanUnderRoot, "孤儿节点应被收进 PageContainer: " + elements);
+        assertEquals("root", schema.path("elementsMap").path("orphan").path("parentId").asText());
+        assertTrue(warnings.stream().anyMatch(w -> w.contains("收进 PageContainer")), "要留 warning：" + warnings);
+    }
+
+    /**
+     * 模型造出没有 name 的插槽时把它丢掉（元素仍按 parentId 留在树里）。
+     * 否则同一元素既在树里又在槽里，校验会报「元素 id 重复」。
+     * 实测（2026-12-24 晋E8）parse-repair 的输出把 SideList 与右侧 Div 放进 name=null 的槽。
+     */
+    @Test
+    void dropsNamelessSlotAndKeepsItsElementsOnceInTree() throws Exception {
+        JsonNode schema = mapper.readTree("""
+                {
+                  "elements": [
+                    {"id": "root", "type": "PageContainer",
+                     "elements": [
+                       {"id": "sf", "type": "SearchForm", "elements": [],
+                        "slots": [
+                          {"elements": [{"id": "btn", "type": "Button"}]},
+                          {"name": "extra", "elements": [{"id": "btn2", "type": "Button"}]}
+                        ]}
+                     ]}
+                  ],
+                  "elementsMap": {
+                    "root": {"id": "root", "type": "PageContainer"},
+                    "sf": {"id": "sf", "type": "SearchForm", "parentId": "root"},
+                    "btn": {"id": "btn", "type": "Button", "parentId": "sf"},
+                    "btn2": {"id": "btn2", "type": "Button", "parentId": "sf"}
+                  }
+                }
+                """);
+
+        normalizer.normalize(schema, null);
+
+        JsonNode searchForm = schema.path("elementsMap").path("sf");
+        JsonNode slots = searchForm.path("slots");
+        assertEquals(1, slots.size(), "无名插槽应被丢弃，只留 extra: " + slots);
+        assertEquals("extra", slots.get(0).path("name").asText());
+        java.util.List<String> ids = new java.util.ArrayList<>();
+        for (JsonNode slotElement : slots.get(0).path("elements")) {
+            ids.add(slotElement.path("id").asText());
+        }
+        assertTrue(ids.contains("btn") && ids.contains("btn2"),
+                "原无名插槽里的按钮应归入 extra 插槽，而不是丢失：" + ids);
+    }
 }

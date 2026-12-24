@@ -181,10 +181,14 @@ public class PageSchemaValidator {
             if ("DataCard".equals(type)) {
                 missing = !hasNonEmptyArray(props, "dataList") && !hasText(props, "dataField");
             } else if ("ChartPro".equals(type) || "Chart".equals(type)) {
+                // gridsScript 是动态 series 的合法来源：真实页面 119 个 ChartPro 全部用 gridsScript 定义系列。
+                // 只认 grids/series/dataField 会把「用脚本定义系列」的图表判成空壳，触发一轮不必要的整页修复。
                 missing = !hasNonEmptyArray(props, "grids") && !hasNonEmptyArray(props, "series")
-                        && !hasText(props, "dataField");
+                        && !hasText(props, "dataField") && !hasText(props, "gridsScript");
             } else if ("TablePro".equals(type) || "Table".equals(type)) {
+                // 同理：动态列用 columnsScript（真实页面 30 张表如此），不能因为 columns 为空就判成空壳
                 missing = !hasNonEmptyArray(props, "columns") && !hasText(props, "dataField");
+                missing = missing && !hasText(props, "columnsScript");
             }
             if (missing) {
                 add(errors, seen, issue("MISSING_DATA_MAPPING",
@@ -566,6 +570,24 @@ public class PageSchemaValidator {
         String elementPath = path;
         for (int i = 0; i < children.size(); i++) {
             collectElement(children.get(i), elementPath + "/children/" + i, byId, pathById, errors, seen);
+        }
+        // slots 里的元素（SearchForm 的 extra 操作按钮等）也是页面的真实元素：
+        // 归一化会把它们同步进 elementsMap；统计元素集合时必须也走这里，
+        // 否则会误报「elementsMap 中的元素未出现在 elements 树中」。
+        JsonNode slots = node.get("slots");
+        if (slots != null && slots.isArray()) {
+            for (int i = 0; i < slots.size(); i++) {
+                JsonNode slot = slots.get(i);
+                JsonNode slotElements = slot == null ? null : slot.get("elements");
+                if (slotElements == null || !slotElements.isArray()) {
+                    continue;
+                }
+                for (int j = 0; j < slotElements.size(); j++) {
+                    collectElement(slotElements.get(j),
+                            elementPath + "/slots/" + i + "/elements/" + j,
+                            byId, pathById, errors, seen);
+                }
+            }
         }
     }
 

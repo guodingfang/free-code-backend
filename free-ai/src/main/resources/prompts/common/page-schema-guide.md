@@ -163,8 +163,14 @@ PageSchema **没有**顶层 `metrics` 字段，不要发明。指标只用于决
 字段名从 `referencePages.variables[].fields`、`referencePages.apis[].requestArgs/variableWrites`
 里复制；**不要发明** `totalFee`、`avgPrice`、`list`、`date` 这类不存在的字段。
 
-> 数据组件只要绑了 `apiId`，就必须带映射：DataCard 用 `dataList`/`dataField`，
-> 图表用 `grids`/`series`，表格用 `columns`；否则会报 `MISSING_DATA_MAPPING`，生成结果不可用。
+> 数据组件只要绑了 `apiId`，就必须带映射（否则报 `MISSING_DATA_MAPPING`，生成结果不可用）：
+> - DataCard：`dataList`（数组）或 `dataField`；
+> - 图表：`grids`（数组，每项 `{title, unit, xField, series:[{field,...}]}`）**或** `gridsScript`
+>   （JS 函数体字符串，参考页里绝大多数图表就是这种写法）；
+> - 表格：`columns`（数组）**或** `columnsScript`（JS 函数体字符串，动态列/多级表头用）。
+>
+> ⚠️ `ChartPro` **没有顶层 `series` 属性** —— 系列只能写在 `grids[].series` 或 `gridsScript` 里，
+> 写 `config.props.series` 会被判为未知属性（`UNKNOWN_PROP`）。
 >
 > 嵌套必须遵守组件目录的 `childTypes`：只有父组件 `childTypes` 里列出的类型才能作为子节点；
 > `DataCard`、`ChartPro` 是叶子组件，不要再往里放子元素。
@@ -222,6 +228,15 @@ PageSchema **没有**顶层 `metrics` 字段，不要发明。指标只用于决
 - `Tabs` 的子节点只能是 `Tab`；不要省略 `Tab`，也不要把内容直接挂在 `Tabs` 下；
 - 页签标题写 `Tab.config.props.label`（可选 `name` / `lazy` / `disabled` / `closable`）；
 - 内容直接放在 `Tab` 内；兼容已有的 `TabPanelPage`：它只能留在 `Tab` 内，并保留 `config.props.title`。
+
+## 口径切换（RadioButton）与条件显示（Condition）
+
+- 「价格口径 / 偏差口径 / 指标口径 / 图表-表格视图」这类**页内切换**用 `RadioButton`（按钮式单选），
+  不要用 `Radio` 或另造一组 `Button`：`config.props.formItem.name` 写「变量.字段」（如 `metricConfig.cost`），
+  `config.props.options` 写 `[{ "label": "...", "value": "..." }]`，`config.events` 的 `onChange`
+  里 `setVariable` 写变量并 `callApi` 重取数据。
+- 同一区域按状态显示不同内容用 `Condition` 容器：`config.props.when` 写 `{{ vars.view === 'chart' }}`
+  这样的表达式（false 不渲染），切换只改这个变量，不要删元素，也不要用 CSS 显隐。
 
 ## 素材引用（materials）
 
