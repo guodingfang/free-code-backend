@@ -43,6 +43,20 @@ public interface ItemService {
     Map<String, Object> decideBatch(List<String> ids, String action, String username);
 
     /**
+     * 物理删除一条记忆（不可恢复）。
+     * <p>
+     * 与 {@code retire} 不同：retire 保留记录并可复活，delete 直接从台账移除。
+     * 历史生成埋点里仍会留下该 id，{@code /usages} 会显示「（已删除）」占位，不会丢命中记录。
+     * 自动挖掘项被删除后，若证据仍然存在，下一轮挖掘可能重新生成同 dedupKey 的项。
+     *
+     * @return {@code {id, deleted: true}}；项不存在抛 {@link IllegalArgumentException}
+     */
+    Map<String, Object> delete(String id, String username);
+
+    /** 批量物理删除：**不整体回滚**，逐条返回结果，单条失败不影响其余 */
+    Map<String, Object> deleteBatch(List<String> ids, String username);
+
+    /**
      * 预览：给定场景与需求，返回「这次真的会注入什么」。
      * <p>
      * 与真实注入走**同一套装配代码**（含段内配额与总预算），只是不写库、不计数。

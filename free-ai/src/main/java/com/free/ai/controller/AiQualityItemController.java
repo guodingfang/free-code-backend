@@ -167,6 +167,45 @@ public class AiQualityItemController {
                 UserContext.getUsername()));
     }
 
+    @Operation(summary = "删除项（物理删除，不可恢复）",
+            description = "body: {id}。与「停用（retire）」不同：直接删除台账记录、不再出现在列表/统计里；"
+                    + "历史埋点中的命中保留，会在「最近命中」里显示「（已删除）」。"
+                    + "自动挖掘项删除后若证据仍在，下一轮挖掘可能重新生成。需 ai:eval:manage")
+    @RequirePerm("ai:eval:manage")
+    @PostMapping("/delete")
+    public R<?> delete(@RequestBody(required = false) Map<String, Object> body) {
+        String id = body == null ? null : asText(body.get("id"));
+        if (id == null || id.isBlank()) {
+            return R.fail(com.free.common.constant.ResultCode.PARAM_ERROR, "id 不能为空");
+        }
+        try {
+            return R.ok(itemService.delete(id, UserContext.getUsername()));
+        } catch (IllegalArgumentException e) {
+            return R.fail(com.free.common.constant.ResultCode.NOT_FOUND, e.getMessage());
+        }
+    }
+
+    @Operation(summary = "批量删除项（物理删除，不可恢复）",
+            description = "body: {ids:[...]}。**不整体回滚**：返回 {total, succeeded, failed, results:[{id, ok, deleted?, message?}]}，"
+                    + "单条失败不影响其余。需 ai:eval:manage")
+    @RequirePerm("ai:eval:manage")
+    @PostMapping("/delete-batch")
+    public R<?> deleteBatch(@RequestBody Map<String, Object> body) {
+        Object raw = body == null ? null : body.get("ids");
+        List<String> ids = new ArrayList<>();
+        if (raw instanceof List<?> list) {
+            for (Object item : list) {
+                if (item != null && !String.valueOf(item).isBlank()) {
+                    ids.add(String.valueOf(item).trim());
+                }
+            }
+        }
+        if (ids.isEmpty()) {
+            return R.fail(com.free.common.constant.ResultCode.PARAM_ERROR, "ids 不能为空");
+        }
+        return R.ok(itemService.deleteBatch(ids, UserContext.getUsername()));
+    }
+
     @Operation(summary = "预览本次会注入哪几条（走真实装配流程）",
             description = "body: {layer: act|plan|reason, scene?, message?, pageSchema?, itemId?}。"
                     + "与真实注入**同一套装配代码**（含段内配额与总预算），只不写库、不计数。"

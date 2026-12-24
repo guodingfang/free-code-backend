@@ -348,6 +348,54 @@ public class ItemServiceImpl implements ItemService {
         return result;
     }
 
+    @Override
+    public Map<String, Object> delete(String id, String username) {
+        String target = id == null ? "" : id.trim();
+        if (!StringUtils.hasText(target)) {
+            throw new IllegalArgumentException("id 不能为空");
+        }
+        AiQualityItem item = repository.findById(target)
+                .orElseThrow(() -> new IllegalArgumentException("项不存在: " + target));
+        repository.deleteById(target);
+        // 删除后必须失效选择缓存：active 项会被注入，缓存不失效会让已删规则继续生效
+        selector.invalidate();
+        log.info("项已删除 id={} title={} by={}", target, item.getTitle(), username);
+        Map<String, Object> result = new LinkedHashMap<>();
+        result.put("id", target);
+        result.put("deleted", true);
+        return result;
+    }
+
+    @Override
+    public Map<String, Object> deleteBatch(List<String> ids, String username) {
+        List<Map<String, Object>> results = new ArrayList<>();
+        int succeeded = 0;
+        int failed = 0;
+        List<String> targets = ids == null ? List.of() : ids;
+        for (String id : targets) {
+            Map<String, Object> row = new LinkedHashMap<>();
+            row.put("id", id);
+            try {
+                delete(id, username);
+                row.put("ok", true);
+                row.put("deleted", true);
+                succeeded++;
+            } catch (RuntimeException e) {
+                // 与 decide-batch 一致：单条失败不整体回滚，逐条返回结果
+                row.put("ok", false);
+                row.put("message", e.getMessage());
+                failed++;
+            }
+            results.add(row);
+        }
+        Map<String, Object> result = new LinkedHashMap<>();
+        result.put("total", targets.size());
+        result.put("succeeded", succeeded);
+        result.put("failed", failed);
+        result.put("results", results);
+        return result;
+    }
+
     // ------------------------------------------------------------------ 预览与 Agent 拉取
 
     @Override
