@@ -163,7 +163,9 @@ PageSchema **没有**顶层 `metrics` 字段，不要发明。指标只用于决
 字段名从 `referencePages.variables[].fields`、`referencePages.apis[].requestArgs/variableWrites`
 里复制；**不要发明** `totalFee`、`avgPrice`、`list`、`date` 这类不存在的字段。
 
-> 数据组件只要绑了 `apiId`，就必须带映射（否则报 `MISSING_DATA_MAPPING`，生成结果不可用）：
+> 数据组件（DataCard / ChartPro / TablePro / 指标卡）**必须绑定数据来源**（`config.api.apiId` /
+> `dataSourceCode` / `dictType`），否则用户打开是空壳页面。只要绑了 `apiId`，就必须带映射
+> （否则报 `MISSING_DATA_MAPPING`，生成结果不可用）：
 > - DataCard：`dataList`（数组）或 `dataField`；
 > - 图表：`grids`（数组，每项 `{title, unit, xField, series:[{field,...}]}`）**或** `gridsScript`
 >   （JS 函数体字符串，参考页里绝大多数图表就是这种写法）；
@@ -228,6 +230,16 @@ PageSchema **没有**顶层 `metrics` 字段，不要发明。指标只用于决
 - `Tabs` 的子节点只能是 `Tab`；不要省略 `Tab`，也不要把内容直接挂在 `Tabs` 下；
 - 页签标题写 `Tab.config.props.label`（可选 `name` / `lazy` / `disabled` / `closable`）；
 - 内容直接放在 `Tab` 内；兼容已有的 `TabPanelPage`：它只能留在 `Tab` 内，并保留 `config.props.title`。
+
+## 分页（Pagination）
+
+分页用**独立**的 `Pagination` 组件，**不要**给 `TablePro` 写 `showPagination` / `pageSize` /
+`pagerAlign` / `prevText` / `nextText`（`TablePro` 没有这些属性，写了会被判未知属性、分页也不生效）：
+
+- 分页参数写在 `Pagination.config.props`：`currentPage` / `total` / `pageSize` 绑变量或接口字段
+  （如 `{{ vars.searchParams.page }}`、`{{ apis.api_list.data.total }}`）；
+- `Pagination.config.events.onChange` 里 `callApi`，参数取 `{{ $event.currentPage }}` / `{{ $event.pageSize }}`；
+- `currentPage` 绑变量时用 `setVariable` 或接口 `variableWrites` 写回，否则翻页后当前页不变。
 
 ## 口径切换（RadioButton）与条件显示（Condition）
 
