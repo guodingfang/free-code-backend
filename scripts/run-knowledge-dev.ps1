@@ -64,6 +64,39 @@ $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
 Set-Location $root
 
+# ---- repo .env ----
+# Spring Boot does not read .env by itself. Without KNOWLEDGE_INTERNAL_TOKEN
+# every /internal/** call is rejected (1002); free-ai then silently gets NO
+# reference pages, NO citations and NO metric definitions -> generated pages
+# get markedly worse (invented APIs, empty bindings) with nothing in the UI
+# saying why. Keep this in sync with run-free-ai.ps1 / run-free-eval.ps1.
+$envFile = Join-Path $root '.env'
+if (Test-Path $envFile) {
+    $loaded = 0
+    Get-Content $envFile -Encoding UTF8 | ForEach-Object {
+        $line = $_.Trim()
+        if (-not $line -or $line.StartsWith('#')) { return }
+        $idx = $line.IndexOf('=')
+        if ($idx -lt 1) { return }
+        $name = $line.Substring(0, $idx).Trim()
+        $value = $line.Substring($idx + 1).Trim()
+        if (($value.StartsWith('"') -and $value.EndsWith('"')) -or
+            ($value.StartsWith("'") -and $value.EndsWith("'"))) {
+            $value = $value.Substring(1, $value.Length - 2)
+        }
+        if ($name -match '^[A-Za-z_][A-Za-z0-9_]*$') {
+            Set-Item -Path ("Env:" + $name) -Value $value
+            $loaded++
+        }
+    }
+    Write-Host ("loaded {0} vars from .env" -f $loaded)
+} else {
+    Write-Host ".env not found at $envFile"
+}
+if (-not $env:KNOWLEDGE_INTERNAL_TOKEN) {
+    Write-Warning 'KNOWLEDGE_INTERNAL_TOKEN is empty: /internal/** will reject all calls (1002) and free-ai will lose reference pages / citations / metrics.'
+}
+
 # ---- jar ----
 if (-not $Jar) {
     $candidate = Join-Path $root 'free-knowledge\target\free-knowledge-0.0.1-SNAPSHOT.jar'

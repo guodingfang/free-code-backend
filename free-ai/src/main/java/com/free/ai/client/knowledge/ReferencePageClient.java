@@ -94,16 +94,24 @@ public class ReferencePageClient {
                     new HttpEntity<>(body, headers),
                     String.class);
             if (!StringUtils.hasText(response)) {
+                log.warn("参考页面响应为空，本次不注入: service={}", serviceId);
                 return null;
             }
             JsonNode root = aiJson.tryRead(response);
             if (root == null || root.path("code").asInt(-1) != 0) {
+                // 曾经这里静默返回 null：free-knowledge 没配 KNOWLEDGE_INTERNAL_TOKEN 时
+                // 所有内部接口 1002，参考页/知识引用全空，但生成参数与界面都看不出异常，
+                // 表现成「模型突然变笨」（凭空编接口、不绑数据源）。至少要在日志里说清。
+                log.warn("参考页面拉取失败，本次不注入: service={}, code={}, message={}",
+                        serviceId,
+                        root == null ? -1 : root.path("code").asInt(-1),
+                        root == null ? "响应不是 JSON" : root.path("message").asText(""));
                 return null;
             }
             JsonNode data = root.path("data");
             return data.isArray() && !data.isEmpty() ? data : null;
         } catch (Exception e) {
-            log.debug("参考页面拉取失败，本次不注入: service={}, error={}", serviceId, e.getMessage());
+            log.warn("参考页面拉取失败，本次不注入: service={}, error={}", serviceId, e.getMessage());
             return null;
         }
     }
