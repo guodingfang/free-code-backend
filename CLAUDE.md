@@ -79,11 +79,14 @@ pwsh -File scripts/run-dev.ps1 -Only system,page     # 只起指定服务
 「向量运维页面：模型 BAAI/bge-m3、维度 —、返回 embedding 未启用」，`embedding/rebuild` 直接报
 「embedding 未启用或未配置 base-url」。
 
-**2026-12-25 起**：应用启动时自动读取仓库根的 `.env` 与 `.env.local`（`free-common` 的
-`DotEnvEnvironmentPostProcessor`，优先级：系统环境变量 > `.env.local` > `.env` > `application.yml`），
+**2026-12-25 起**：各服务 `application.yml` 用 `spring.config.import` 自动读仓库根的 `.env`
+与 `.env.local`（优先级：系统环境变量 > `.env.local` > `.env` > `application.yml`），
 所以 **IDE（OpenIDEA）直接 Run 启动类也会拿到这组变量**，不再必须用脚本注入。`.env` 是 compose
 与宿主机共用的（`ollama:11434` / `qdrant:6333` 是容器内主机名）；宿主机直跑时用 `.env.local`
-覆盖成 localhost（该文件已被 `.env.*` 忽略，本机已建）。脚本会带上这组变量：
+覆盖成 localhost（该文件已被 `.env.*` 忽略，本机已建）。
+为什么放 `application.yml` 而不是公共模块的 `EnvironmentPostProcessor`：OpenIDEA 只按被启动模块
+构建（`-pl com.free:free-knowledge`），只拷贝该模块的 resources，`free-common` 里的新类/新资源
+不会被重编，放在公共模块里对 IDE 启动不生效。脚本仍会带上这组变量：
 
 ```text
 KNOWLEDGE_EMBEDDING_ENABLED=true   KNOWLEDGE_EMBEDDING_BASE_URL=http://localhost:11434/v1

@@ -14,6 +14,14 @@ management:
         enabled: true
 
 spring:
+  # 本地 .env / .env.local 自动作为配置源（宿主机直跑：OpenIDEA、java -jar、脚本）。
+  # 用 [.properties] 扩展名提示让 Spring 按 properties 解析 .env；optional 表示文件不存在时忽略。
+  config:
+    import:
+      - optional:file:../.env[.properties]
+      - optional:file:../.env.local[.properties]
+      - optional:file:./.env[.properties]
+      - optional:file:./.env.local[.properties]
   # 服务名与 Nacos 地址在 bootstrap.yml（Nacos Config 只在 bootstrap 阶段读取）
   servlet:
     multipart:
