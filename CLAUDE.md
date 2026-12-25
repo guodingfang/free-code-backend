@@ -74,10 +74,16 @@ pwsh -File scripts/run-dev.ps1                       # 起 5 个服务（先 mvn
 pwsh -File scripts/run-dev.ps1 -Only system,page     # 只起指定服务
 ```
 
-⚠️ **别直接 `java -jar` / IDE 裸启动 free-knowledge**：`knowledge.embedding.enabled` 默认 `false`、
-`base-url` 为空，Nacos 里也只导入了 `free-ai.yml`（没有 `free-knowledge.yml`），所以向量开关
-**只能靠环境变量**打开。漏了就会看到「向量运维页面：模型 BAAI/bge-m3、维度 —、返回 embedding 未启用」，
-`embedding/rebuild` 直接报「embedding 未启用或未配置 base-url」。脚本会带上这组变量：
+⚠️ `knowledge.embedding.enabled` 默认 `false`、`base-url` 为空，Nacos 里也只导入了 `free-ai.yml`
+（没有 `free-knowledge.yml`），所以向量开关**靠环境变量或本地 `.env`** 打开。漏了就会看到
+「向量运维页面：模型 BAAI/bge-m3、维度 —、返回 embedding 未启用」，`embedding/rebuild` 直接报
+「embedding 未启用或未配置 base-url」。
+
+**2026-12-25 起**：应用启动时自动读取仓库根的 `.env` 与 `.env.local`（`free-common` 的
+`DotEnvEnvironmentPostProcessor`，优先级：系统环境变量 > `.env.local` > `.env` > `application.yml`），
+所以 **IDE（OpenIDEA）直接 Run 启动类也会拿到这组变量**，不再必须用脚本注入。`.env` 是 compose
+与宿主机共用的（`ollama:11434` / `qdrant:6333` 是容器内主机名）；宿主机直跑时用 `.env.local`
+覆盖成 localhost（该文件已被 `.env.*` 忽略，本机已建）。脚本会带上这组变量：
 
 ```text
 KNOWLEDGE_EMBEDDING_ENABLED=true   KNOWLEDGE_EMBEDDING_BASE_URL=http://localhost:11434/v1
@@ -87,7 +93,7 @@ QDRANT_ENABLED=true                QDRANT_URL=http://localhost:6333
 QDRANT_API_KEY=free-code-qdrant-dev
 ```
 
-从 IDE 启动时要在 Run Configuration 里配同样的变量；**模型名必须是 `bge-m3`**，
+**模型名必须是 `bge-m3`**（`.env` 里已是；如没有 `.env`，在 `.env.local` 补上），
 Ollama 对 `BAAI/bge-m3` 返回 404（`application.yml` 的默认值面向 OpenAI 兼容云服务，不是 Ollama）。
 `embedding/status` 里 `enabled/configured` 为 true 且 `chunkTotal == embedded` 才算真的通了。
 
